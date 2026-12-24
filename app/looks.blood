@@ -1,0 +1,65 @@
+/// Colours, type and the few controls the window is made of. Red is kept for what you draw and the
+/// moments you comment on, so your marks are never lost among the controls.
+namespace red
+
+pub fn c_room() -> ui.Color { ui.Color.from_rgb(0x1E1F21, 1.0) }
+pub fn c_panel() -> ui.Color { ui.Color.from_rgb(0x292A2D, 1.0) }
+pub fn c_raised() -> ui.Color { ui.Color.from_rgb(0x36383C, 1.0) }
+pub fn c_lit() -> ui.Color { ui.Color.from_rgb(0x44464B, 1.0) }
+pub fn c_ink() -> ui.Color { ui.Color.from_rgb(0xECEAE6, 1.0) }
+pub fn c_soft() -> ui.Color { ui.Color.from_rgb(0xA9A8A4, 1.0) }
+pub fn c_grease() -> ui.Color { ui.Color.from_rgb(0xE5392E, 1.0) }
+pub fn c_picture() -> ui.Color { ui.Color.from_rgb(0x7FA3C7, 1.0) }
+pub fn c_words() -> ui.Color { ui.Color.from_rgb(0xE2B54A, 1.0) }
+pub fn c_sound() -> ui.Color { ui.Color.from_rgb(0x6FA88A, 1.0) }
+
+pub fn kind_ink(k: TrackKind) -> ui.Color { match k { .Video => c_picture(), .Text => c_words(), .Audio => c_sound() } }
+
+pub fn words(mut v: ui.View<Msg>, size: f32, face: u8, ink: ui.Color) -> ui.StyleId {
+    v.style(ui.Style { font: ui.Font.sized(size, face), color: .Some(ink) })
+}
+
+@derive(Copy, Eq)
+pub enum Weight { Main, Plain, Quiet, On }
+
+/// A button. `Main` is the one thing to press next; `On` is a switch that is on.
+pub fn press(mut v: ui.View<Msg>, key: str, label: str, weight: Weight, move msg: Msg) {
+    let (bg, over, ink) = match weight {
+        .Main => (c_ink(), ui.Color.from_rgb(0xFFFFFF, 1.0), c_room())
+        .Plain => (c_raised(), c_lit(), c_ink())
+        .Quiet => (ui.Color.clear(), c_raised(), c_soft())
+        .On => (c_grease(), ui.Color.from_rgb(0xF0564C, 1.0), ui.Color.from_rgb(0xFFFFFF, 1.0))
+    }
+    let st = v.style(ui.Style {
+        bg: .Some(bg), hover_bg: .Some(over), pressed_bg: .Some(over), color: .Some(ink), hover_color: .Some(ink), pressed_color: .Some(ink)
+        radius: 6.0, pad: ui.Insets.xy(11.0, 6.0), font: ui.Font.sized(12.5, ui.FACE_MEDIUM)
+    })
+    v.button_styled(key, label, st, move msg)
+}
+
+/// A button that cannot be pressed now.
+pub fn faded(mut v: ui.View<Msg>, key: str, label: str) {
+    let st = v.style(ui.Style { color: .Some(c_soft().with_alpha(0.45)), pad: ui.Insets.xy(11.0, 6.0), font: ui.Font.sized(12.5, ui.FACE_MEDIUM) })
+    v.text(key, label, st)
+}
+
+/// Draws strokes over a picture of the given size.
+pub fn marks(mut v: ui.View<Msg>, strokes: Vec<Stroke>, w: f32, h: f32) {
+    for i in 0..strokes.len() {
+        let s = strokes[i]
+        v.canvas("mark${i}", ui.Size { w, h }) { mut c, _ =>
+            let pen = ui.canvas.StrokeStyle { width: 3.5, ink: c_grease() }
+            for k in 0..s.points.len() {
+                let a = s.points[if k == 0 { 0 } else { k - 1 }]
+                let b = s.points[k]
+                // A tap leaves a dot.
+                let nudge: f32 = if s.points.len() == 1 { 0.8 } else { 0.0 }
+                c.line(at(a, w, h, 0.0), at(b, w, h, nudge), pen)
+            }
+        }
+    }
+}
+
+priv fn at(p: Spot, w: f32, h: f32, nudge: f32) -> ui.canvas.Pt {
+    ui.canvas.Pt.new(p.x.to_f32() * w / 10000.0 + nudge, p.y.to_f32() * h / 10000.0)
+}

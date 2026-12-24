@@ -57,6 +57,15 @@ pub fn there(path: str) -> bool needs { std.sys.Fs } { try { std.sys.Fs.exists(p
 
 pub fn is_project(root: str) -> bool needs { std.sys.Fs } { there(project_file(root)) }
 
+/// Changes whenever the project or the talk is written, by this program or another.
+pub fn stamp(root: str) -> (i64, i64) needs { std.sys.Fs } {
+    let when: Vec<i64> = []
+    for f in [project_file(root), talk_file(root)] {
+        when.push(try { std.sys.Fs.stat(f)?.modified.ns } catch { _ => 0 })
+    }
+    (when[0], when[1])
+}
+
 /// A file problem in words.
 pub fn trouble(what: str, e: std.sys.IoError) -> Refused { Refused { why: "${what}: ${e}." } }
 

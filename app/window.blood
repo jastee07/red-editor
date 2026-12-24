@@ -1,0 +1,333 @@
+/// What the window shows and what each click means. Programs beside the window are run in
+/// `main.blood`; here they are only asked for, through `Model.wants`.
+namespace red
+
+/// Something for `main.blood` to do after the click has been handled.
+@derive(Eq)
+pub enum Want { Agent { text: str, drawing: u64 }, StopAgent, PickFiles, OpenFolder { path: str }, Export, StopExport }
+
+pub enum Msg {
+    Tick
+    Draft { text: str }
+    Send
+    Comment
+    Suggest { text: str }
+    Stop
+    Play
+    Seek { at: i64 }
+    Pen
+    Wipe
+    PenDown { x: f64, y: f64 }
+    PenMove { x: f64, y: f64 }
+    PenUp
+    Press { x: f64, y: f64, width: f64 }
+    Drag { x: f64 }
+    Release
+    Split
+    Remove
+    Undo
+    Redo
+    Export
+    ShowExport
+    Shape { choice: u64 }
+    Closer { by: i64 }
+    Tab { choice: u64 }
+    AddFiles
+    Use { media: u64 }
+    Toggle { track: u64 }
+    Settle { note: u64 }
+    Older { by: i64 }
+    Dismiss
+}
+
+/// A drag on the timeline: what is held, and where the pointer went down.
+@derive(Copy)
+pub struct Hold { what: Grab, x: f64, width: f64 }
+
+pub struct Model {
+    root: str
+    project: Project
+    talk: Talk = Talk {}
+    /// The edit as drawn: the saved one, or what it would be if the drag ended now.
+    shown: Edit
+    /// Goes up whenever `shown` changes.
+    version: i64 = 1
+    draft: str = ""
+    at: i64 = 0
+    playing: bool = false
+    /// Play was pressed and the sound is still being mixed.
+    starting: bool = false
+    selected: u64 = 0
+    pen: bool = false
+    drawing: bool = false
+    strokes: Vec<Stroke> = []
+    hold: Option<Hold> = .None
+    zoom: i64 = 1
+    tab: u64 = 0
+    /// How many of the newest notes are skipped, to read older ones.
+    back: i64 = 0
+    notice: str = ""
+    /// What the agent is doing, or "" when it is not working.
+    busy: str = ""
+    adding: bool = false
+    percent: Option<i64> = .None
+    exported: str = ""
+    picture: ui.ImageId
+    posters: Vec<(u64, ui.ImageId)> = []
+    wants: Vec<Want> = []
+}
+
+pub fn Model.open(root: str, project: Project, talk: Talk) -> Model {
+    Model { root: root.clone(), shown: project.edit.clone(), project: project.clone(), talk: talk.clone(), picture: ui.ImageId.none() }
+}
+
+/// Takes in what is on disk now, after a change by either side.
+pub fn Model.take(mut s: Model, move p: Project) {
+    if p.edit != s.project.edit { s.version += 1 }
+    s.shown = p.edit.clone()
+    s.project = move p
+    s.hold = .None
+    if s.shown.find_clip(s.selected) is .None { s.selected = 0 }
+    s.at = std.num.clamp<i64>(s.at, 0, std.num.max<i64>(s.shown.length() - 1, 0))
+}
+
+priv fn Model.act(mut s: Model, what: str, actions: Vec<Action>) needs { std.sys.Fs } {
+    s.playing = false
+    s.starting = false
+    try {
+        let p = change(s.root, .You, what, { mut e => try e.apply_all(actions) })?
+        s.notice = ""
+        s.take(move p)
+    } catch {
+        Refused { why } => {
+            s.notice = why.clone()
+            s.shown = s.project.edit.clone()
+            s.version += 1
+        }
+    }
+}
+
+priv fn Model.reload_talk(mut s: Model) needs { std.sys.Fs } {
+    s.talk = try { load_talk(s.root)? } catch { Refused { .. } => return }
+}
+
+/// Saves what was typed or drawn as a note and returns its id, or 0.
+priv fn Model.note(mut s: Model, text: str, pinned: bool) -> u64 needs { std.sys.Fs } {
+    let n = Note { id: 0, who: .You, text: text.clone(), strokes: s.strokes.clone() }
+    if pinned { n.at = .Some(s.at) }
+    try {
+        let id = say(s.root, s.project.edit, move n)?
+        s.draft = ""
+        s.strokes = []
+        s.pen = false
+        s.back = 0
+        s.reload_talk()
+        id
+    } catch {
+        Refused { why } => {
+            s.notice = why.clone()
+            0
+        }
+    }
+}
+
+pub fn Model.open_notes(s: Model) -> u64 {
+    let n: u64 = 0
+    for one in s.talk.notes { if one.who == .You && !one.done && one.at is .Some(_) { n += 1 } }
+    n
+}
+
+priv fn Model.ask(mut s: Model, text: str) needs { std.sys.Fs } {
+    if !s.busy.is_empty() { return }
+    let drawn = !s.strokes.is_empty()
+    let id = s.note(text, drawn)
+    if id == 0 { return }
+    s.busy = "Reading your message"
+    s.notice = ""
+    s.tab = 0
+    s.wants.push(.Agent { text: text.clone(), drawing: if drawn { id } else { 0 } })
+}
+
+/// Undoes a step, or does it again.
+priv fn Model.go(mut s: Model, back: bool) needs { std.sys.Fs } {
+    s.playing = false
+    s.starting = false
+    try {
+        let what = travel(s.root, back)?
+        s.take(load(s.root)?)
+        s.notice = if back { "Took back: ${what}" } else { "Did again: ${what}" }
+    } catch { Refused { why } => s.notice = why.clone() }
+}
+
+/// How far the pointer may be from an edge, in points, and still catch on it.
+const REACH: f64 = 6.0
+
+const HEADER: f64 = 92.0
+
+/// Handles one message.
+pub fn update(mut s: Model, move m: Msg, mut c: ui.Cmds<Msg>) needs { std.sys.Fs } {
+    match move m {
+        .Tick => ()
+        .Draft { text } => s.draft = move text
+        .Send => {
+            let text = s.draft.trim()
+            if text.is_empty() {
+                if s.strokes.is_empty() && s.open_notes() == 0 { return }
+                text = if s.strokes.is_empty() { "Please go through my comments." } else { "Please look at what I drew." }
+            }
+            s.ask(text)
+        }
+        .Comment => {
+            let text = s.draft.trim()
+            if text.is_empty() && s.strokes.is_empty() { s.notice = "Type a comment, or draw on the picture first."; return }
+            if s.note(text, true) != 0 { s.notice = "" }
+        }
+        .Suggest { text } => s.ask(text)
+        .Stop => s.wants.push(.StopAgent)
+        .Play => {
+            if s.playing || s.starting { s.playing = false; s.starting = false; return }
+            if s.shown.length() == 0 { return }
+            if s.at >= s.shown.length() - 1 { s.at = 0 }
+            s.starting = true
+            s.pen = false
+        }
+        .Seek { at } => {
+            s.playing = false
+            s.starting = false
+            s.at = std.num.clamp<i64>(at, 0, std.num.max<i64>(s.shown.length() - 1, 0))
+        }
+        .Pen => {
+            s.pen = !s.pen
+            s.playing = false
+            s.starting = false
+        }
+        .Wipe => s.strokes = []
+        .PenDown { x, y } => { s.strokes.push(Stroke { points: [spot(x, y)] }); s.drawing = true }
+        .PenMove { x, y } => {
+            if !s.drawing || s.strokes.is_empty() { return }
+            let i = s.strokes.len() - 1
+            let p = spot(x, y)
+            let last = s.strokes[i].points[s.strokes[i].points.len() - 1]
+            if (p.x - last.x).abs() + (p.y - last.y).abs() < 60 { return }
+            // One canvas draws at most 256 lines, so a long stroke goes on in a new one.
+            if s.strokes[i].points.len() >= 240 { s.strokes.push(Stroke { points: [last, p] }) } else { s.strokes[i].points.push(p) }
+        }
+        .PenUp => s.drawing = false
+        .Press { x, y, width } => {
+            let all = lanes(s.shown, LANES)
+            let scale = Scale.around(s.shown.length(), s.zoom, s.at, width)
+            let what: Grab = if y < RULER { .Time } else { grab(s.shown, all, scale, x, y - RULER) }
+            s.hold = .Some(Hold { what, x, width })
+            s.playing = false
+            s.starting = false
+            match what {
+                .Time => {
+                    if y >= RULER { s.selected = 0 }
+                    s.at = std.num.clamp<i64>(scale.frame(x), 0, std.num.max<i64>(s.shown.length() - 1, 0))
+                }
+                .Clip { id, .. } => s.selected = id
+            }
+        }
+        .Drag { x } => {
+            let .Some(h) = s.hold else { return }
+            let scale = Scale.around(s.project.edit.length(), s.zoom, s.at, h.width)
+            match h.what {
+                .Time => s.at = std.num.clamp<i64>(scale.frame(std.f64.min(std.f64.max(x, 0.0), h.width)), 0, std.num.max<i64>(s.shown.length() - 1, 0))
+                .Clip { id, part } => {
+                    let next = s.project.edit.clone()
+                    s.notice = ""
+                    if s.held(scale, h, x) is .Some(a) {
+                        if (try next.apply(a)) is .Err(Refused { why }) { s.notice = why.clone() }
+                    }
+                    s.shown = move next
+                }
+            }
+        }
+        .Release => {
+            let .Some(h) = s.hold else { return }
+            s.hold = .None
+            // The drag has been shown all along, so saving it is all that is left.
+            if s.shown == s.project.edit { return }
+            let edit = s.shown.clone()
+            let what = if h.what is .Clip { part, .. } && part == .Middle { "Moved a clip" } else { "Trimmed a clip" }
+            let before = s.project.edit.clone()
+            try {
+                let p = change(s.root, .You, what, { mut e =>
+                    // The editor may have changed the video while the pointer was down.
+                    if e != before { return .Err(Refused { why: "The video changed while you were dragging. Try that again." }) }
+                    e = edit.clone()
+                    .Ok(())
+                })?
+                s.version += 1
+                s.take(move p)
+            } catch { Refused { why } => { s.notice = why.clone(); s.shown = s.project.edit.clone() } }
+        }
+        .Split => {
+            let id = s.under()
+            if id == 0 { s.notice = "Put the playhead on a clip first."; return }
+            s.act("Split a clip", [.Split { clip: id, at: seconds(s.at) }])
+        }
+        .Remove => {
+            let .Some((ti, _)) = s.shown.find_clip(s.selected) else { s.notice = "Click a clip first."; return }
+            s.act("Removed a clip", [.Remove { clip: s.selected, ripple: is_main(s.shown, ti) }])
+        }
+        .Undo => s.go(true)
+        .Redo => s.go(false)
+        .Export => {
+            if s.percent is .Some(_) { s.wants.push(.StopExport) } else { s.exported = ""; s.notice = ""; s.wants.push(.Export) }
+        }
+        .ShowExport => s.wants.push(.OpenFolder { path: std.path.join(s.root, "exports") })
+        .Shape { choice } => {
+            let shapes: Vec<Format> = [.Youtube, .Vertical, .Square, .Portrait]
+            let f = shapes[choice]
+            if f != s.shown.format { s.act("Changed the shape to ${f.label()}", [.Format { format: f }]) }
+        }
+        .Closer { by } => s.zoom = std.num.clamp<i64>(if by > 0 { s.zoom * 2 } else { s.zoom / 2 }, 1, 64)
+        .Tab { choice } => s.tab = choice
+        .AddFiles => s.wants.push(.PickFiles)
+        .Use { media } => s.act("Added a clip to the end", [.Place { media }])
+        .Toggle { track } => {
+            let .Some(ti) = s.shown.find_track(track) else { return }
+            let t = s.shown.tracks[ti]
+            if t.kind == .Audio {
+                s.act(if t.muted { "Turned ${t.name} on" } else { "Turned ${t.name} off" }, [.SetTrack { track, muted: .Some(!t.muted) }])
+            } else {
+                let on = t.hidden
+                s.act(if on { "Showed ${t.name}" } else { "Hid ${t.name}" }, [.SetTrack { track, hidden: .Some(!on) }])
+            }
+        }
+        .Settle { note } => {
+            let _ = try change_talk(s.root, { mut t =>
+                for n in mut t.notes { if n.id == note { n.done = !n.done } }
+                .Ok(())
+            })
+            s.reload_talk()
+        }
+        .Older { by } => s.back = std.num.clamp<i64>(s.back + by, 0, std.num.max<i64>(s.talk.notes.len().to_i64() - 1, 0))
+        .Dismiss => s.notice = ""
+    }
+}
+
+priv fn spot(x: f64, y: f64) -> Spot {
+    Spot { x: std.num.clamp<i64>((x * 10000.0).to_i64(), 0, 10_000), y: std.num.clamp<i64>((y * 10000.0).to_i64(), 0, 10_000) }
+}
+
+priv fn Model.held(s: Model, scale: Scale, h: Hold, x: f64) -> Option<Action> {
+    let .Clip { id, part } = h.what else { return .None }
+    let by = std.f64.round((x - h.x) * scale.span.to_f64() / scale.width).to_i64()
+    let reach = (REACH * scale.span.to_f64() / scale.width).to_i64()
+    drag(s.project.edit, id, part, by, s.at, reach)
+}
+
+/// The clip a split should cut: the selected one if the playhead is on it, else the main one there.
+priv fn Model.under(s: Model) -> u64 {
+    if s.shown.find_clip(s.selected) is .Some((ti, ci)) {
+        let c = s.shown.tracks[ti].clips[ci]
+        if c.start < s.at && s.at < c.end() { return c.id }
+    }
+    for t in s.shown.tracks {
+        if t.kind != .Video { continue }
+        if t.clip_at(s.at) is .Some(ci) { return t.clips[ci].id }
+    }
+    0
+}

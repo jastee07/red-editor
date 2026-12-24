@@ -1,0 +1,66 @@
+/// The parts of the window that need no screen.
+namespace red.window_tests
+
+priv fn film() -> red.Edit {
+    let e = red.action_tests.sample()
+    red.action_tests.done(mut e, [.Place { media: 10, to: .Some(4.0) }, .Place { media: 10, from: .Some(6.0), to: .Some(10.0) }, .Text { text: "Hello", start: 1.0, duration: 2.0 }])
+    e
+}
+
+test "a point on the timeline finds its clip, and its edges" {
+    let e = film()
+    let all = red.lanes(e, 200.0)
+    let s = red.Scale.around(e.length(), 1, 0, 1000.0)
+    let main = all.find_index({ l => l.track == 0 }) ?? 0
+    let first = e.tracks[0].clips[0].id
+    let y = all[main].y + 2.0
+    assert red.grab(e, all, s, s.x(60), y) == .Clip { id: first, part: .Middle }
+    assert red.grab(e, all, s, s.x(119), y) == .Clip { id: first, part: .End }
+    assert red.grab(e, all, s, s.x(1), y) == .Clip { id: first, part: .Start }
+    assert red.grab(e, all, s, s.x(245), y) == .Time
+    for f in [0i64, 1, 77, 239] { assert s.frame(s.x(f)) == f }
+    // Words sit above pictures, and sound is at the bottom.
+    assert e.tracks[all[0].track].kind == .Text
+    assert e.tracks[all[all.len() - 1].track].kind == .Audio
+}
+
+test "zooming keeps the playhead on show" {
+    for zoom in [1i64, 2, 4, 16] {
+        for at in [0i64, 100, 500, 899] {
+            let s = red.Scale.around(900, zoom, at, 640.0)
+            assert s.x(at) >= 0.0 && s.x(at) <= 640.0
+        }
+    }
+}
+
+test "drags snap, close gaps on the main track, and ignore small slips" {
+    let e = film()
+    let text = e.tracks[2].clips[0].id
+    let first = e.tracks[0].clips[0].id
+    assert red.drag(e, text, .Middle, 0, 500, 3) == .None
+    // Two frames short of the cut at 4 seconds: the end lands on it.
+    assert red.drag(e, text, .Middle, 28, 500, 3) == .Some(red.Action.Move { clip: text, start: 2.0 })
+    assert red.drag(e, text, .Middle, -90, 500, 3) == .Some(red.Action.Move { clip: text, start: 0.0 })
+    let shorter = red.drag(e, first, .End, -30, 500, 0)
+    assert shorter == .Some(red.Action.Trim { clip: first, end: .Some(3.0), ripple: true })
+    if shorter is .Some(a) { red.action_tests.done(mut e, [a.clone()]) }
+    assert e.length() == 210 && e.fault() == .None
+}
+
+test "the agent's output becomes words for the person" {
+    assert red.agent_said("warning: something") == .None
+    assert red.agent_said(r#"{"type":"user","message":{"role":"user","content":"hi"}}"#) == .None
+    assert red.agent_said(r#"{"type":"system","subtype":"init","session_id":"a","tools":[]}"#) == .None
+    assert red.agent_said(r#"{"type":"assistant","message":{"content":[{"type":"text","text":"ok"},{"type":"tool_use","id":"1","name":"mcp__red__edit","input":{}}]}}"#) == .Some(red.Said.Doing { what: "Making the edit" })
+    assert red.agent_said(r#"{"type":"result","subtype":"success","is_error":false,"result":"Cut the slow start.\n","session_id":"s1","usage":{}}"#)
+        == .Some(red.Said.Done { text: "Cut the slow start.", session: "s1", failed: false })
+}
+
+test "the agent is started with only the editing tools" {
+    let cmd = red.agent_command("/My \"video\"", "/bin/red", "s1")
+    let i = cmd.args.find_index({ a => a == "--tools" }) ?? 0
+    assert cmd.args[i + 1] == ""
+    assert cmd.args.contains("--strict-mcp-config") && cmd.args.contains("--resume")
+    let j = cmd.args.find_index({ a => a == "--mcp-config" }) ?? 0
+    assert cmd.args[j + 1].contains("/My \\\"video\\\"")
+}

@@ -17,7 +17,7 @@ pub const HELP: str = """
 /// Runs one command and returns the exit status, or `None` when it is not one of these.
 pub fn run(args: Vec<str>) -> Option<u8> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     if args.is_empty() { return .None }
-    let known: Vec<str> = ["new", "add", "edit", "look", "frame", "export", "mcp", "doctor", "help", "--help", "-h"]
+    let known: Vec<str> = ["new", "add", "edit", "look", "frame", "export", "mcp", "mix", "doctor", "help", "--help", "-h"]
     if !known.contains(args[0]) { return .None }
     if args[0] == "doctor" { return .Some(doctor()) }
     if args[0] == "mcp" && args.len() > 1 && red.is_project(full_path(args[1])) { return .Some(red.mcp.serve(full_path(args[1]))) }
@@ -77,6 +77,11 @@ priv fn command(args: Vec<str>) needs { std.sys.Env, std.sys.Fs, std.sys.Process
             }
             let p = red.change(root, .You, "Edited from the command line", { mut e => try e.apply_all(actions) })?
             say("${red.clock(p.edit.length())}")
+        }
+        // The window calls this to have the sound ready before you press play.
+        "mix" => {
+            red.ready(root)?
+            say(red.mix(root, red.load(root)?.edit, false)?)
         }
         "look" => say(std.json.encode_pretty<red.Edit>(red.load(root)?.edit))
         "frame" => {

@@ -1,0 +1,120 @@
+/// The timeline as the window shows it: where each track and clip sits, what is under the pointer,
+/// and what a drag means. Nothing here draws.
+namespace red
+
+/// The stretch of the video on show, and how wide it is on screen.
+@derive(Copy, Eq, Show)
+pub struct Scale { pub left: i64, pub span: i64, pub width: f64 }
+
+/// The scale that shows `at`, `zoom` times closer than the whole video. It turns pages rather than
+/// sliding, so clips hold still while the video plays.
+pub fn Scale.around(length: i64, zoom: i64, at: i64, width: f64) -> Scale {
+    let whole = std.num.max<i64>(length, FPS * 5)
+    // A little room after the end, to drop things there.
+    let span = std.num.max<i64>((whole + whole / 20) / std.num.max<i64>(zoom, 1), FPS)
+    let left = if zoom <= 1 { 0 } else { std.num.max<i64>(at, 0) / span * span }
+    Scale { left, span, width: std.f64.max(width, 1.0) }
+}
+
+pub fn Scale.x(s: Scale, frame: i64) -> f64 { (frame - s.left).to_f64() * s.width / s.span.to_f64() }
+
+pub fn Scale.frame(s: Scale, x: f64) -> i64 { s.left + std.f64.round(x * s.span.to_f64() / s.width).to_i64() }
+
+/// One row of the timeline. `track` is its place in `Edit.tracks`.
+@derive(Copy, Eq, Show)
+pub struct Lane { pub track: u64, pub y: f64, pub h: f64 }
+
+pub const LANE_GAP: f64 = 3.0
+
+/// Rows from the top: the layers that cover the others first, then sound.
+pub fn lanes(e: Edit, room: f64) -> Vec<Lane> {
+    let order: Vec<u64> = []
+    for i in 0..e.tracks.len() {
+        let ti = e.tracks.len() - 1 - i
+        if e.tracks[ti].kind != .Audio { order.push(ti) }
+    }
+    for ti in 0..e.tracks.len() { if e.tracks[ti].kind == .Audio { order.push(ti) } }
+    // Pictures get twice the height of words and sound.
+    let parts = 0.0
+    for ti in order {
+        let share: f64 = if e.tracks[ti].kind == .Video { 2.0 } else { 1.0 }
+        parts += share
+    }
+    let part = std.f64.min(std.f64.max((room - LANE_GAP * order.len().to_f64()) / std.f64.max(parts, 1.0), 9.0), 24.0)
+    let out: Vec<Lane> = []
+    let y = 0.0
+    for ti in order {
+        let h = if e.tracks[ti].kind == .Video { part * 2.0 } else { part }
+        out.push(Lane { track: ti, y, h })
+        y += h + LANE_GAP
+    }
+    out
+}
+
+pub fn lanes_height(all: Vec<Lane>) -> f64 { if all.is_empty() { 0.0 } else { all[all.len() - 1].y + all[all.len() - 1].h } }
+
+@derive(Copy, Eq, Show)
+pub enum Part { Start, Middle, End }
+
+/// What the pointer has hold of.
+@derive(Copy, Eq, Show)
+pub enum Grab { Time, Clip { id: u64, part: Part } }
+
+const EDGE: f64 = 7.0
+
+pub fn grab(e: Edit, all: Vec<Lane>, s: Scale, x: f64, y: f64) -> Grab {
+    for l in all {
+        if y < l.y || y > l.y + l.h { continue }
+        for c in e.tracks[l.track].clips {
+            let (a, b) = (s.x(c.start), s.x(c.end()))
+            if x < a || x > b { continue }
+            // A narrow clip can still be moved: its edges never take more than half of it.
+            let edge = std.f64.min(EDGE, (b - a) / 4.0)
+            let part: Part = if x - a < edge { .Start } else if b - x < edge { .End } else { .Middle }
+            return .Clip { id: c.id, part }
+        }
+    }
+    .Time
+}
+
+/// The change that dragging `part` of clip `id` by `by` frames makes, or `None` when it makes none.
+/// Edges within `reach` frames of another edge, of `playhead` or of the start jump to it.
+pub fn drag(e: Edit, id: u64, part: Part, by: i64, playhead: i64, reach: i64) -> Option<Action> {
+    let .Some((ti, ci)) = e.find_clip(id) else { return .None }
+    let c = e.tracks[ti].clips[ci]
+    let marks: Vec<i64> = [0, playhead]
+    for t in e.tracks { for o in t.clips { if o.id != id { marks.push(o.start); marks.push(o.end()) } } }
+    let main = is_main(e, ti)
+    match part {
+        .Middle => {
+            let start = c.start + by
+            let near = snapped(start, marks, reach)
+            // The end can land on a mark too, when the start does not.
+            let to = if near != start { near } else { snapped(start + c.len, marks, reach) - c.len }
+            to = std.num.max<i64>(to, 0)
+            if to == c.start { return .None }
+            .Some(.Move { clip: id, start: seconds(to) })
+        }
+        .Start => {
+            let to = std.num.clamp<i64>(snapped(c.start + by, marks, reach), 0, c.end() - 1)
+            if to == c.start { return .None }
+            .Some(.Trim { clip: id, start: .Some(seconds(to)), ripple: main })
+        }
+        .End => {
+            let to = std.num.max<i64>(snapped(c.end() + by, marks, reach), c.start + 1)
+            if to == c.end() { return .None }
+            .Some(.Trim { clip: id, end: .Some(seconds(to)), ripple: main })
+        }
+    }
+}
+
+/// Whether track `ti` is the bottom picture track. Its clips follow each other, so shortening one
+/// pulls the rest of the video along.
+pub fn is_main(e: Edit, ti: u64) -> bool { e.tracks.find_index({ t => t.kind == .Video }) is .Some(first) && first == ti }
+
+priv fn snapped(at: i64, marks: Vec<i64>, reach: i64) -> i64 {
+    let best = at
+    let far = reach + 1
+    for m in marks { if (m - at).abs() < far { best = m; far = (m - at).abs() } }
+    best
+}
