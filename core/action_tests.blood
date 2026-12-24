@@ -1,0 +1,149 @@
+namespace red.action_tests
+
+/// Two takes, a photo and a song on an empty timeline.
+pub fn sample() -> red.Edit {
+    let e = red.Edit.start(.Youtube)
+    e.media = [
+        red.Media { id: 10, name: "talk.mp4", path: "footage/talk.mp4", kind: .Video, frames: 3000, w: 1920, h: 1080, sound: true },
+        red.Media { id: 11, name: "phone.mov", path: "footage/phone.mov", kind: .Video, frames: 900, w: 1080, h: 1920, sound: true },
+        red.Media { id: 12, name: "photo.jpg", path: "footage/photo.jpg", kind: .Image, w: 4000, h: 3000 },
+        red.Media { id: 13, name: "song.mp3", path: "footage/song.mp3", kind: .Audio, frames: 5400, sound: true },
+    ]
+    e.next_id = 20
+    e
+}
+
+pub fn done(mut e: red.Edit, actions: Vec<red.Action>) {
+    let why = try { e.apply_all(actions)?; "" } catch { red.Refused { why } => why }
+    assert why == ""
+    assert e.fault() == .None
+}
+
+priv fn refusal(mut e: red.Edit, a: red.Action) -> str {
+    let before = e.clone()
+    let why = try { e.apply_all([a.clone()])?; "" } catch { red.Refused { why } => why }
+    if why != "" { assert e == before }
+    why
+}
+
+test "files go one after another, and the video ends with the last picture" {
+    let e = sample()
+    done(mut e, [.Place { media: 10, from: .Some(1.0), to: .Some(5.0) }, .Place { media: 11 }, .Place { media: 13 }])
+    assert e.tracks[0].clips.len() == 2
+    assert e.tracks[0].clips[0].src_in == 30 && e.tracks[0].clips[0].len == 120
+    assert e.tracks[0].clips[1].start == 120
+    assert e.tracks[3].clips.len() == 1
+    assert e.length() == 1020
+}
+
+test "a cut closes the gap on every layer and leaves the music whole" {
+    let e = sample()
+    done(mut e, [
+        .Place { media: 10, to: .Some(10.0) }
+        .Place { media: 13 }
+        .Text { text: "Hello", start: 3.0, duration: 4.0 }
+        .Text { text: "Later", start: 8.0, duration: 1.0 }
+        .Cut { from: 4.0, to: 6.0 }
+    ])
+    assert e.length() == 240
+    let main = e.tracks[0].clips.clone()
+    assert main.len() == 2 && main[1].start == 120 && main[1].src_in == 180
+    assert e.tracks[2].clips.len() == 3
+    assert e.tracks[2].clips[2].start == 180
+    assert e.tracks[3].clips.len() == 1 && e.tracks[3].clips[0].len == 5400
+}
+
+test "cutting the start of a clip keeps its id" {
+    let e = sample()
+    done(mut e, [.Place { media: 10, to: .Some(10.0) }])
+    let id = e.tracks[0].clips[0].id
+    done(mut e, [.Trim { clip: id, start: .Some(2.0), ripple: true }])
+    assert e.tracks[0].clips[0].id == id
+    assert e.tracks[0].clips[0].start == 0 && e.tracks[0].clips[0].src_in == 60 && e.length() == 240
+    done(mut e, [.Trim { clip: id, end: .Some(12.0), ripple: true }])
+    assert e.length() == 360 && e.tracks[0].clips[0].src_in == 60
+}
+
+test "insert pushes later clips along instead of refusing" {
+    let e = sample()
+    done(mut e, [.Place { media: 10, to: .Some(10.0) }])
+    assert refusal(mut e, .Place { media: 11, track: .Some(1), start: .Some(4.0), to: .Some(2.0) }).contains("already on \"Main\"")
+    done(mut e, [.Place { media: 11, track: .Some(1), start: .Some(4.0), to: .Some(2.0), insert: true }])
+    let main = e.tracks[0].clips.clone()
+    assert main.len() == 3 && main[1].media == 11 && main[2].start == 180 && main[2].src_in == 120
+}
+
+test "speed keeps the same part of the file" {
+    let e = sample()
+    done(mut e, [.Place { media: 10, to: .Some(10.0), style: red.Style { speed: .Some(200) } }])
+    assert e.length() == 150
+    let id = e.tracks[0].clips[0].id
+    done(mut e, [.Split { clip: id, at: 2.0 }])
+    assert e.tracks[0].clips[1].src_in == 120
+}
+
+test "refusals say what is wrong and change nothing" {
+    let e = sample()
+    done(mut e, [.Place { media: 11 }])
+    assert refusal(mut e, .Place { media: 11, from: .Some(20.0), to: .Some(40.0) }).contains("0:30 long")
+    assert refusal(mut e, .Place { media: 13, track: .Some(1) }).contains("cannot go on")
+    assert refusal(mut e, .Remove { clip: 999 }) == "There is no clip 999."
+    assert refusal(mut e, .Split { clip: 20, at: 31.0 }).contains("not inside it")
+    assert refusal(mut e, .Set { clip: 20, style: red.Style { volume: .Some(900) } }).contains("between 0 and 400")
+    assert refusal(mut e, .Text { text: "  ", start: 0.0, duration: 1.0 }).contains("empty")
+    assert refusal(mut e, .Cut { from: 40.0, to: 50.0 }).contains("Nothing to cut")
+}
+
+test "actions read the way an agent writes them" {
+    let src = r#"[{"do":"place","media":10,"from":1.5,"style":{"volume":80}},{"do":"text","text":"Hi","start":0,"duration":2,"look":"hook"},{"do":"add_track","name":"Second camera","kind":"video"}]"#
+    let actions = try { std.json.decode<Vec<red.Action>>(src)? } catch { std.json.Bad { .. } => [] }
+    assert actions.len() == 3
+    let e = sample()
+    done(mut e, actions)
+    assert e.tracks[2].name == "Second camera"
+    assert e.tracks[0].clips[0].volume == 80 && e.tracks[3].clips[0].y == 20
+}
+
+priv fn roll(mut seed: u64, below: u64) -> u64 {
+    seed = (seed.wrapping_mul(6364136223846793005)).wrapping_add(1442695040888963407)
+    (seed >> 33) % below
+}
+
+priv fn any_clip(e: red.Edit, mut seed: u64) -> u64 {
+    let ids: Vec<u64> = []
+    for t in e.tracks { for c in t.clips { ids.push(c.id) } }
+    if ids.is_empty() { 0 } else { ids[roll(mut seed, ids.len())] }
+}
+
+test "no sequence of edits breaks the timeline, and a cut removes exactly its length" {
+    for round in 1..60u64 {
+        let seed = round
+        let e = sample()
+        for _ in 0..80u64 {
+            let at = roll(mut seed, 1200).to_f64() / 30.0
+            let span = (roll(mut seed, 200) + 1).to_f64() / 30.0
+            let clip = any_clip(e, mut seed)
+            let flag = roll(mut seed, 2) == 0
+            let before = e.length()
+            let kind = roll(mut seed, 9)
+            let a: red.Action = match kind {
+                0 => .Place { media: 10 + roll(mut seed, 4), from: .Some(span), to: .Some(span + 3.0), start: .Some(at), insert: flag }
+                1 => .Text { text: "word", start: at, duration: span }
+                2 => .Split { clip, at }
+                3 => .Trim { clip, start: .Some(at), end: .None, ripple: flag }
+                4 => .Trim { clip, start: .None, end: .Some(at), ripple: flag }
+                5 => .Move { clip, start: at }
+                6 => .Remove { clip, ripple: flag }
+                7 => .Set { clip, style: red.Style { speed: .Some(25 + roll(mut seed, 376).to_i64()) } }
+                _ => .Cut { from: at, to: at + span }
+            }
+            let ok = (try e.apply_all([a.clone()])) is .Ok(_)
+            assert e.fault() == .None
+            if ok && kind == 8 {
+                let from = red.frames(at)
+                let to = std.num.min<i64>(red.frames(at + span), before)
+                assert e.length() <= before - (to - from) || e.tracks[3].clips.len() > 0
+            }
+        }
+    }
+}

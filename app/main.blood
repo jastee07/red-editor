@@ -1,0 +1,6 @@
+namespace red
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } { std.sys.Stdio.eprintln("red") }
+    0
+}
