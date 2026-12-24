@@ -1,0 +1,210 @@
+/// What is said in the footage: transcripts, captions made from them, and taking out the pauses.
+namespace red
+
+/// One spoken word, in seconds of its file.
+@derive(Eq, Show, std.Json)
+pub struct Word { pub text: str, pub from: f64, pub to: f64 }
+
+@derive(Eq, Show, std.Json)
+pub struct Transcript { pub words: Vec<Word> = [] }
+
+priv fn words_file(root: str, media: u64) -> str { std.path.join(std.path.join(red_dir(root), "words"), "${media}.json") }
+
+pub fn has_transcript(root: str, media: u64) -> bool needs { std.sys.Fs } { there(words_file(root, media)) }
+
+pub fn read_transcript(root: str, media: u64) -> Transcript needs { std.sys.Fs } fails { Refused } {
+    if !has_transcript(root, media) { fail Refused { why: "File ${media} has no transcript yet." } }
+    read_file<Transcript>(words_file(root, media))?
+}
+
+/// Saves a transcript made elsewhere. Words must be in order and have a length.
+pub fn save_transcript(root: str, m: Media, move t: Transcript) needs { std.sys.Fs } fails { Refused } {
+    let last = 0.0
+    if t.words.is_empty() { fail Refused { why: "The transcript has no words." } }
+    for w in t.words {
+        if w.to < w.from || w.from < last - 0.5 { fail Refused { why: "The word \"${w.text}\" at ${decimal(w.from, 2)} is out of order." } }
+        last = w.from
+    }
+    if frames(last) > m.frames { fail Refused { why: "The transcript is longer than \"${m.name}\". Times are in seconds." } }
+    write_file(words_file(root, m.id), std.json.encode<Transcript>(t))?
+}
+
+@derive(std.Json)
+priv struct WhisperOut { transcription: Vec<WhisperPart> = [] }
+
+@derive(std.Json)
+priv struct WhisperPart { offsets: WhisperSpan, text: str = "" }
+
+@derive(std.Json)
+priv struct WhisperSpan { from: i64, to: i64 }
+
+/// The speech model whisper.cpp uses: `RED_WHISPER_MODEL`, or the first `ggml-*.bin` in
+/// `~/.red/models`.
+pub fn whisper_model() -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+    if std.sys.Env.var("RED_WHISPER_MODEL") is .Some(path) { return .Some(path) }
+    let dir = std.path.join(std.sys.Env.var("HOME") ?? "", ".red/models")
+    let entries = try { std.sys.Fs.list(dir)? } catch { _ => [] }
+    for f in entries { if f.name.starts_with("ggml-") && f.name.ends_with(".bin") { return .Some(std.path.join(dir, f.name)) } }
+    .None
+}
+
+/// Listens to file `m` with whisper.cpp on this computer, one word at a time, and keeps the result.
+pub fn transcribe(root: str, m: Media) -> Transcript needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Refused } {
+    if has_transcript(root, m.id) { return read_transcript(root, m.id)? }
+    if !m.sound { fail Refused { why: "\"${m.name}\" has no sound." } }
+    if std.sys.which("whisper-cli", .AllowScripts) is .None {
+        fail Refused { why: "Red cannot listen to speech yet: `whisper-cli` is not installed. `red doctor` says how to add it." }
+    }
+    let .Some(model) = whisper_model() else {
+        fail Refused { why: "Red cannot listen to speech yet: there is no speech model in ~/.red/models. `red doctor` says how to get one." }
+    }
+    let dir = cache_dir(root)
+    let base = "listen-${m.id}"
+    defer clear(dir, base)
+    let _ = run_tool(ffmpeg(root, ["-i", media_path(root, m), "-map", "0:a:0", "-ar", "16000", "-ac", "1", "${base}.wav"]), 1_000_000)?
+    let cmd = std.sys.command("whisper-cli")
+    cmd.cwd = dir.clone()
+    // One word per part, split where words end.
+    cmd.args = ["-m", model, "-l", "auto", "-ml", "1", "-sow", "-oj", "-of", base.clone(), "-f", "${base}.wav"]
+    let _ = run_tool(cmd, 64_000_000)?
+    let heard = parse_whisper(read_file<WhisperOut>(std.path.join(dir, "${base}.json"))?)
+    save_transcript(root, m, heard.clone())?
+    heard
+}
+
+priv fn parse_whisper(out: WhisperOut) -> Transcript {
+    let t = Transcript {}
+    for part in out.transcription {
+        let text = part.text.trim()
+        // Whisper marks music and noise as [MUSIC] or (laughs); those are not words.
+        if text.is_empty() || text.starts_with("[") || text.starts_with("(") { continue }
+        t.words.push(Word { text, from: part.offsets.from.to_f64() / 1000.0, to: part.offsets.to.to_f64() / 1000.0 })
+    }
+    t
+}
+
+/// A word where it is heard in the video.
+@derive(Eq, Show)
+pub struct Spoken { pub text: str, pub from: i64, pub to: i64 }
+
+/// The words heard on the timeline, in order. `t` gives each file's transcript.
+pub fn spoken(e: Edit, t: Map<u64, Transcript>) -> Vec<Spoken> {
+    let out: Vec<Spoken> = []
+    for track in e.tracks {
+        if track.muted || track.music || track.kind == .Text { continue }
+        for c in track.clips {
+            if c.volume == 0 { continue }
+            let .Some(heard) = t.get_view(c.media) else { continue }
+            let last = c.src_in + c.source_len(c.len)
+            for w in heard.words {
+                let from = frames(w.from)
+                let to = std.num.max<i64>(frames(w.to), from + 1)
+                // A word belongs to the clip that holds its middle.
+                let middle = (from + to) / 2
+                if middle < c.src_in || middle >= last { continue }
+                let a = std.num.max<i64>(c.start + (from - c.src_in) * 100 / c.speed, c.start)
+                let b = std.num.min<i64>(c.start + (to - c.src_in) * 100 / c.speed, c.end())
+                out.push(Spoken { text: w.text.clone(), from: a, to: std.num.max<i64>(b, a + 1) })
+            }
+        }
+    }
+    out.sort_by({ a, b => a.from.cmp(b.from) })
+    out
+}
+
+/// Phrases with their times, one per line: the quickest way for an agent to read footage.
+pub fn phrases(words: Vec<Spoken>) -> str {
+    let out = ""
+    let line = ""
+    let from: i64 = 0
+    let to: i64 = 0
+    for w in words {
+        if !line.is_empty() && (w.from - to > FPS / 2 || line.len > 90) {
+            out.push("[${decimal(seconds(from), 2)}-${decimal(seconds(to), 2)}] ${line}\n")
+            line = ""
+        }
+        if line.is_empty() { from = w.from } else { line.push(" ") }
+        line.push(w.text)
+        to = w.to
+    }
+    if !line.is_empty() { out.push("[${decimal(seconds(from), 2)}-${decimal(seconds(to), 2)}] ${line}\n") }
+    out
+}
+
+/// Replaces the captions with new ones for everything said in the video. `per_line` is how many
+/// words show at once. Returns how many captions were made.
+pub fn Edit.caption(mut e: Edit, words: Vec<Spoken>, per_line: i64, style: Style) -> u64 fails { Refused } {
+    if words.is_empty() { fail Refused { why: "Nothing is said in the video, or its files have no transcript yet." } }
+    let ti = match e.tracks.find_index({ t => t.name == "Captions" && t.kind == .Text }) {
+        .Some(ti) => ti
+        .None => {
+            e.apply(.AddTrack { name: "Captions", kind: .Text })?
+            e.tracks.len() - 1
+        }
+    }
+    let track = e.tracks[ti].id
+    // New captions keep the place and size the person gave the old ones.
+    let old: Option<Clip> = if e.tracks[ti].clips.is_empty() { .None } else { .Some(e.tracks[ti].clips[0].clone()) }
+    e.tracks[ti].clips = []
+    let made: u64 = 0
+    let i: u64 = 0
+    while i < words.len() {
+        let text = words[i].text.clone()
+        let n: i64 = 1
+        let j = i + 1
+        while j < words.len() && n < per_line && words[j].from - words[j - 1].to < FPS / 2 && !ends_phrase(words[j - 1].text) {
+            text.push(" ")
+            text.push(words[j].text)
+            n += 1
+            j += 1
+        }
+        let from = words[i].from
+        // Hold a caption until the next one when the gap is short, so the words do not flicker.
+        let next = if j < words.len() { words[j].from } else { words[j - 1].to + FPS / 2 }
+        let end = if next - words[j - 1].to < FPS / 2 { next } else { words[j - 1].to + FPS / 5 }
+        let to = std.num.max<i64>(std.num.min<i64>(end, e.length()), from + 1)
+        let own = std.num.max<i64>(from, e.tracks[ti].end())
+        if to > own {
+            e.apply(.Text { text, start: seconds(own), duration: seconds(to - own), track: .Some(track), look: .Caption, style: style.clone() })?
+            let last = e.tracks[ti].clips.len() - 1
+            if old is .Some(o) {
+                if style.x is .None { e.tracks[ti].clips[last].x = o.x }
+                if style.y is .None { e.tracks[ti].clips[last].y = o.y }
+                if style.scale is .None { e.tracks[ti].clips[last].scale = o.scale }
+                e.tracks[ti].clips[last].look = o.look
+            }
+            made += 1
+        }
+        i = j
+    }
+    made
+}
+
+priv fn ends_phrase(word: str) -> bool {
+    word.ends_with(".") || word.ends_with("?") || word.ends_with("!") || word.ends_with(",") || word.ends_with(":") || word.ends_with(";")
+}
+
+/// Takes the quiet stretches out of the main track. `quiet` holds each file's silences in its own
+/// frames; `keep` frames of quiet stay on each side of a cut so speech can breathe. Returns the
+/// number of cuts and how much time they saved.
+pub fn Edit.tighten(mut e: Edit, quiet: Map<u64, Vec<(i64, i64)>>, keep: i64) -> (u64, i64) {
+    let holes: Vec<(i64, i64)> = []
+    let .Some(ti) = e.tracks.find_index({ t => t.kind == .Video }) else { return (0, 0) }
+    for c in e.tracks[ti].clips {
+        let .Some(found) = quiet.get_view(c.media) else { continue }
+        for (a, b) in found.view_of() {
+            // Quiet that reaches the edge of the clip needs no room on that side.
+            let from = if a <= c.src_in { c.start } else { c.start + (a - c.src_in) * 100 / c.speed + keep }
+            let to = if b >= c.src_in + c.source_len(c.len) { c.end() } else { c.start + (b - c.src_in) * 100 / c.speed - keep }
+            if from >= c.end() || to <= c.start || to - from < 3 { continue }
+            holes.push((from, to))
+        }
+    }
+    let before = e.length()
+    // From the end, so earlier times stay right.
+    for i in 0..holes.len() {
+        let (from, to) = holes[holes.len() - 1 - i]
+        cut(mut e, from, to)
+    }
+    (holes.len(), before - e.length())
+}

@@ -1,0 +1,55 @@
+namespace red.render_tests
+
+test "long words wrap into even lines that fit the frame" {
+    let lines = red.balanced(.Hook, "Five things I learned about sourdough bread", 14000)
+    assert lines.len() == 2
+    assert lines[1].len > 12
+    assert red.wrap(.Title, "one\ntwo", 90000).len() == 2
+    let c = red.Clip { id: 1, start: 0, len: 30, text: "Five things I learned about sourdough bread", look: .Hook, x: 2 }
+    for (w, h) in [(1920i64, 1080i64), (1080, 1920), (270, 480)] {
+        for line in red.set_words(c, w, h).lines {
+            assert line.x - line.w / 2 >= 0 && line.x + line.w / 2 <= w
+            assert line.base > 0 && line.base < h
+        }
+    }
+}
+
+test "only clips inside the window are opened" {
+    let e = red.action_tests.sample()
+    red.action_tests.done(mut e, [.Place { media: 10, to: .Some(10.0) }, .Place { media: 11, to: .Some(10.0) }, .Place { media: 13 }])
+    assert red.picture(e, "/v", 0, 300, 640, 360).count == 1
+    assert red.picture(e, "/v", 299, 301, 640, 360).count == 2
+    let j = red.picture(e, "/v", 450, 451, 640, 360)
+    assert j.count == 1 && j.inputs.contains("/v/footage/phone.mov") && j.inputs.contains("5")
+    assert red.sound(e, "/v", 0, 300).count == 2
+}
+
+test "a split that changes nothing makes no fade, and a cut does" {
+    let e = red.action_tests.sample()
+    red.action_tests.done(mut e, [.Place { media: 10, to: .Some(4.0) }, .Split { clip: 20, at: 2.0 }])
+    let whole = red.sound(e, "/v", 0, 120).filter
+    assert whole.split("afade").len() == 3
+    red.action_tests.done(mut e, [.Cut { from: 1.5, to: 2.5 }])
+    assert red.sound(e, "/v", 0, 90).filter.split("afade").len() == 5
+}
+
+test "sound is never divided inside a clip whose speed is changed" {
+    let e = red.action_tests.sample()
+    red.action_tests.done(mut e, [
+        .Place { media: 10, to: .Some(20.0) }
+        .Place { media: 10, from: .Some(20.0), to: .Some(80.0), style: red.Style { speed: .Some(150) } }
+        .Place { media: 10, from: .Some(80.0) }
+    ])
+    let at: i64 = 0
+    for (from, to) in red.sound_windows(e) {
+        assert from == at && to > from
+        assert to == e.length() || !(to > 600 && to < 1800)
+        at = to
+    }
+    assert at == e.length()
+}
+
+test "silence is read from what ffmpeg prints" {
+    let said = "[silencedetect @ 0x1] silence_start: -0.01\n[silencedetect @ 0x1] silence_end: 1.5 | silence_duration: 1.51\nframe=1\n[silencedetect @ 0x1] silence_start: 9"
+    assert red.parse_silences(said, 300) == [(0i64, 45i64), (270i64, 300i64)]
+}

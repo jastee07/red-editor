@@ -1,3 +1,7 @@
 /// The editing engine: the timeline and every edit on it, the ffmpeg pictures and sound, the
 /// project folder, and the tools an agent calls.
-Package { name: "red.core" }
+Package {
+    name: "red.core"
+    entry: "red.cli.main"
+    deps: [Dep { name: "image", source: .Blood, caps: [] }]
+}

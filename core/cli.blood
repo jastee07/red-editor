@@ -1,0 +1,155 @@
+/// The commands that need no window. `red` runs these too; `red.cli.main` builds them alone, for a
+/// machine without a screen.
+namespace red.cli
+
+pub const HELP: str = """
+    red FOLDER              open a video (makes the folder if it is new)
+    red new FOLDER [FORMAT] make a project: youtube, vertical, square or portrait
+    red add FOLDER FILE...  add footage, photos or music
+    red edit FOLDER JSON    make changes, written as a list of actions
+    red look FOLDER         print the timeline
+    red frame FOLDER SECONDS OUT.jpg   save one frame
+    red export FOLDER [OUT.mp4]        write the finished video
+    red mcp FOLDER          serve the editing tools to an agent
+    red doctor              check that everything Red needs is installed
+    """
+
+/// Runs one command and returns the exit status, or `None` when it is not one of these.
+pub fn run(args: Vec<str>) -> Option<u8> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    if args.is_empty() { return .None }
+    let known: Vec<str> = ["new", "add", "edit", "look", "frame", "export", "mcp", "doctor", "help", "--help", "-h"]
+    if !known.contains(args[0]) { return .None }
+    if args[0] == "doctor" { return .Some(doctor()) }
+    if args[0] == "mcp" && args.len() > 1 && red.is_project(full_path(args[1])) { return .Some(red.mcp.serve(full_path(args[1]))) }
+    try {
+        command(args)?
+        .Some(0u8)
+    } catch {
+        red.Refused { why } => {
+            std.sys.Stdio.eprintln("red: ${why}")
+            .Some(1u8)
+        }
+    }
+}
+
+pub fn say(line: str) needs { std.sys.Stdio } { let _ = try std.sys.Stdio.write_out(std.bytes.of_str("${line}\n")) }
+
+/// `path` from the current folder, with no `.` or `..` left in it.
+pub fn full_path(path: str) -> str needs { std.sys.Env } {
+    let here = std.sys.Env.var("PWD") ?? ""
+    let whole = std.path.normalize(if path.starts_with("/") { path.clone() } else { std.path.join(here, path) })
+    if whole.len > 1 && whole.ends_with("/") { whole[0..whole.len - 1].clone() } else { whole }
+}
+
+priv fn need(args: Vec<str>, i: u64, what: str) -> str fails { red.Refused } {
+    if i < args.len() { args[i].clone() } else { fail red.Refused { why: "Say ${what}. `red help` lists the commands." } }
+}
+
+pub fn format_named(name: str) -> red.Format fails { red.Refused } {
+    try { std.json.decode<red.Format>("\"${name}\"")? } catch {
+        std.json.Bad { .. } => fail red.Refused { why: "There is no format \"${name}\". Use youtube, vertical, square or portrait." }
+    }
+}
+
+priv fn command(args: Vec<str>) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { red.Refused } {
+    let verb = args[0].clone()
+    if verb.contains("help") || verb == "-h" { say(HELP); return }
+    let root = full_path(need(args, 1, "which folder")?)
+    if verb == "new" {
+        let format: red.Format = if args.len() > 2 { format_named(args[2])? } else { .Youtube }
+        red.open_project(root, format)?
+        say("Made ${root}. Put your footage in ${red.footage_dir(root)}.")
+        return
+    }
+    if !red.is_project(root) { fail red.Refused { why: "${root} is not a Red project. `red new` makes one." } }
+    match verb {
+        "add" => {
+            let _ = need(args, 2, "which file")?
+            for i in 2..args.len() {
+                let id = red.import_file(root, .You, full_path(args[i]))?
+                say("${id} ${red.file_name(args[i])}")
+            }
+        }
+        "edit" => {
+            let actions = try { std.json.decode<Vec<red.Action>>(need(args, 2, "what to change")?)? } catch {
+                std.json.Bad { .. } => fail red.Refused { why: "The changes are not a list of actions." }
+                red.Refused { why } => fail red.Refused { why: why.clone() }
+            }
+            let p = red.change(root, .You, "Edited from the command line", { mut e => try e.apply_all(actions) })?
+            say("${red.clock(p.edit.length())}")
+        }
+        "look" => say(std.json.encode_pretty<red.Edit>(red.load(root)?.edit))
+        "frame" => {
+            let at = try { std.num.parse_f64(need(args, 2, "which second")?)? } catch {
+                std.Malformed { .. } => fail red.Refused { why: "\"${args[2]}\" is not a number of seconds." }
+                red.Refused { why } => fail red.Refused { why: why.clone() }
+            }
+            let e = red.load(root)?.edit
+            red.ready(root)?
+            let (w, h) = e.format.size()
+            let pixels = red.still(root, e, red.frames(at), w, h)?
+            let out = full_path(need(args, 3, "where to save the frame")?)
+            try { std.sys.Fs.write_atomic(out, red.jpeg(pixels, w, h)?)? } catch {
+                std.sys.IoError { kind, path } => fail red.trouble("Could not save the frame", std.sys.IoError { kind, path: path.clone() })
+                red.Refused { why } => fail red.Refused { why: why.clone() }
+            }
+        }
+        _ => {
+            let e = red.load(root)?.edit
+            let out = if args.len() > 2 { full_path(args[2]) } else { red.export_path(root, e) }
+            red.export_video(root, e, out, { percent => say("${percent}%") })?
+            say(out)
+        }
+    }
+}
+
+/// Checks each program Red leans on and says how to get what is missing.
+priv fn doctor() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let mac = std.os.target() is .MacOs
+    let bad: u8 = 0
+    let filters = tool_output("ffmpeg", ["-hide_banner", "-filters"])
+    if filters.is_empty() {
+        bad = 1
+        say("Missing  ffmpeg, which makes every picture and sound.")
+        say(if mac { "         brew install ffmpeg-full" } else { "         sudo apt install ffmpeg" })
+    } else {
+        say("OK       ffmpeg")
+        if !filters.contains(" drawtext ") {
+            bad = 1
+            say("Missing  text in ffmpeg: titles and captions will fail.")
+            say(if mac { "         brew uninstall ffmpeg && brew install ffmpeg-full && brew link --force ffmpeg-full" } else { "         install an ffmpeg built with libfreetype" })
+        }
+        if !filters.contains(" zscale ") { say("Note     This ffmpeg cannot convert HDR phone video. Film in SDR, or install a full build.") }
+    }
+    if std.sys.which("ffprobe", .AllowScripts) is .None { bad = 1; say("Missing  ffprobe. It comes with ffmpeg.") }
+    if std.sys.which("claude", .AllowScripts) is .Some(_) { say("OK       Claude Code") } else {
+        bad = 1
+        say("Missing  Claude Code, the agent you chat with.")
+        say("         https://code.claude.com/docs/en/setup, then run `claude` once to sign in")
+    }
+    let ear = std.sys.which("whisper-cli", .AllowScripts) is .Some(_)
+    let model = red.whisper_model() is .Some(_)
+    if ear && model { say("OK       Speech recognition") } else {
+        say("Optional Speech recognition, for captions and cutting by what is said.")
+        if !ear { say(if mac { "         brew install whisper-cpp" } else { "         build whisper.cpp and put whisper-cli on your PATH" }) }
+        if !model {
+            say("         mkdir -p ~/.red/models && curl -L -o ~/.red/models/ggml-base.en.bin \\")
+            say("           https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en.bin")
+        }
+    }
+    bad
+}
+
+priv fn tool_output(program: str, args: Vec<str>) -> str needs { std.sys.Process } {
+    let cmd = std.sys.command(program)
+    cmd.args = args.clone()
+    try { std.bytes.to_str(red.run_tool(cmd, 4_000_000)?.stdout)? } catch { _ => "" }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        if run(std.os.args()) is .Some(code) { return code }
+        say(HELP)
+        2u8
+    }
+}

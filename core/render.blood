@@ -1,0 +1,274 @@
+/// Turns a stretch of an edit into ffmpeg arguments. The preview still, playback and the exported
+/// file are all made here, so what the person sees is what they get.
+namespace red
+
+/// Audio samples in one frame at 48 kHz.
+pub const SAMPLES: i64 = 1600
+
+/// A text file ffmpeg reads one line of words from. Its name is made from what it holds.
+@derive(Eq, Show)
+pub struct TextFile { pub name: str, pub text: str }
+
+/// ffmpeg inputs and filter for one stretch of the edit. The caller adds `-map` and an output.
+@derive(Eq, Show)
+pub struct Job {
+    pub inputs: Vec<str> = []
+    pub count: i64 = 0
+    pub filter: str = ""
+    pub texts: Vec<TextFile> = []
+}
+
+priv fn Job.input(mut j: Job, args: Vec<str>) -> i64 {
+    for a in args { j.inputs.push(a.clone()) }
+    j.count += 1
+    j.count - 1
+}
+
+priv fn at_seconds(frames: i64) -> str { decimal(frames.to_f64() / FPS.to_f64(), 6) }
+
+pub fn media_path(root: str, m: Media) -> str {
+    if m.path.starts_with("/") { m.path.clone() } else { std.path.join(root, m.path) }
+}
+
+priv fn even(x: i64) -> i64 { std.num.max<i64>(x / 2 * 2, 2) }
+
+/// The picture for frames `from..to` at `w` by `h`, as the stream `[v]` in BT.709.
+pub fn picture(e: Edit, root: str, from: i64, to: i64, w: i64, h: i64) -> Job {
+    let j = Job {}
+    j.filter = "color=c=black:s=${w}x${h}:r=${FPS},trim=end_frame=${to - from},format=yuv420p,setsar=1[b0]"
+    let n: i64 = 0
+    for t in e.tracks {
+        if t.hidden || t.kind == .Audio { continue }
+        for c in t.clips {
+            if c.end() <= from || c.start >= to { continue }
+            let under = "[b${n}]"
+            let over = "[b${n + 1}]"
+            if t.kind == .Text { draw_words(mut j, c, n, from, w, h, under, over) }
+            else {
+                let .Some(mi) = e.find_media(c.media) else { continue }
+                draw_picture(mut j, c, e.media[mi], root, n, from, to, w, h)
+                j.filter.push(";${under}[c${n}]overlay=x=${w * c.x / 100}-w/2:y=${h * c.y / 100}-h/2:eof_action=pass${over}")
+            }
+            n += 1
+        }
+    }
+    j.filter.push(";[b${n}]null[v]")
+    j
+}
+
+/// One clip's picture as `[c<n>]`, timed to the window.
+priv fn draw_picture(mut j: Job, c: Clip, m: Media, root: str, n: i64, from: i64, to: i64, w: i64, h: i64) {
+    // The part of the clip inside the window, in the clip's own frames.
+    let first = std.num.max<i64>(from - c.start, 0)
+    let count = std.num.min<i64>(to, c.end()) - c.start - first
+    let path = media_path(root, m)
+    let i = if m.kind == .Image {
+        j.input(["-loop", "1", "-framerate", "${FPS}", "-t", at_seconds(count), "-i", path])
+    } else {
+        j.input([
+            "-ss", at_seconds(c.src_in + c.source_len(first))
+            "-t", at_seconds(c.source_len(count) + 3)
+            "-i", path
+        ])
+    }
+    let f = ";[${i}:v]"
+    if c.speed == 100 { f.push("setpts=PTS-STARTPTS") } else { f.push("setpts=(PTS-STARTPTS)*100/${c.speed}") }
+    // A file whose picture stops a little before its sound holds its last frame.
+    f.push(",fps=${FPS}:start_time=0,tpad=stop=-1:stop_mode=clone,trim=end_frame=${count}")
+    if m.hdr {
+        f.push(",zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p")
+    }
+    let bw = even(w * c.scale / 100)
+    let bh = even(h * c.scale / 100)
+    let cw = std.num.min<i64>(bw, w)
+    let ch = std.num.min<i64>(bh, h)
+    let bt = "out_color_matrix=bt709:out_range=tv"
+    let crop = ":(iw-ow)*${c.focus_x}/100:(ih-oh)*${c.focus_y}/100"
+    let inside = "scale=${bw}:${bh}:force_original_aspect_ratio=decrease:force_divisible_by=2:${bt},crop=min(iw\\,${w}):min(ih\\,${h})${crop}"
+    match c.fit {
+        .Cover => f.push(",scale=${bw}:${bh}:force_original_aspect_ratio=increase:force_divisible_by=2:${bt},crop=${cw}:${ch}${crop}")
+        .Contain => f.push(",${inside}")
+        .Blur => {
+            let sw = even(cw / 8)
+            let sh = even(ch / 8)
+            f.push(",split[s${n}][p${n}];[s${n}]scale=${sw}:${sh}:force_original_aspect_ratio=increase:${bt},crop=${sw}:${sh}")
+            f.push(",gblur=sigma=${std.num.max<i64>(sw / 16, 2)},scale=${cw}:${ch},eq=brightness=-0.08[g${n}]")
+            f.push(";[p${n}]${inside}[q${n}];[g${n}][q${n}]overlay=(W-w)/2:(H-h)/2")
+        }
+    }
+    f.push(",setsar=1")
+    if c.brightness != 100 || c.contrast != 100 || c.saturation != 100 {
+        f.push(",eq=brightness=${decimal((c.brightness - 100).to_f64() / 200.0, 3)}")
+        f.push(":contrast=${decimal(c.contrast.to_f64() / 100.0, 2)}:saturation=${decimal(c.saturation.to_f64() / 100.0, 2)}")
+    }
+    f.push(fades(c, first))
+    // From the clip's own time to the window's.
+    f.push(",setpts=PTS${signed(c.start - from)}[c${n}]")
+    j.filter.push(f)
+}
+
+priv fn signed(x: i64) -> str { if x < 0 { "${x}" } else { "+${x}" } }
+
+/// Fades on a stream whose first frame is frame `first` of the clip. Leaves it in the clip's time.
+priv fn fades(c: Clip, first: i64) -> str {
+    let f = ",setpts=PTS+${first}"
+    if c.fade_in == 0 && c.fade_out == 0 { return f }
+    f.push(",format=yuva420p")
+    if c.fade_in > 0 { f.push(",fade=t=in:st=0:d=${at_seconds(c.fade_in)}:alpha=1") }
+    if c.fade_out > 0 {
+        f.push(",fade=t=out:st=${at_seconds(std.num.max<i64>(c.len - c.fade_out, 0))}:d=${at_seconds(c.fade_out)}:alpha=1")
+    }
+    f
+}
+
+priv fn draw_words(mut j: Job, c: Clip, n: i64, from: i64, w: i64, h: i64, under: str, over: str) {
+    let set = set_words(c, w, h)
+    let fading = c.fade_in > 0 || c.fade_out > 0
+    let when = if fading { "" } else { ":enable='gte(n,${c.start - from})*lt(n,${c.end() - from})'" }
+    let draw = ""
+    let s = set.size
+    // On a clear sheet the box has to replace what is there; blending would leave it clear.
+    let solid = if fading { ":replace=1" } else { "" }
+    if c.look == .Hook || c.look == .Label {
+        let ink = if c.look == .Hook { "white@0.96" } else { "black@0.66" }
+        let pad = s * 34 / 100
+        for line in set.lines {
+            if !draw.is_empty() { draw.push(",") }
+            draw.push("drawbox=x=${line.x - line.w / 2 - pad}:y=${line.base - s * 100 / 100}:w=${line.w + pad * 2}:h=${s * 134 / 100}:color=${ink}:t=fill${solid}${when}")
+        }
+    }
+    let ink = match c.look {
+        .Title => "fontcolor=white:shadowcolor=black@0.55:shadowx=${std.num.max<i64>(s / 24, 1)}:shadowy=${std.num.max<i64>(s / 24, 1)}"
+        .Caption => "fontcolor=white:borderw=${std.num.max<i64>(s / 11, 1)}:bordercolor=black"
+        .Label => "fontcolor=white"
+        .Hook => "fontcolor=0x141414"
+    }
+    for line in set.lines {
+        if !draw.is_empty() { draw.push(",") }
+        let name = "words-${name_of(line.text)}.txt"
+        // `ascent` is how far this line's tallest letter rises, so every line sits on its baseline.
+        draw.push("drawtext=fontfile=${c.look.font_file()}:textfile=${name}:expansion=none:fontsize=${s}:x=${line.x}-text_w/2:y=${line.base}-ascent:${ink}${when}")
+        j.texts.push(TextFile { name, text: line.text.clone() })
+    }
+    if draw.is_empty() { draw.push("null") }
+    if !fading {
+        j.filter.push(";${under}${draw}${over}")
+        return
+    }
+    // Fading words are drawn on a clear sheet first, so their box fades with them.
+    j.filter.push(";color=c=black@0:s=${w}x${h}:r=${FPS},trim=end_frame=${c.len},format=yuva420p,${draw}")
+    j.filter.push(fades(c, 0))
+    j.filter.push(",trim=start_frame=${std.num.max<i64>(from - c.start, 0)},setpts=PTS${signed(c.start - from)}[c${n}]")
+    j.filter.push(";${under}[c${n}]overlay=0:0:eof_action=pass${over}")
+}
+
+/// A file name for `text`: the same words always get the same name.
+pub fn name_of(text: str) -> str {
+    let x: u64 = 14695981039346656037
+    for i in 0..text.len { x = (x ^ text.byte(i).to_u64()).wrapping_mul(1099511628211) }
+    "${x}"
+}
+
+/// Where long sound jobs can be split: about every 30 seconds, never inside a clip whose speed is
+/// changed, because stretching it in two halves would click.
+pub fn sound_windows(e: Edit) -> Vec<(i64, i64)> {
+    let total = e.length()
+    let out: Vec<(i64, i64)> = []
+    let from: i64 = 0
+    while from < total {
+        let to = std.num.min<i64>(from + 30 * FPS, total)
+        let moved = true
+        while moved && to < total {
+            moved = false
+            for t in e.tracks {
+                for c in t.clips {
+                    if c.speed != 100 && c.start < to && to < c.end() { to = c.end(); moved = true }
+                }
+            }
+        }
+        to = std.num.min<i64>(to, total)
+        out.push((from, to))
+        from = to
+    }
+    out
+}
+
+/// The sound for frames `from..to` as two stereo 48 kHz streams: `[voice]` and `[music]`.
+pub fn sound(e: Edit, root: str, from: i64, to: i64) -> Job {
+    let j = Job {}
+    let total = e.length()
+    let voice: Vec<str> = []
+    let music: Vec<str> = []
+    for t in e.tracks {
+        if t.muted || t.kind == .Text { continue }
+        for ci in 0..t.clips.len() {
+            let c = t.clips[ci]
+            // Music ends with the video, fading out instead of stopping dead.
+            let end = std.num.min<i64>(c.end(), total)
+            if end <= from || c.start >= to || c.volume == 0 { continue }
+            let .Some(mi) = e.find_media(c.media) else { continue }
+            let m = e.media[mi]
+            if !m.sound { continue }
+            let first = std.num.max<i64>(from - c.start, 0)
+            let count = std.num.min<i64>(to, end) - c.start - first
+            let src = c.src_in + c.source_len(first)
+            // Start reading a little early: the first moment after a jump into a file can be damaged.
+            let lead = std.num.min<i64>(src, 6)
+            let i = j.input([
+                "-ss", at_seconds(src - lead)
+                "-t", at_seconds(c.source_len(count) + lead + 3)
+                "-i", media_path(root, m)
+            ])
+            let f = "[${i}:a:0]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,asetpts=PTS-STARTPTS"
+            if lead > 0 { f.push(",atrim=start_sample=${lead * SAMPLES},asetpts=PTS-STARTPTS") }
+            if c.speed < 50 { f.push(",atempo=0.5,atempo=${decimal(c.speed.to_f64() / 50.0, 3)}") }
+            else if c.speed != 100 { f.push(",atempo=${decimal(c.speed.to_f64() / 100.0, 3)}") }
+            f.push(",apad,atrim=end_sample=${count * SAMPLES}")
+            if c.volume != 100 { f.push(",volume=${decimal(c.volume.to_f64() / 100.0, 2)}") }
+            // A short fade hides the click a cut makes, except where the file simply plays on.
+            let joined_in = ci > 0 && plays_on(t.clips[ci - 1], c)
+            let joined_out = ci + 1 < t.clips.len() && plays_on(c, t.clips[ci + 1])
+            let soft: i64 = 480
+            let fade_in = if c.fade_in > 0 { c.fade_in * SAMPLES } else if joined_in { 0 } else { soft }
+            let tail = if t.music && c.end() > total { 45 } else { 0 }
+            let out = std.num.max<i64>(c.fade_out, tail)
+            let fade_out = if out > 0 { out * SAMPLES } else if joined_out { 0 } else { soft }
+            f.push(",asetpts=PTS+${first * SAMPLES}")
+            if fade_in > 0 { f.push(",afade=t=in:ss=0:ns=${fade_in}") }
+            if fade_out > 0 {
+                f.push(",afade=t=out:ss=${std.num.max<i64>((end - c.start) * SAMPLES - fade_out, 0)}:ns=${fade_out}")
+            }
+            f.push(",asetpts=PTS-STARTPTS,adelay=delays=${std.num.max<i64>(c.start - from, 0) * SAMPLES}S:all=1[a${i}]")
+            if !j.filter.is_empty() { j.filter.push(";") }
+            j.filter.push(f)
+            if t.music { music.push("[a${i}]") } else { voice.push("[a${i}]") }
+        }
+    }
+    if !j.filter.is_empty() { j.filter.push(";") }
+    j.filter.push(join_sound(voice, "[voice]", to - from))
+    j.filter.push(";")
+    j.filter.push(join_sound(music, "[music]", to - from))
+    j
+}
+
+/// `b` starts exactly where `a` stops, both on the timeline and in the file.
+priv fn plays_on(a: Clip, b: Clip) -> bool {
+    a.media == b.media && a.end() == b.start && a.speed == b.speed && a.src_in + a.source_len(a.len) == b.src_in
+}
+
+priv fn join_sound(parts: Vec<str>, name: str, frames: i64) -> str {
+    let end = "apad,atrim=end_sample=${frames * SAMPLES}${name}"
+    if parts.is_empty() { return "anullsrc=r=48000:cl=stereo,atrim=end_sample=${frames * SAMPLES}${name}" }
+    let all = std.text.join(parts, "")
+    if parts.len() == 1 { return "${all}${end}" }
+    "${all}amix=inputs=${parts.len()}:normalize=0:dropout_transition=0,${end}"
+}
+
+/// Speech over music: the music dips while someone talks. Input 0 is the voice, input 1 the music.
+pub fn mix_filter(loud: bool) -> str {
+    let f = "[0:a]asplit[v][k];[1:a][k]sidechaincompress=threshold=0.02:ratio=6:attack=15:release=350[m]"
+    f.push(";[v][m]amix=inputs=2:normalize=0:dropout_transition=0")
+    // YouTube, Instagram and TikTok all play at about -14 LUFS.
+    f.push(if loud { ",loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000[a]" } else { ",alimiter=limit=0.95:level=disabled[a]" })
+    f
+}

@@ -252,6 +252,8 @@ priv fn place(
     if !fits { fail Refused { why: "\"${e.media[mi].name}\" cannot go on the track \"${e.tracks[ti].name}\"." } }
     let at = if start is .Some(s) { frames(s) } else { e.tracks[ti].end() }
     let c = Clip { id: e.new_id(), media, start: at, len: b - a, src_in: a }
+    // Music sits under speech unless someone asks for it louder.
+    if e.tracks[ti].music { c.volume = 40 }
     if c.len < 1 { fail Refused { why: "\"to\" must come after \"from\"." } }
     restyle(mut c, style)?
     if insert { make_room(mut e, at, c.len) }

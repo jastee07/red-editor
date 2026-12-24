@@ -1,0 +1,384 @@
+/// Running ffmpeg: reading files, making frames and sound, and writing the finished video.
+namespace red
+
+/// What `ffprobe` prints, as far as it is used here.
+@derive(std.Json)
+priv struct ProbeOut { streams: Vec<ProbeStream> = [], format: ProbeFormat = ProbeFormat {} }
+
+@derive(std.Json)
+priv struct ProbeFormat { duration: Option<str> = .None }
+
+@derive(std.Json)
+priv struct ProbeStream {
+    codec_type: str = ""
+    codec_name: str = ""
+    width: i64 = 0
+    height: i64 = 0
+    duration: Option<str> = .None
+    color_transfer: str = ""
+    disposition: ProbeDisposition = ProbeDisposition {}
+    side_data_list: Vec<ProbeSide> = []
+}
+
+@derive(std.Json)
+priv struct ProbeDisposition { attached_pic: i64 = 0 }
+
+@derive(std.Json)
+priv struct ProbeSide { rotation: Option<f64> = .None }
+
+/// Runs a program and returns its output. A failure carries the last useful line it printed.
+pub fn run_tool(cmd: std.sys.Command, limit: u64) -> std.sys.BytesOutput needs { std.sys.Process } fails { Refused } {
+    let out = try { std.sys.run_bytes(cmd, limit)? } catch {
+        std.sys.IoError { kind, .. } => {
+            fail Refused {
+                why: if kind == .NotFound { "`${cmd.program}` is not installed. Run `red doctor` to see what is missing." }
+                    else { "`${cmd.program}` could not start." }
+            }
+        }
+    }
+    if out.timed_out { fail Refused { why: "`${cmd.program}` took too long and was stopped." } }
+    if out.truncated { fail Refused { why: "`${cmd.program}` made more output than expected." } }
+    let worked = match out.status { .Code { code } => code == 0u8, _ => false }
+    if !worked {
+        let said = std.bytes.to_str(out.stderr) ?? ""
+        fail Refused { why: "`${cmd.program}` failed: ${last_line(said)}" }
+    }
+    out
+}
+
+priv fn last_line(s: str) -> str {
+    let best = "it gave no reason"
+    for line in s.lines() { if !line.trim().is_empty() { best = line.trim() } }
+    best
+}
+
+/// ffmpeg, run from the cache folder so the fonts and words it reads have plain names.
+pub fn ffmpeg(root: str, args: Vec<str>) -> std.sys.Command {
+    let cmd = std.sys.command("ffmpeg")
+    cmd.cwd = cache_dir(root)
+    cmd.args = ["-hide_banner", "-nostdin", "-loglevel", "error", "-y"]
+    for a in args { cmd.args.push(a.clone()) }
+    cmd
+}
+
+/// Puts the bundled fonts in the cache folder.
+pub fn ready(root: str) needs { std.sys.Fs } fails { Refused } {
+    let dir = cache_dir(root)
+    try {
+        std.sys.Fs.make_dir_all(dir)?
+        for (name, body) in [("semibold.ttf", SEMIBOLD_BASE64), ("extrabold.ttf", EXTRABOLD_BASE64)] {
+            let path = std.path.join(dir, name)
+            if !there(path) { std.sys.Fs.write_atomic(path, std.enc.base64_decode_vec(std.bytes.of_str(body), .Standard)?)? }
+        }
+    } catch {
+        std.sys.IoError { kind, path } => fail trouble("Could not prepare the preview", std.sys.IoError { kind, path: path.clone() })
+        std.Malformed { .. } => fail Refused { why: "The bundled fonts are damaged." }
+    }
+}
+
+/// Writes the words a job draws, so ffmpeg can read them.
+pub fn put_words(root: str, j: Job) needs { std.sys.Fs } fails { Refused } {
+    for t in j.texts {
+        let path = std.path.join(cache_dir(root), t.name)
+        if !there(path) { write_file(path, t.text)? }
+    }
+}
+
+/// A command that writes frames `from..to` as raw RGBA to its output, for the window to show.
+pub fn frames_command(root: str, e: Edit, from: i64, to: i64, w: i64, h: i64) -> std.sys.Command
+    needs { std.sys.Fs } fails { Refused } {
+    let j = picture(e, root, from, to, w, h)
+    put_words(root, j)?
+    let args: Vec<str> = j.inputs.clone()
+    for a in [
+        "-filter_complex", "${j.filter};[v]scale=in_color_matrix=bt709:in_range=tv,format=rgba[o]", "-map", "[o]"
+        "-frames:v", "${to - from}", "-f", "rawvideo", "pipe:1"
+    ] { args.push(a.clone()) }
+    ffmpeg(root, args)
+}
+
+/// One frame as RGBA pixels.
+pub fn still(root: str, e: Edit, at: i64, w: i64, h: i64) -> Vec<u8>
+    needs { std.sys.Fs, std.sys.Process } fails { Refused } {
+    let last = std.num.max<i64>(e.length() - 1, 0)
+    let at = std.num.clamp<i64>(at, 0, last)
+    let out = run_tool(frames_command(root, e, at, at + 1, w, h)?, (w * h * 4).to_u64())?
+    if out.stdout.len() != (w * h * 4).to_u64() { fail Refused { why: "ffmpeg did not make the frame at ${clock(at)}." } }
+    out.stdout.clone()
+}
+
+/// The size of a preview of `format` whose long side is `long`.
+pub fn preview_size(format: Format, long: i64) -> (i64, i64) {
+    let (w, h) = format.size()
+    if w >= h { (long, long * h / w / 2 * 2) } else { (long * w / h / 2 * 2, long) }
+}
+
+/// Reads what kind of file `path` is.
+pub fn probe(root: str, path: str) -> Media needs { std.sys.Process } fails { Refused } {
+    let m = Media { id: 0, name: file_name(path), path: path.clone(), kind: .Video }
+    let cmd = std.sys.command("ffprobe")
+    cmd.args = ["-v", "error", "-show_streams", "-show_format", "-of", "json", media_path(root, m)]
+    let out = try { run_tool(cmd, 4_000_000)? } catch {
+        Refused { why } => fail Refused { why: if why.contains("not installed") { why.clone() } else { "\"${m.name}\" is not a video, sound or picture file Red can read." } }
+    }
+    let info = try { std.json.decode_bytes<ProbeOut>(out.stdout)? } catch {
+        std.json.Bad { .. } => fail Refused { why: "\"${m.name}\" could not be read." }
+    }
+    let long = seconds_of(info.format.duration)
+    let picture = false
+    for s in info.streams {
+        if s.codec_type == "audio" {
+            m.sound = true
+            long = std.f64.max(long, seconds_of(s.duration))
+        }
+        if s.codec_type == "video" && !picture && s.disposition.attached_pic == 0 {
+            picture = true
+            m.w = s.width
+            m.h = s.height
+            m.hdr = s.color_transfer == "arib-std-b67" || s.color_transfer == "smpte2084"
+            for side in s.side_data_list {
+                if side.rotation is .Some(r) && std.f64.abs(std.f64.rem_euclid(r, 180.0) - 90.0) < 1.0 {
+                    m.w = s.height
+                    m.h = s.width
+                }
+            }
+            let stills: Vec<str> = ["mjpeg", "png", "webp", "bmp", "tiff", "heic", "gif"]
+            if stills.contains(s.codec_name) && long < 0.1 { m.kind = .Image }
+        }
+    }
+    if !picture {
+        if !m.sound { fail Refused { why: "\"${m.name}\" has no picture or sound." } }
+        m.kind = .Audio
+    }
+    m.frames = if m.kind == .Image { 0 } else { std.f64.floor(long * FPS.to_f64()).to_i64() }
+    if m.kind != .Image && m.frames < 1 { fail Refused { why: "\"${m.name}\" has no length." } }
+    m
+}
+
+priv fn seconds_of(s: Option<str>) -> f64 {
+    if s is .Some(t) { try { std.num.parse_f64(t)? } catch { _ => 0.0 } } else { 0.0 }
+}
+
+pub fn file_name(path: str) -> str {
+    let cut: u64 = 0
+    for i in 0..path.len { if path.byte(i) == 47u8 { cut = i + 1 } }
+    path[cut..].clone()
+}
+
+/// Adds the file at `path` to the project and returns its id. A file already there keeps its id.
+pub fn import_file(root: str, who: Author, path: str) -> u64 needs { std.sys.Fs, std.sys.Process } fails { Refused } {
+    let inside = "${root}/"
+    let own = if path.starts_with(inside) { path[inside.len..].clone() } else { path.clone() }
+    for m in load(root)?.edit.media { if m.path == own { return m.id } }
+    if !there(if own.starts_with("/") { own } else { std.path.join(root, own) }) { fail Refused { why: "There is no file at ${path}." } }
+    let m = probe(root, own)?
+    let id: u64 = 0
+    let _ = change(root, who, "Added ${m.name}", { mut e =>
+        id = e.new_id()
+        let own = m.clone()
+        own.id = id
+        e.media.push(move own)
+        .Ok(())
+    })?
+    id
+}
+
+/// Files in `footage/` the project does not have yet, with their sizes so a caller can wait until
+/// a copy has finished.
+pub fn new_footage(root: str, e: Edit) -> Vec<(str, u64)> needs { std.sys.Fs } {
+    let out: Vec<(str, u64)> = []
+    let entries = try { std.sys.Fs.list(footage_dir(root))? } catch { _ => [] }
+    for f in entries {
+        if f.name.starts_with(".") { continue }
+        let own = "footage/${f.name}"
+        if e.media.find_index({ m => m.path == own }) is .Some(_) { continue }
+        let size = try { std.sys.Fs.stat(std.path.join(root, own))?.len } catch { _ => 0 }
+        if size > 0 { out.push((own, size)) }
+    }
+    out
+}
+
+/// Quiet stretches of file `m`, in frames of the file.
+pub fn silences(root: str, m: Media, quieter_than_db: i64, shortest: f64) -> Vec<(i64, i64)>
+    needs { std.sys.Process } fails { Refused } {
+    if !m.sound { fail Refused { why: "\"${m.name}\" has no sound." } }
+    let cmd = std.sys.command("ffmpeg")
+    cmd.args = [
+        "-hide_banner", "-nostdin", "-loglevel", "info", "-i", media_path(root, m), "-map", "0:a:0"
+        "-af", "silencedetect=n=${quieter_than_db}dB:d=${decimal(shortest, 2)}", "-f", "null", "-"
+    ]
+    parse_silences(std.bytes.to_str(run_tool(cmd, 8_000_000)?.stderr) ?? "", m.frames)
+}
+
+pub fn parse_silences(said: str, frames_long: i64) -> Vec<(i64, i64)> {
+    let out: Vec<(i64, i64)> = []
+    let open: Option<i64> = .None
+    for line in said.lines() {
+        if number_after(line, "silence_start: ") is .Some(s) { open = .Some(std.num.max<i64>(frames(s), 0)) }
+        if number_after(line, "silence_end: ") is .Some(s) && open is .Some(from) {
+            out.push((from, std.num.min<i64>(frames(s), frames_long)))
+            open = .None
+        }
+    }
+    if open is .Some(from) && from < frames_long { out.push((from, frames_long)) }
+    out
+}
+
+priv fn number_after(line: str, key: str) -> Option<f64> {
+    let at = try { line.find(key)? } catch { _ => return .None }
+    let rest: view str = line[at + key.len..]
+    let end: u64 = 0
+    while end < rest.len && rest.byte(end) != 32u8 { end += 1 }
+    try { .Some(std.num.parse_f64(rest[0..end])?) } catch { _ => .None }
+}
+
+const STEMS: [str; 2] = ["voice", "music"]
+
+/// The whole sound of `e`, mixed, as a WAV file in the cache. The same edit is only mixed once.
+pub fn mix(root: str, e: Edit, loud: bool) -> str needs { std.sys.Fs, std.sys.Process } fails { Refused } {
+    let key = name_of("${loud} ${std.json.encode<Edit>(sound_only(e))}")
+    let dir = cache_dir(root)
+    let kind = if loud { "mix-final-" } else { "mix-draft-" }
+    let path = std.path.join(dir, "${kind}${key}.wav")
+    if there(path) { return path }
+    // Ten minutes of sound is over 100 MB, so only the newest mix of each kind is kept.
+    clear(dir, kind)
+    // Speech and music are kept apart until the last step, where one ducks under the other.
+    defer { for n in STEMS { let _ = try std.sys.Fs.remove(std.path.join(dir, "${n}-${key}.raw")) } }
+    for n in STEMS {
+        try { std.sys.Fs.write(std.path.join(dir, "${n}-${key}.raw"), [])? } catch { err => fail trouble("Could not mix the sound", err) }
+    }
+    for (from, to) in sound_windows(e) {
+        let j = sound(e, root, from, to)
+        let args = j.inputs.clone()
+        args.push("-filter_complex")
+        args.push(j.filter.clone())
+        for n in STEMS {
+            for a in ["-map", "[${n}]", "-f", "s16le", "-ar", "48000", "-ac", "2", "part-${n}-${key}.raw"] { args.push(a.clone()) }
+        }
+        let _ = run_tool(ffmpeg(root, args), 1_000_000)?
+        for n in STEMS {
+            let part = std.path.join(dir, "part-${n}-${key}.raw")
+            try {
+                append(std.path.join(dir, "${n}-${key}.raw"), std.sys.Fs.read(part)?)?
+                std.sys.Fs.remove(part)?
+            } catch { err => fail trouble("Could not mix the sound", err) }
+        }
+    }
+    let half = "part-${key}.wav"
+    let _ = run_tool(ffmpeg(root, [
+        "-f", "s16le", "-ar", "48000", "-ac", "2", "-i", "voice-${key}.raw"
+        "-f", "s16le", "-ar", "48000", "-ac", "2", "-i", "music-${key}.raw"
+        "-filter_complex", mix_filter(loud), "-map", "[a]", "-t", decimal(e.length().to_f64() / FPS.to_f64(), 6), "-ar", "48000", half.clone()
+    ]), 1_000_000)?
+    try { std.sys.Fs.rename(std.path.join(dir, half), path)? } catch { err => fail trouble("Could not mix the sound", err) }
+    path
+}
+
+priv fn append(path: str, bytes: Vec<u8>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .Append)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.write_all(fd, bytes)?
+}
+
+/// `e` with everything that cannot be heard put back to one value, so moving a title does not
+/// make the sound be mixed again.
+pub fn sound_only(e: Edit) -> Edit {
+    let out = Edit.start(.Youtube)
+    out.media = e.media.clone()
+    out.tracks = []
+    for t in e.tracks {
+        let own = t.clone()
+        own.name = ""
+        own.hidden = false
+        if t.kind == .Text {
+            // Words still count towards how long the video is.
+            own.clips = if t.clips.is_empty() { [] } else { [Clip { id: 0, start: t.end() - 1, len: 1 }] }
+        }
+        for c in mut own.clips {
+            c = Clip {
+                id: 0, media: c.media, start: c.start, len: c.len, src_in: c.src_in, speed: c.speed, volume: c.volume
+                fade_in: c.fade_in, fade_out: c.fade_out
+            }
+        }
+        out.tracks.push(move own)
+    }
+    out
+}
+
+/// Frames of picture in one piece of an export. Short pieces keep few files open at a time.
+const PIECE: i64 = 300
+
+/// Writes the finished video to `out`, telling `told` how far it is, in percent.
+pub fn export_video(root: str, e: Edit, out: str, told: |i64| -> ()) needs { std.sys.Fs, std.sys.Process } fails { Refused } {
+    let total = e.length()
+    if total < 1 { fail Refused { why: "There is nothing on the timeline to export yet." } }
+    for m in e.media {
+        let used = e.tracks.find_index({ t => t.clips.find_index({ c => c.media == m.id }) is .Some(_) }) is .Some(_)
+        if used && !there(media_path(root, m)) { fail Refused { why: "\"${m.name}\" is missing. It should be at ${media_path(root, m)}." } }
+    }
+    ready(root)?
+    let (w, h) = e.format.size()
+    let dir = cache_dir(root)
+    let key = name_of("${out} ${total}")
+    let pieces: Vec<str> = []
+    defer clear(dir, "piece-${key}")
+    told(0)
+    let from: i64 = 0
+    while from < total {
+        let to = std.num.min<i64>(from + PIECE, total)
+        let name = "piece-${key}-${from}.mp4"
+        pieces.push(name.clone())
+        let j = picture(e, root, from, to, w, h)
+        put_words(root, j)?
+        let args = j.inputs.clone()
+        for a in [
+            "-filter_complex", j.filter.clone(), "-map", "[v]", "-frames:v", "${to - from}"
+            "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p", "-g", "${FPS * 2}"
+            "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv"
+            "-video_track_timescale", "30000", name.clone()
+        ] { args.push(a.clone()) }
+        let _ = run_tool(ffmpeg(root, args), 1_000_000)?
+        from = to
+        told(from * 92 / total)
+    }
+    let sound_file = file_name(mix(root, e, true)?)
+    told(96)
+    let list = "piece-${key}.txt"
+    let lines = ""
+    for p in pieces { lines.push("file '${p}'\n") }
+    write_file(std.path.join(dir, list), lines)?
+    // The whole file is written beside its final name first, so a stopped export never leaves a
+    // broken video that looks finished.
+    let half = "${out}.part.mp4"
+    let _ = run_tool(ffmpeg(root, [
+        "-f", "concat", "-safe", "0", "-i", list.clone(), "-i", sound_file.clone()
+        "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac", "-b:a", "256k"
+        "-t", decimal(total.to_f64() / FPS.to_f64(), 6), "-movflags", "+faststart", half.clone()
+    ]), 1_000_000)?
+    try { std.sys.Fs.rename(half, out)? } catch { err => fail trouble("Could not save the video", err) }
+    told(100)
+}
+
+/// Removes the files in `dir` whose names start with `prefix`.
+pub fn clear(dir: str, prefix: str) needs { std.sys.Fs } {
+    let entries = try { std.sys.Fs.list(dir)? } catch { _ => [] }
+    for f in entries { if f.name.starts_with(prefix) { let _ = try std.sys.Fs.remove(std.path.join(dir, f.name)) } }
+}
+
+/// A name in `exports/` that is not taken: `My video - vertical 2.mp4`.
+pub fn export_path(root: str, e: Edit) -> str needs { std.sys.Fs } {
+    let kind = match e.format { .Youtube => "youtube", .Vertical => "vertical", .Square => "square", .Portrait => "portrait" }
+    let base = std.path.join(std.path.join(root, "exports"), "${file_name(root)} - ${kind}")
+    if !there("${base}.mp4") { return "${base}.mp4" }
+    let n: u64 = 2
+    while there("${base} ${n}.mp4") { n += 1 }
+    "${base} ${n}.mp4"
+}
+
+/// RGBA pixels as a JPEG, small enough to show an agent.
+pub fn jpeg(move pixels: Vec<u8>, w: i64, h: i64) -> Vec<u8> fails { Refused } {
+    try { image.jpeg_encode(image.Image { w: w.to_u32(), h: h.to_u32(), pixels: move pixels }, 82)? } catch {
+        _ => fail Refused { why: "The frame could not be saved as a picture." }
+    }
+}

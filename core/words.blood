@@ -1,0 +1,102 @@
+/// Setting words on screen: size, wrapping and placement. ffmpeg draws one line at a time and
+/// cannot wrap, so the lines are worked out here from the bundled fonts' own widths.
+namespace red
+
+/// One line of text ready to draw. `x` is its centre and `base` its baseline, in pixels.
+@derive(Eq, Show)
+pub struct Line {
+    pub text: str
+    pub x: i64
+    pub base: i64
+    pub w: i64
+}
+
+@derive(Eq, Show)
+pub struct Setting {
+    pub size: i64
+    pub lines: Vec<Line> = []
+}
+
+pub fn Look.font_file(l: Look) -> str {
+    match l { .Caption | .Hook => "extrabold.ttf", _ => "semibold.ttf" }
+}
+
+/// Text size in thousandths of the frame's short side.
+priv fn look_size(l: Look, tall: bool) -> i64 {
+    match l {
+        .Title => 84
+        .Caption => if tall { 70 } else { 58 }
+        .Label => 42
+        .Hook => 74
+    }
+}
+
+/// Width of `text` in thousandths of its size.
+pub fn text_width(l: Look, text: str) -> i64 {
+    let heavy = l == .Caption || l == .Hook
+    let total: i64 = 0
+    for ch in text.chars() {
+        total += if ch < 32 || ch > 126 { 640 }
+            else if heavy { EXTRABOLD_WIDTHS[(ch - 32).to_u64()] }
+            else { SEMIBOLD_WIDTHS[(ch - 32).to_u64()] }
+    }
+    total
+}
+
+/// Breaks `text` into lines no wider than `limit` (thousandths of the size). Written line breaks
+/// stay; a single word wider than the line gets a line of its own.
+pub fn wrap(l: Look, text: str, limit: i64) -> Vec<str> {
+    let out: Vec<str> = []
+    for para in text.lines() {
+        let line = ""
+        for word in para.split(" ") {
+            if word.is_empty() { continue }
+            let longer = if line.is_empty() { word.clone() } else { "${line} ${word}" }
+            if line.is_empty() || text_width(l, longer) <= limit { line = move longer }
+            else {
+                out.push(move line)
+                line = word.clone()
+            }
+        }
+        if !line.is_empty() { out.push(move line) }
+    }
+    out
+}
+
+/// Wraps to as few lines as fit, then narrows them until they are about even, so no line is left
+/// with a single word.
+pub fn balanced(l: Look, text: str, limit: i64) -> Vec<str> {
+    let best = wrap(l, text, limit)
+    if best.len() < 2 { return best }
+    let lo = limit / 3
+    let hi = limit
+    while hi - lo > 100 {
+        let mid = (lo + hi) / 2
+        let tried = wrap(l, text, mid)
+        let fits = tried.len() == best.len() && tried.find_index({ t => text_width(l, t) > mid }) is .None
+        if fits { best = move tried; hi = mid } else { lo = mid }
+    }
+    best
+}
+
+/// Where each line of `c`'s words goes in a `w` by `h` frame.
+pub fn set_words(c: Clip, w: i64, h: i64) -> Setting {
+    let short = std.num.min<i64>(w, h)
+    let size = std.num.max<i64>(short * look_size(c.look, h > w) * c.scale / 100_000, 6)
+    let limit = w * 860 / size
+    let lines = balanced(c.look, c.text, limit)
+    let pitch = size * (if c.look == .Hook { 142 } else { 116 }) / 100
+    let n = lines.len().to_i64()
+    // Capitals are about 0.69 of the size tall, so the block looks centred on them.
+    let first = h * c.y / 100 - pitch * (n - 1) / 2 + size * 34 / 100
+    let out = Setting { size }
+    for i in 0..lines.len() {
+        let px = text_width(c.look, lines[i]) * size / 1000
+        // Words stay inside the frame even when they are placed near its edge.
+        let half = px / 2 + size / 2
+        let x = w * c.x / 100
+        let kept = if half * 2 >= w { w / 2 } else { std.num.clamp<i64>(x, half, w - half) }
+        out.lines.push(Line { text: lines[i].clone(), x: kept, base: first + pitch * i.to_i64(), w: px })
+    }
+    out
+}
