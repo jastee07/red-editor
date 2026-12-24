@@ -4,7 +4,7 @@ namespace red
 
 /// One change. Times are seconds on the timeline unless a field says "in the file".
 @derive(Eq, Show, std.Json)
-@std.Json(tag: "do", rename_all: "snake_case")
+@std.Json(tag: "do", rename_all: "snake_case", deny_unknown_fields)
 pub enum Action {
     Format { format: Format },
     AddTrack { name: str, kind: TrackKind, music: bool = false },
@@ -48,6 +48,7 @@ pub enum Action {
 
 /// What can be set on a clip. A field left out keeps its value.
 @derive(Eq, Show, std.Json)
+@std.Json(deny_unknown_fields)
 pub struct Style {
     pub volume: Option<i64> = .None
     pub speed: Option<i64> = .None
@@ -334,6 +335,13 @@ pub fn cut(mut e: Edit, from: i64, to: i64) {
     for ti in 0..e.tracks.len() {
         if e.tracks[ti].music { continue }
         if e.tracks[ti].clips.find_index({ c => c.start < from && from < c.end() }) is .Some(ci) {
+            let c = e.tracks[ti].clips[ci]
+            if c.end() > to && is_still(e, c) {
+                // Words and photos have no moments of their own, so they stay whole and get shorter.
+                e.tracks[ti].clips[ci].len -= by
+                for c in mut e.tracks[ti].clips { if c.start >= to { c.start -= by } }
+                continue
+            }
             let new = e.new_id()
             split_at(mut e.tracks[ti], ci, from, new)
         }
@@ -351,6 +359,12 @@ pub fn cut(mut e: Edit, from: i64, to: i64) {
         e.tracks[ti].clips.retain({ c => c.end() <= from || c.start >= to })
         for c in mut e.tracks[ti].clips { if c.start >= to { c.start -= by } }
     }
+}
+
+/// Whether every moment of `c` looks the same.
+priv fn is_still(e: Edit, c: Clip) -> bool {
+    if c.media == 0 { return true }
+    if e.find_media(c.media) is .Some(mi) { e.media[mi].kind == .Image } else { false }
 }
 
 /// What is wrong with `e`, if anything. Tests hold every action to this, and a project read from

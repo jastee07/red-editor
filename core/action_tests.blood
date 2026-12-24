@@ -48,8 +48,8 @@ test "a cut closes the gap on every layer and leaves the music whole" {
     assert e.length() == 240
     let main = e.tracks[0].clips.clone()
     assert main.len() == 2 && main[1].start == 120 && main[1].src_in == 180
-    assert e.tracks[2].clips.len() == 3
-    assert e.tracks[2].clips[2].start == 180
+    assert e.tracks[2].clips.len() == 2 && e.tracks[2].clips[0].len == 60
+    assert e.tracks[2].clips[1].start == 180
     assert e.tracks[3].clips.len() == 1 && e.tracks[3].clips[0].len == 5400
 }
 
@@ -102,6 +102,14 @@ test "actions read the way an agent writes them" {
     done(mut e, actions)
     assert e.tracks[2].name == "Second camera"
     assert e.tracks[0].clips[0].volume == 80 && e.tracks[3].clips[0].y == 20
+}
+
+test "a setting that does not exist is refused, not ignored" {
+    for src in [
+        r#"{"do":"set","clip":1,"style":{"zoom":3}}"#
+        r#"{"do":"cut","from":1,"to":2,"until":3}"#
+        r#"{"do":"explode"}"#
+    ] { assert (try std.json.decode<red.Action>(src)) is .Err(_) }
 }
 
 priv fn roll(mut seed: u64, below: u64) -> u64 {

@@ -231,7 +231,7 @@ priv fn tighten(root: str, a: TightenArgs) -> Reply needs { std.sys.Fs, std.sys.
         .Ok(())
     })?
     if cuts == 0 { return .Text("There were no pauses that long.") }
-    .Text("Took out ${cuts} pauses, ${decimal(seconds(saved), 1)} seconds in all. The video now:\n${timeline(p.edit)}")
+    .Text("Took out ${cuts} pauses, ${decimal(seconds(saved), 1)} seconds in all. Titles that sat over a pause got shorter, so check they can still be read. The video now:\n${timeline(p.edit)}")
 }
 
 /// The project as an agent reads it.
