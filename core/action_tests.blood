@@ -104,6 +104,15 @@ test "actions read the way an agent writes them" {
     assert e.tracks[0].clips[0].volume == 80 && e.tracks[3].clips[0].y == 20
 }
 
+test "a clip dragged onto another is still there after the refusal" {
+    let e = sample()
+    done(mut e, [.Text { text: "one", start: 0.0, duration: 2.0 }, .Text { text: "two", start: 5.0, duration: 2.0 }])
+    let before = e.clone()
+    let two = e.tracks[2].clips[1].id
+    assert (try e.apply(.Move { clip: two, start: 1.0 })) is .Err(_)
+    assert e == before
+}
+
 test "a setting that does not exist is refused, not ignored" {
     for src in [
         r#"{"do":"set","clip":1,"style":{"zoom":3}}"#
@@ -145,8 +154,10 @@ test "no sequence of edits breaks the timeline, and a cut removes exactly its le
                 7 => .Set { clip, style: red.Style { speed: .Some(25 + roll(mut seed, 376).to_i64()) } }
                 _ => .Cut { from: at, to: at + span }
             }
-            let ok = (try e.apply_all([a.clone()])) is .Ok(_)
+            let whole = e.clone()
+            let ok = (try e.apply(a)) is .Ok(_)
             assert e.fault() == .None
+            assert ok || e == whole
             if ok && kind == 8 {
                 let from = red.frames(at)
                 let to = std.num.min<i64>(red.frames(at + span), before)

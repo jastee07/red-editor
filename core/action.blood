@@ -74,7 +74,7 @@ priv fn look_y(look: Look) -> i64 {
 pub fn Edit.apply_all(mut e: Edit, actions: Vec<Action>) fails { Refused } {
     let next = e.clone()
     for i in 0..actions.len() {
-        try { next.apply(actions[i])? } catch {
+        try { step(mut next, actions[i])? } catch {
             Refused { why } => {
                 fail Refused { why: if actions.len() == 1 { why } else { "Change ${i + 1} of ${actions.len()}: ${why}" } }
             }
@@ -83,7 +83,12 @@ pub fn Edit.apply_all(mut e: Edit, actions: Vec<Action>) fails { Refused } {
     e = move next
 }
 
-pub fn Edit.apply(mut e: Edit, a: Action) fails { Refused } {
+/// Applies one change. On a refusal `e` is unchanged.
+pub fn Edit.apply(mut e: Edit, a: Action) fails { Refused } { e.apply_all([a.clone()])? }
+
+/// Applies one change where it stands. A refusal can leave `e` half changed, so only
+/// [[red.Edit.apply_all]] calls this, on a copy.
+priv fn step(mut e: Edit, a: Action) fails { Refused } {
     match a {
         .Format { format } => { e.format = format }
         .AddTrack { name, kind, music } => add_track(mut e, name, kind, music)

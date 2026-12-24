@@ -237,7 +237,8 @@ pub fn update(mut s: Model, move m: Msg, mut c: ui.Cmds<Msg>) needs { std.sys.Fs
                     let next = s.project.edit.clone()
                     s.notice = ""
                     if s.held(scale, h, x) is .Some(a) {
-                        if (try next.apply(a)) is .Err(Refused { why }) { s.notice = why.clone() }
+                        // Where the clip cannot go, it waits at the last place it fitted.
+                        if (try next.apply(a)) is .Err(Refused { why }) { s.notice = why.clone(); return }
                     }
                     s.shown = move next
                 }

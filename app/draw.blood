@@ -418,7 +418,7 @@ priv fn face(s: Model, c: Clip, l: Lane, wide: f64, mut v: ui.View<Msg>) {
     let name = if c.media == 0 { c.text.replace("\n", " ") } else if s.shown.find_media(c.media) is .Some(mi) { s.shown.media[mi].name.clone() } else { "" }
     if left < 8.0 { v.spacer("in", .Fixed(1.0), .Fill) }
     let fits = std.num.max<i64>((room / 6.4).to_i64(), 1).to_u64()
-    v.text("n", if fits < 9 { cut_to(name, fits) } else { short(name, fits) }, words(mut v, 11.0, ui.FACE_MEDIUM, c_ink()))
+    v.text("n", if fits < 9 || c.media == 0 { cut_to(name, fits) } else { short(name, fits) }, words(mut v, 11.0, ui.FACE_MEDIUM, c_ink()))
 }
 
 priv fn cut_to(name: str, n: u64) -> str {

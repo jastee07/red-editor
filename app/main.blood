@@ -364,10 +364,12 @@ fn next_poster(s: Model, mut c: Crew) -> Option<(ui.ImageId, u64, Picture)> need
         if m.kind == .Audio || m.id <= c.poster_for { continue }
         c.poster_for = m.id
         c.poster_bytes.clear()
-        c.poster.start(ffmpeg(s.root, [
-            "-ss", decimal(seconds(if m.kind == .Image { 0 } else { m.frames / 4 }), 2), "-i", media_path(s.root, m), "-frames:v", "1"
+        let args: Vec<str> = if m.kind == .Image { [] } else { ["-ss", decimal(seconds(m.frames / 4), 2)] }
+        for a in [
+            "-i", media_path(s.root, m), "-frames:v", "1"
             "-vf", "scale=${POSTER_W}:${POSTER_H}:force_original_aspect_ratio=increase,crop=${POSTER_W}:${POSTER_H}", "-pix_fmt", "rgba", "-f", "rawvideo", "pipe:1"
-        ]), "", false)?
+        ] { args.push(a.clone()) }
+        c.poster.start(ffmpeg(s.root, args), "", false)?
         return .None
     }
     .None
