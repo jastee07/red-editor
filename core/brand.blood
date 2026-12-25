@@ -96,7 +96,8 @@ pub fn color_of(text: str) -> Option<(i64, i64, i64)> {
 priv fn glow(c: str) -> f64 {
     let (r, g, b) = color_of(c) ?? (255, 255, 255)
     let total = 0.0
-    for (v, part) in [(r, 0.2126), (g, 0.7152), (b, 0.0722)] {
+    let parts: Vec<(i64, f64)> = [(r, 0.2126), (g, 0.7152), (b, 0.0722)]
+    for (v, part) in parts {
         let x = v.to_f64() / 255.0
         total += part * (if x <= 0.04045 { x / 12.92 } else { std.f64.pow((x + 0.055) / 1.055, 2.4) })
     }
@@ -130,8 +131,9 @@ pub fn badge_place(b: Badge, f: Format, w: i64, h: i64) -> (i64, i64, i64, i64) 
     let low = b.corner == .BottomLeft || b.corner == .BottomRight
     if f != .Vertical { return (wide, high, short * 4 / 100, short * 4 / 100) }
     // The buttons run down the right side of the lower half, and captions sit at 76 percent of the
-    // height, so a logo in a low corner goes above them.
-    (wide, high, if low && right { w * 17 / 100 } else { w * 5 / 100 }, if low { h * 34 / 100 } else { h * 13 / 100 })
+    // height, so a logo in a low corner goes above them. At the top it fits between the app's own
+    // tabs and an opening title of two lines.
+    (wide, high, if low && right { w * 17 / 100 } else { w * 5 / 100 }, if low { h * 34 / 100 } else { h * 8 / 100 })
 }
 
 // ---- Using a style ----
@@ -160,6 +162,22 @@ priv fn dressed(own: Style, l: Lettering, f: Format) -> Style {
     s
 }
 
+/// `own` with the colour mood, unless it has colours of its own.
+priv fn tinted(own: Style, m: Style) -> Style {
+    let set = own.brightness.is_some() || own.contrast.is_some() || own.saturation.is_some() || own.warmth.is_some()
+        || own.tint.is_some() || own.shadows.is_some() || own.highlights.is_some()
+    let s = own.clone()
+    if set { return s }
+    s.brightness = m.brightness
+    s.contrast = m.contrast
+    s.saturation = m.saturation
+    s.warmth = m.warmth
+    s.tint = m.tint
+    s.shadows = m.shadows
+    s.highlights = m.highlights
+    s
+}
+
 /// The style new captions get.
 pub fn Brand.captions(b: Brand, own: Style, f: Format) -> Style { dressed(own, b.caption, f) }
 
@@ -180,12 +198,14 @@ pub fn Brand.dress(b: Brand, e: Edit, actions: Vec<Action>) -> Vec<Action> {
             }
             .Place { media, track, start, from, to, insert, style } => {
                 let s = style.clone()
-                let ti = match track {
+                let ti: Option<u64> = match track {
                     .Some(id) => e.find_track(id)
-                    .None => if e.find_media(media) is .Some(mi) && e.media[mi].kind == .Audio { e.tracks.find_index({ t => t.kind == .Audio }) } else { .None }
+                    .None => if e.find_media(media) is .Some(mi) && e.media[mi].kind == .Audio { e.tracks.find_index({ t => t.kind == .Audio }) } else { Option.None }
                 }
                 if s.volume is .None && ti is .Some(i) && e.tracks[i].music { s.volume = .Some(b.music) }
-                out.push(.Place { media, track, start, from, to, insert, style: s })
+                let song = if e.find_media(media) is .Some(mi) { e.media[mi].kind == .Audio } else { true }
+                let sound = if ti is .Some(i) { e.tracks[i].kind == .Audio } else { false }
+                out.push(.Place { media, track, start, from, to, insert, style: if song || sound { s } else { tinted(s, b.mood) } })
             }
             _ => out.push(a.clone())
         }
@@ -492,6 +512,12 @@ pub fn learn_brand(dir: str, root: str) -> Vec<str> needs { std.sys.Fs } fails {
     learned
 }
 
+/// Adds `f`, in place of one with the same name.
+priv fn Brand.take_font(mut b: Brand, f: Font) {
+    b.fonts.retain({ o => o.name != f.name })
+    b.fonts.push(f.clone())
+}
+
 /// Adds a font file to the style and returns its name.
 pub fn add_font(dir: str, path: str) -> str needs { std.sys.Fs } fails { Refused } {
     let whole = file_name(path)
@@ -505,9 +531,9 @@ pub fn add_font(dir: str, path: str) -> str needs { std.sys.Fs } fails { Refused
         std.sys.Fs.make_dir_all(std.path.join(dir, "style"))?
         std.sys.Fs.write_atomic(std.path.join(std.path.join(dir, "style"), file), bytes)?
     } catch { e => fail trouble("Could not keep the font", e) }
+    let added = Font { name: name.clone(), file, widths }
     let _ = change_brand(dir, { mut b =>
-        b.fonts.retain({ f => f.name != name })
-        b.fonts.push(Font { name, file, widths: widths.clone() })
+        b.take_font(added)
         .Ok(())
     })?
     name

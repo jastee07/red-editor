@@ -17,11 +17,11 @@ pub const GUIDE: str = """
     - Export only when they ask.
 
     Their style
-    - `look` ends with the person's style: their fonts, colours, captions, logo and pace, the same for every video. New words and music follow it by themselves, so leave font, ink, paper and scale out unless this one should differ. Cut at their pace, and pass their mood to `edit` for pictures you have corrected.
+    - `look` ends with the person's style: their fonts, colours, captions, logo and pace, the same for every video. New words, music and pictures follow it by themselves, so leave font, ink, paper and scale out unless this one should differ. Cut at their pace. `fix_color` replaces the mood, so add it again with `edit` afterwards.
     - "From now on", "always" and "my captions" mean the style: change it with `my_style`, with `use` true so the open video follows too. "This caption" or "this title" means one clip: use `edit`, and leave the style alone.
     - "Save this look as my style" is `my_style` with `learn`. "Make this look like my videos" is `use`. Say in a sentence what was saved or changed.
     - Colours are #RRGGBB. Red keeps words readable by itself, with an edge or by changing letters that would vanish on their box, so check with `see` and say so if a colour had to give way.
-    - A logo goes on every new video. To take it off or move it in one video only, use the `logo` action.
+    - A logo goes on every new video. To take it off or move it in one video only, use the `logo` action. A wide title in a square or 4:5 video can touch it: look with `see`, and lower the title or move the logo.
 
     Making it good
     - The first three seconds decide whether people stay. Open on the most interesting moment or a clear promise; cut greetings and warm-up.
@@ -173,6 +173,10 @@ priv struct BrandArgs {
     @std.Json(rename: "use") wear: bool = false
 }
 
+priv fn whole_path(p: Option<str>) fails { Refused } {
+    if p is .Some(path) && !path.starts_with("/") { fail Refused { why: "Give the full path of the file, starting with /." } }
+}
+
 /// Reads a tool's arguments, saying which one is wrong when they do not fit.
 priv fn read_args<T: std.Json>(args: str) -> T fails { Refused } {
     try { std.json.decode<T>(args)? } catch {
@@ -305,9 +309,10 @@ pub fn call_tool(root: str, name: str, args: str) -> Reply
             let a = read_args<BrandArgs>(args)?
             let dir = style_home()
             let said = ""
+            whole_path(a.add_font)?
+            whole_path(a.add_logo)?
             if a.back { let _ = brand_back(dir)? }
             if a.learn { said.push("Learned ${std.text.join(learn_brand(dir, root)?, ", ")}.\n") }
-            for p in [a.add_font ?? "/", a.add_logo ?? "/"] { if !p.starts_with("/") { fail Refused { why: "Give the full path of the file, starting with /." } } }
             if a.add_font is .Some(p) { said.push("Added the font \"${add_font(dir, p)?}\".\n") }
             if a.add_logo is .Some(p) { add_logo(dir, root, p)?; said.push("Saved the logo.\n") }
             if a.change is .Some(c) { let _ = change_brand(dir, { mut b => try b.alter(c) })? }

@@ -22,6 +22,8 @@ test "new words and music follow the style, and what is asked for wins" {
         .Text { text: "low", start: 1.0, duration: 1.0, look: .Caption }
         .Text { text: "blue", start: 2.0, duration: 1.0, look: .Caption, style: red.Style { ink: .Some("#3DA5FF") } }
         .Place { media: 13 }
+        .Place { media: 10, to: .Some(1.0) }
+        .Place { media: 10, to: .Some(1.0), style: red.Style { brightness: .Some(120) } }
     ]
     red.action_tests.done(mut e, b.dress(e, actions))
     let t = e.tracks[2].clips.clone()
@@ -30,6 +32,7 @@ test "new words and music follow the style, and what is asked for wins" {
     assert t[1].ink == "#FFD400" && t[1].font == "Round" && t[1].y == 76
     assert t[2].ink == "#3DA5FF" && t[2].font == "Round"
     assert e.tracks[3].clips[0].volume == 25
+    assert e.tracks[0].clips[0].warmth == 15 && e.tracks[0].clips[1].warmth == 0
 }
 
 test "an empty style changes nothing" {
@@ -89,7 +92,7 @@ test "the logo keeps clear of the edges and of the buttons on reels" {
                 let (bw, bh, x, y) = red.badge_place(red.Badge { file: "l.png", corner, size }, f, w, h)
                 assert x > 0 && y > 0 && bw + x * 2 <= w && bh + y * 2 <= h
                 if f != .Vertical { continue }
-                assert y * 100 >= h * 12
+                assert y * 100 >= h * 8 - 100
                 if corner == .BottomRight { assert x * 100 >= w * 15 }
                 if corner == .BottomLeft || corner == .BottomRight { assert y * 100 >= h * 32 }
             }
