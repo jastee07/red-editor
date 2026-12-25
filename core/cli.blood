@@ -12,13 +12,14 @@ pub const HELP: str = """
     red frame FOLDER SECONDS OUT.jpg   save one frame
     red export FOLDER [OUT.mp4]        write the finished video
     red mcp FOLDER          serve the editing tools to an agent
+    red recover FOLDER      rebuild a project that is damaged and will not open
     red doctor              check that everything Red needs is installed
     """
 
 /// Runs one command and returns the exit status, or `None` when it is not one of these.
 pub fn run(args: Vec<str>) -> Option<u8> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     if args.is_empty() { return .None }
-    let known: Vec<str> = ["new", "add", "ingest", "analyze", "edit", "look", "frame", "export", "mcp", "mix", "doctor", "help", "--help", "-h"]
+    let known: Vec<str> = ["new", "add", "ingest", "analyze", "edit", "look", "frame", "export", "mcp", "mix", "recover", "doctor", "help", "--help", "-h"]
     if !known.contains(args[0]) { return .None }
     if args[0] == "doctor" { return .Some(doctor()) }
     if args[0] == "mcp" && args.len() > 1 && red.is_project(full_path(args[1])) { return .Some(red.mcp.serve(full_path(args[1]))) }
@@ -62,6 +63,8 @@ priv fn command(args: Vec<str>) needs { std.sys.Env, std.sys.Fs, std.sys.Process
         say("Made ${root}. Put your footage in ${red.footage_dir(root)}.")
         return
     }
+    // Before the check below: the project file may be gone altogether.
+    if verb == "recover" { say(red.recover(root)?); return }
     if !red.is_project(root) { fail red.Refused { why: "${root} is not a Red project. `red new` makes one." } }
     match verb {
         "analyze" => {
