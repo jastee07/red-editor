@@ -66,6 +66,23 @@ def evaluate(red, folder):
     assert len(find(offset=3)["items"]) == 1 and find(offset=9)["total"] == 4
     assert call("look") == before
 
+    # The player mixes a proposed cut without saving it. Once applied, the
+    # saved timeline should use the same cached audio.
+    project_file = project / ".red" / "project.json"
+    original = project_file.read_bytes()
+    item = found["items"][0]
+    pending = {k: item[k] for k in ("first", "last", "quote")}
+    pending["expected_revision"] = found["revision"]
+    mix_cmd = [red, "mix", project]
+    preview = Path(subprocess.check_output([*mix_cmd, json.dumps(pending)], text=True, timeout=30).strip())
+    assert preview.is_file() and project_file.read_bytes() == original
+    cut(item, found["revision"])
+    assert Path(subprocess.check_output(mix_cmd, text=True, timeout=30).strip()) == preview
+    stale = subprocess.run([*mix_cmd, json.dumps(pending)], text=True, capture_output=True, timeout=30)
+    assert stale.returncode != 0 and "changed from revision" in stale.stderr, stale
+    call("undo")
+    found = find()
+
     # Work through the list, asking again after each cut. What was cut is what was listed.
     words = heard()
     first = found

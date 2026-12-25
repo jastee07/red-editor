@@ -135,3 +135,13 @@ pub fn cut_words(root: str, who: Author, a: CutWordsArgs) -> Project needs { std
         }
     })?
 }
+
+/// Apply the same cut checks to a copy without writing a project or history entry.
+pub fn preview_words(root: str, a: CutWordsArgs) -> Edit needs { std.sys.Fs } fails { Refused } {
+    let p = load(root)?
+    check_revision(p, .Some(a.expected_revision))?
+    let e = p.edit.clone()
+    let ws = cached_spoken(root, e)?
+    remove_passage(mut e, ws, a)?
+    e
+}

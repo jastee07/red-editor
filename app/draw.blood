@@ -553,6 +553,14 @@ priv fn transcript_panel(s: Model, mut v: ui.View<Msg>) {
     let hint = words(mut v, 12.0, ui.FACE_REGULAR, c_soft())
     v.col("transcript", ui.Box { w: .Fill, h: .Fill, gap: 9.0, style: pad }) { mut v =>
         notice(s, mut v)
+        if s.cut_preview is .Some(_) {
+            v.text("preview", "Previewing the cut. Listen across the join before applying it.", hint)
+            v.row("preview_actions", ui.Box { gap: 4.0, align: .Center }) { mut v =>
+                press(mut v, "apply", "Apply cut", .Main, .RemoveWords { revision: s.project.revision })
+                press(mut v, "cancel", "Cancel preview", .Plain, .CancelCutPreview)
+            }
+            return
+        }
         if p.ws.is_empty() {
             let reason = if p.problem.is_empty() { "Add a clip with speech to the timeline to see its words here." } else { p.problem.clone() }
             v.text("reason", reason, hint)
@@ -624,7 +632,10 @@ priv fn transcript_panel(s: Model, mut v: ui.View<Msg>) {
                 press(mut v, "cut", "Delete passage", .Main, .RemoveWords { revision: s.project.revision })
                 press(mut v, "clear", "Clear", .Quiet, .ClearWords)
             }
-            press(mut v, "attach", "Attach to message", .Plain, .AttachWords { revision: s.project.revision })
+            v.row("passage_tools", ui.Box { gap: 4.0 }) { mut v =>
+                press(mut v, "preview", "Preview cut", .Plain, .PreviewWords)
+                press(mut v, "attach", "Attach to message", .Plain, .AttachWords { revision: s.project.revision })
+            }
         } else { v.text("help", "Click a word to jump there. Click another to select the passage between them.", hint) }
         v.row("history", ui.Box { align: .Center, gap: 4.0 }) { mut v =>
             if s.project.can_undo() { press(mut v, "undo", "Undo", .Plain, .Undo) }

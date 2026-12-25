@@ -25,7 +25,11 @@ test "a passage across two uses of the same recording cuts the right words and c
                 }
             })?
             let a = red.CutWordsArgs { expected_revision: before.revision, first: 2, last: 3, quote: "car Red" }
+            let preview = red.preview_words("/v", a)?
+            assert red.load("/v")? == before
             let changed = red.cut_words("/v", .You, a)?
+            assert preview == changed.edit
+            assert (try red.preview_words("/v", a)) is .Err(_)
             assert changed.edit.length() == 30 && changed.revision == before.revision + 1
             let remaining = red.cached_spoken("/v", changed.edit)?
             assert remaining.len() == 2 && red.passage(remaining, 0, 2) == "Red car"

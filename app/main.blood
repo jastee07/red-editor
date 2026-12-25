@@ -196,8 +196,10 @@ fn tend(mut s: Model, mut c: Crew, now: u64) -> Found needs { std.sys.Env, std.s
         }
     }
 
+    let cut: Option<CutWordsArgs> = if s.cut_preview is .Some(p) { .Some(p.cut.clone()) } else { .None }
     if s.starting {
-        if c.player.mixed(s.root, s.version, c.me)? {
+        if c.player.playing() { c.player.pause() }
+        if c.player.mixed(s.root, s.version, c.me, cut)? {
             s.starting = false
             s.playing = true
             c.player.play(s.root, s.shown, s.at)?
@@ -223,7 +225,7 @@ fn tend(mut s: Model, mut c: Crew, now: u64) -> Found needs { std.sys.Env, std.s
     if move c.player.still_of(s.root, s.shown, s.version, s.at)? is .Some(p) { found.pictures.push((s.picture, 0, move p)) }
     // Once the edit has been left alone for a moment, get its sound ready, so Play starts at once.
     if c.version != s.version { c.version = s.version; c.calm_at = now + 1_500_000_000 }
-    if now >= c.calm_at && s.shown.length() > 0 && s.hold is .None { let _ = c.player.mixed(s.root, s.version, c.me)? }
+    if now >= c.calm_at && s.shown.length() > 0 && s.hold is .None { let _ = c.player.mixed(s.root, s.version, c.me, cut)? }
     if move next_poster(s, mut c)? is .Some(found_poster) { found.pictures.push(move found_poster) }
     found
 }
