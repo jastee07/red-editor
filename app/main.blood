@@ -36,7 +36,7 @@ struct Crew {
     look_at: u64
     footage_at: u64
     me: str
-    mic: Mic
+    mic: Listener
     tutor: Tutor
     /// The edit last looked at, and when it will have been left alone long enough to mix.
     version: i64
@@ -53,7 +53,7 @@ fn crew(me: str) -> Crew {
         player: Player.new(), agent: Kid.empty(), heard: std.bytes.Bytes.new(), grumble: "", asked: "", export: Kid.empty(), export_said: std.bytes.Bytes.new()
         helper: Kid.empty(), helper_said: std.bytes.Bytes.new(), picking: false, poster: Kid.empty(), poster_bytes: std.bytes.Bytes.new(), poster_for: 0
         fixer: Kid.empty(), fixer_said: std.bytes.Bytes.new(), ear: Kid.empty(), ear_said: std.bytes.Bytes.new(), ear_for: 0
-        seen: [], failed: [], stamp: (0, 0), look_at: 0, footage_at: 0, me: me.clone(), mic: Mic.new(), tutor: Tutor.new(), version: 0, calm_at: 0
+        seen: [], failed: [], stamp: (0, 0), look_at: 0, footage_at: 0, me: me.clone(), mic: Listener.new(), tutor: Tutor.new(), version: 0, calm_at: 0
     }
 }
 

@@ -118,6 +118,7 @@ pub fn Model.open(root: str, project: Project, talk: Talk) -> Model {
 /// Takes in what is on disk now, after a change by either side.
 pub fn Model.take(mut s: Model, move p: Project) {
     if p.edit != s.project.edit { s.version += 1; s.point.changed = [] }
+    s.point.mark = if p.version != s.project.version { .None } else { still_there(s.point.mark, p.edit) }
     s.shown = p.edit.clone()
     s.project = move p
     s.hold = .None

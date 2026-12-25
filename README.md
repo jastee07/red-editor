@@ -3,6 +3,9 @@
 A video editor for people who don't edit. You talk to an agent, it does the cutting. You both work on the same timeline.
 
 - **Talk.** Say what you want: "Make a first cut from my footage", "Take out the pauses and add captions".
+- **Point and say.** Press Highlight, drag over part of the timeline, and say "add a jump cut here" or "make this warmer". Only that part changes, the change is marked, and one Undo takes it back.
+- **Speak.** Press Speak, say it, press Done. Your words appear in the chat box, so you can fix them before you send.
+- **Learn the words.** The Words tab explains 60 editing words, each with a small moving example and a request you can use. Search in your own words: "too orange" finds white balance.
 - **Comment.** Stop the video where something is off and pin a comment there. It stays with that moment when the edit changes. Collect a few, then send them together.
 - **Draw.** Press Draw and mark the picture. The agent sees the frame with your marks on it.
 - **Edit yourself, if you like.** Drag clips and their edges, split, delete. Every change can be undone, yours and the agent's.
@@ -33,7 +36,7 @@ blood build red.main -o red
 ./red doctor
 ```
 
-`red doctor` says what is still missing and how to get it. You need Claude Code, signed in. Captions, and cutting by what is said, also need speech recognition: `brew install whisper-cpp` and the model that `red doctor` names.
+`red doctor` says what is still missing and how to get it. You need Claude Code, signed in. Captions, and cutting by what is said, also need speech recognition, and so does Speak: `brew install whisper-cpp` and the model that `red doctor` names.
 
 ## Set up on Linux
 
@@ -46,12 +49,22 @@ You need Clang 16 or newer, ffmpeg, Claude Code, a Vulkan driver, and [wgpu-nati
 ./red "$HOME/Red/Bread reel"   # opens or starts another one
 ```
 
-1. Press **Add files**, or put files in the project's `footage` folder.
+1. Press **Add**, or put files in the project's `footage` folder.
 2. Say what you are making, who it is for and how long it should be.
 3. Watch it. Comment and draw where you want changes, then send.
 4. Press **Export**. The finished video goes in the project's `exports` folder.
 
-Click the picture or the timeline first to use these keys: Space plays, the arrows step one frame (one second with Shift), S splits, D draws, Delete removes the selected clip, and Cmd+Z undoes.
+Click the picture or the timeline first to use these keys: Space plays, the arrows step one frame (one second with Shift), S splits, D draws, H highlights, Escape clears the highlight, Delete removes the selected clip, and Cmd+Z undoes.
+
+## Point at something
+
+Press **Highlight** and drag over the timeline. Drag across several rows to include those layers, or along the times at the top to include them all. You can also hold Shift and drag, or click one clip. What you point at is shown above the chat box, with **Clear** beside it. "Here" and "this" then mean that part.
+
+**Speak** needs a microphone and speech recognition. Without them Red says what is missing, and typing does the same. A Mac may ask whether the app you started Red from, such as Terminal, may use the microphone.
+
+## The words of editing
+
+Open **Words**, or press the name of a slider, such as Warmth, to read about it. Colour, sound, camera, text, cuts and pacing each link to their own words. The examples use your footage once there is some. Where Red cannot do something yet, the page says so and names the closest thing.
 
 ## Things to ask for
 
@@ -69,7 +82,7 @@ The agent measures sound but cannot hear it, so listen before you publish.
 
 - Your message goes to Claude, and so do the frames and transcripts it asks to see. The footage files stay on your computer.
 - Files you add stay where they are. If you move one, Red cannot find it.
-- Speech is recognised on your computer.
+- Speech is recognised on your computer. What you say to Speak is deleted as soon as it is written down.
 
 ## Other agents
 
@@ -77,4 +90,4 @@ The agent measures sound but cannot hear it, so listen before you publish.
 
 ## Work on Red
 
-`core/` holds the timeline, rendering and agent tools, and `app/` holds the window. Check changes with `blood check` and `blood test core`.
+`core/` holds the timeline, rendering and agent tools, and `app/` holds the window. The words of editing are in `core/dictionary.blood`, one list for the window, the agent and speech recognition. Check changes with `blood check` and `blood test core`.

@@ -17,9 +17,9 @@ pub enum PointDo {
     Show
 }
 
-/// Where a spoken request is. `Begin` and `Finish` are for [[red.Mic.tend]] to act on.
+/// Where a spoken request is. `Begin` and `Finish` are for [[red.Listener.tend]] to act on.
 @derive(Copy, Eq)
-pub enum Voice { Off, Begin, Listening, Finish, Writing }
+pub enum Hearing { Off, Begin, Listening, Finish, Writing }
 
 /// What a request started from, to see afterwards what it did.
 pub struct Asked { before: Edit, step: u64, version: u64, over: Option<Pointed> }
@@ -33,7 +33,7 @@ pub struct Pointer {
     mark: Option<Pointed> = .None
     changed: Vec<Touched> = []
     asked: Option<Asked> = .None
-    voice: Voice = .Off
+    hearing: Hearing = .Off
     /// How long it has been listening, and how loud it is now, from 0 to 100.
     heard: i64 = 0
     loud: i64 = 0
@@ -99,7 +99,7 @@ pub fn Model.point_do(mut s: Model, what: PointDo) {
         .Speak => {
             s.playing = false
             s.starting = false
-            s.point.voice = match s.point.voice { .Off => .Begin, .Listening | .Begin => .Finish, _ => .Off }
+            s.point.hearing = match s.point.hearing { .Off => .Begin, .Listening | .Begin => .Finish, _ => .Off }
         }
         .Idea { word } => if find_term(s.lesson.all, word) is .Some(i) { s.draft = s.lesson.all[i].ask.clone(); s.notice = "" }
         .Show => if !s.point.changed.is_empty() {
@@ -189,10 +189,10 @@ priv fn laid_at(mut v: ui.View<Msg>, key: str, x: f64, y: f64, w: f64, h: f64, s
 
 /// Beside the chat box: what is pointed at, a few words to use on it, and listening.
 pub fn pointing_card(s: Model, mut v: ui.View<Msg>) {
-    if s.point.voice != .Off {
+    if s.point.hearing != .Off {
         let st = v.style(ui.Style { bg: .Some(c_raised()), radius: 6.0, pad: ui.Insets.xy(10.0, 7.0) })
         v.row("voice", ui.Box { w: .Fill, h: .Fixed(32.0), style: st, gap: 8.0, align: .Center }) { mut v =>
-            if s.point.voice == .Writing || s.point.voice == .Finish {
+            if s.point.hearing == .Writing || s.point.hearing == .Finish {
                 ui.kit.spinner(mut v, "spin", 14.0, c_soft())
                 v.text("t", "Writing down what you said", words(mut v, 12.5, ui.FACE_REGULAR, c_ink()))
             } else {
@@ -211,7 +211,7 @@ pub fn pointing_card(s: Model, mut v: ui.View<Msg>) {
         v.col("t", ui.Box { w: .Fill }) { mut v => v.text("t", "Here: ${about_short(p, s.shown)}", words(mut v, 12.5, ui.FACE_MEDIUM, c_ink())) }
         press(mut v, "clear", "Clear", .Quiet, .Point { what: .Clear })
     }
-    if s.busy.is_empty() && s.draft.trim().is_empty() && s.point.voice == .Off && s.point.drag is .None {
+    if s.busy.is_empty() && s.draft.trim().is_empty() && s.point.hearing == .Off && s.point.drag is .None {
         let ideas = ideas_for(s.shown, p)
         if ideas.is_empty() { return }
         v.row("ideas", ui.Box { w: .Fill, gap: 4.0, align: .Center }) { mut v =>
@@ -240,7 +240,7 @@ priv fn about_short(p: Pointed, e: Edit) -> str {
 }
 
 pub fn speak_button(s: Model, mut v: ui.View<Msg>) {
-    match s.point.voice {
+    match s.point.hearing {
         .Off => press(mut v, "speak", "Speak", .Plain, .Point { what: .Speak })
         .Begin | .Listening => press(mut v, "speak", "Done", .On, .Point { what: .Speak })
         _ => press(mut v, "speak", "Never mind", .Plain, .Point { what: .Speak })
@@ -272,14 +272,14 @@ pub fn words_used(s: Model, text: str, mut v: ui.View<Msg>) {
 /// A word inside a question: "a jump cut", "an L-cut", "ducking".
 pub fn named(word: str) -> str {
     let low = if word.len < 7 && word.contains("-") || word == "EQ" || word == "LUT" { word.clone() } else { std.text.lower(word) }
-    let one = ["Jump cut", "Hard cut", "J-cut", "Cutaway", "Match cut", "Crossfade", "Fade", "Dip to black", "Split", "Trim", "Ripple delete", "Wipe", "Punch in", "Slow zoom", "Pan", "Picture in picture", "Speed ramp", "Freeze frame", "Blurred background", "Tint", "Grade", "LUT", "Sound effect", "Voice-over", "Title", "Lower third", "Safe zone", "Hook", "Montage", "Cold open", "Call to action"]
+    let one = ["Jump cut", "Hard cut", "J-cut", "Cutaway", "Match cut", "Crossfade", "Fade", "Dip to black", "Split", "Trim", "Ripple delete", "Wipe", "Punch in", "Slow zoom", "Pan", "Picture in picture", "Speed ramp", "Freeze frame", "Blurred background", "Tint", "Grade", "LUT", "Sound effect", "Hearing-over", "Title", "Lower third", "Safe zone", "Hook", "Montage", "Cold open", "Call to action"]
     if word == "L-cut" || word == "Establishing shot" { "an ${low}" } else if one.find_index({ w => w == word }) is .Some(_) { "a ${low}" } else { low }
 }
 
 // ---- Speaking ----
 
 /// The recorder and the recogniser. Kept by `main.blood`.
-pub struct Mic {
+pub struct Listener {
     kid: Kid
     pcm: std.bytes.Bytes
     writer: Kid
@@ -289,23 +289,23 @@ pub struct Mic {
     until: u64
 }
 
-pub fn Mic.new() -> Mic { Mic { kid: Kid.empty(), pcm: std.bytes.Bytes.new(), writer: Kid.empty(), said: std.bytes.Bytes.new(), since: 0, until: 0 } }
+pub fn Listener.new() -> Listener { Listener { kid: Kid.empty(), pcm: std.bytes.Bytes.new(), writer: Kid.empty(), said: std.bytes.Bytes.new(), since: 0, until: 0 } }
 
-pub fn Mic.end(move m: Mic) needs { std.sys.Process } {
-    let Mic { kid, writer, .. } = move m
+pub fn Listener.end(move m: Listener) needs { std.sys.Process } {
+    let Listener { kid, writer, .. } = move m
     kid.end()
     writer.end()
 }
 
 /// Under this, out of 32768, a recording holds nothing: a Mac gives silence when it has not allowed
 /// the microphone.
-const SILENT: i64 = 60
+const NO_SOUND: i64 = 60
 
 /// Moves a spoken request along, without waiting. `red` is this program, which works out the words.
 /// Returns whether the window has something new to show.
-pub fn Mic.tend(mut m: Mic, mut s: Model, red: str, now: u64) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+pub fn Listener.tend(mut m: Listener, mut s: Model, red: str, now: u64) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
     let file = std.path.join(cache_dir(s.root), "request.wav")
-    match s.point.voice {
+    match s.point.hearing {
         .Off => {
             // Given up while it was working.
             if m.kid.busy() { m.kid.stop() }
@@ -313,15 +313,15 @@ pub fn Mic.tend(mut m: Mic, mut s: Model, red: str, now: u64) -> bool needs { st
             return false
         }
         .Begin => {
-            if cannot_hear() is .Some(why) { s.point.voice = .Off; s.notice = why.clone(); return true }
+            if cannot_hear() is .Some(why) { s.point.hearing = .Off; s.notice = why.clone(); return true }
             m.pcm.clear()
             m.since = now
             m.until = 0
             s.point.heard = 0
             s.point.loud = 0
             s.notice = ""
-            s.point.voice = .Listening
-            if (try m.kid.start(request_recorder(), "", false)) is .Err(_) { s.point.voice = .Off; s.notice = no_microphone() }
+            s.point.hearing = .Listening
+            if (try m.kid.start(request_recorder(), "", false)) is .Err(_) { s.point.hearing = .Off; s.notice = no_microphone() }
             return true
         }
         .Listening | .Finish => {
@@ -333,20 +333,20 @@ pub fn Mic.tend(mut m: Mic, mut s: Model, red: str, now: u64) -> bool needs { st
                 let top = std.num.max<i64>(loudest(m.pcm.view_of(), m.pcm.len() - std.num.min<u64>(m.pcm.len(), 3200)), 1)
                 s.point.loud = std.num.clamp<i64>((std.f64.log10(top.to_f64() / 32768.0) * 20.0 * 100.0 / 48.0).to_i64() + 100, 0, 100)
             }
-            if s.point.voice == .Finish && m.until == 0 { m.until = now + 250_000_000 }
+            if s.point.hearing == .Finish && m.until == 0 { m.until = now + 250_000_000 }
             let mute = m.pcm.is_empty() && now > m.since + 4_000_000_000
             if !ended && !mute && (m.until == 0 || now < m.until) { return m.pcm.len() > before }
             m.kid.stop()
             // Less than a third of a second is no request.
-            if m.pcm.len() < 10_000 && s.point.voice == .Finish && !ended && !m.pcm.is_empty() { s.point.voice = .Off; s.notice = "That was too short. Press Speak, say what you want, then press Done."; return true }
-            if m.pcm.len() < 10_000 || loudest(m.pcm.view_of(), 0) < SILENT { s.point.voice = .Off; s.notice = no_microphone(); return true }
+            if m.pcm.len() < 10_000 && s.point.hearing == .Finish && !ended && !m.pcm.is_empty() { s.point.hearing = .Off; s.notice = "That was too short. Press Speak, say what you want, then press Done."; return true }
+            if m.pcm.len() < 10_000 || loudest(m.pcm.view_of(), 0) < NO_SOUND { s.point.hearing = .Off; s.notice = no_microphone(); return true }
             let cmd = std.sys.command(red)
             cmd.args = ["hear", file.clone()]
             m.said.clear()
-            s.point.voice = .Writing
+            s.point.hearing = .Writing
             let ok = try { std.sys.Fs.write_atomic(file, wav_of(m.pcm.view_of()))?; true } catch { _ => false }
             m.pcm.clear()
-            if !ok || (try m.writer.start(cmd, "", true)) is .Err(_) { s.point.voice = .Off; s.notice = "Red could not write down what you said. Type it instead." }
+            if !ok || (try m.writer.start(cmd, "", true)) is .Err(_) { s.point.hearing = .Off; s.notice = "Red could not write down what you said. Type it instead." }
             return true
         }
         .Writing => {
@@ -355,7 +355,7 @@ pub fn Mic.tend(mut m: Mic, mut s: Model, red: str, now: u64) -> bool needs { st
             let last = ""
             for line in take_lines(mut m.said) { if !line.trim().is_empty() { last = line.trim() } }
             let _ = try std.sys.Fs.remove(file)
-            s.point.voice = .Off
+            s.point.hearing = .Off
             if code == 0 && !last.is_empty() {
                 // It waits in the chat box, to be read and put right before it is sent.
                 s.draft = if s.draft.trim().is_empty() { last } else { "${s.draft.trim()} ${last}" }
