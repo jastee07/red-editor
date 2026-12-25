@@ -5,7 +5,8 @@ namespace red
 /// Audio samples in one frame at 48 kHz.
 pub const SAMPLES: i64 = 1600
 
-/// A text file ffmpeg reads one line of words from. Its name is made from what it holds.
+/// A text file ffmpeg reads: one line of words, or the script of a graphic. Its name is made from
+/// what it holds.
 @derive(Eq, Show)
 pub struct TextFile { pub name: str, pub text: str }
 
@@ -43,7 +44,8 @@ pub fn picture(e: Edit, root: str, from: i64, to: i64, w: i64, h: i64) -> Job {
             if c.end() <= from || c.start >= to { continue }
             let under = "[b${n}]"
             let over = "[b${n + 1}]"
-            if t.kind == .Text { draw_words(mut j, c, n, from, w, h, under, over) }
+            if c.graphic is .Some(g) { draw_graphic(mut j, c, g, n, from, to, w, h, under, over) }
+            else if t.kind == .Text { draw_words(mut j, c, n, from, w, h, under, over) }
             else {
                 let .Some(mi) = e.find_media(c.media) else { continue }
                 draw_picture(mut j, c, e.media[mi], root, n, from, to, w, h)
@@ -160,6 +162,26 @@ priv fn draw_words(mut j: Job, c: Clip, n: i64, from: i64, w: i64, h: i64, under
     j.filter.push(fades(c, 0))
     j.filter.push(",trim=start_frame=${std.num.max<i64>(from - c.start, 0)},setpts=PTS${signed(c.start - from)}[c${n}]")
     j.filter.push(";${under}[c${n}]overlay=0:0:eof_action=pass${over}")
+}
+
+/// Motion graphics. libass draws the script twice: once in its colours, and once in white on black,
+/// which is how solid each pixel is. Putting the two together gives clean see-through edges, which
+/// drawing on a clear sheet does not.
+priv fn draw_graphic(mut j: Job, c: Clip, g: Graphic, n: i64, from: i64, to: i64, w: i64, h: i64, under: str, over: str) {
+    let first = std.num.max<i64>(from - c.start, 0)
+    let count = std.num.min<i64>(to, c.end()) - c.start - first
+    let words = try { script(c, g, w, h)? } catch { Refused { .. } => { j.filter.push(";${under}null${over}"); return } }
+    let name = "graphic-${name_of(words)}"
+    // Into the graphic's own time to draw, then back to the clip's for its fades.
+    let own = c.src_in + first
+    let f = ";color=c=black:s=${w}x${h}:r=${FPS},trim=end_frame=${count},setpts=PTS+${own},format=gbrp,split[p${n}][q${n}]"
+    f.push(";[p${n}]ass=f=${name}.ass:fontsdir=.[g${n}];[q${n}]ass=f=${name}-solid.ass:fontsdir=.,extractplanes=g[s${n}]")
+    f.push(";[g${n}][s${n}]alphamerge,unpremultiply=inplace=1,scale=out_color_matrix=bt709:out_range=tv,format=yuva420p,setpts=PTS${signed(0 - own)}")
+    f.push(fades(c, first))
+    f.push(",setpts=PTS${signed(c.start - from)}[c${n}];${under}[c${n}]overlay=0:0:eof_action=pass${over}")
+    j.filter.push(f)
+    j.texts.push(TextFile { name: "${name}-solid.ass", text: whitened(words) })
+    j.texts.push(TextFile { name: "${name}.ass", text: move words })
 }
 
 /// A file name for `text`: the same words always get the same name.

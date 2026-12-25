@@ -1,0 +1,501 @@
+/// How graphics move, and how they are drawn: every frame is worked out here and written as a
+/// subtitle script of plain shapes and words, which ffmpeg draws with libass. The same edit gives
+/// the same script, so the preview and the finished file match.
+namespace red
+
+/// A layer at one moment, against where it rests.
+@derive(Copy, Eq, Show)
+pub struct Pose {
+    pub x: f64 = 0.0
+    pub y: f64 = 0.0
+    pub scale: f64 = 1.0
+    pub turn: f64 = 0.0
+    pub alpha: f64 = 1.0
+    /// How much of it has grown.
+    pub shown: f64 = 1.0
+    /// How far it has come in by `type`, `words` or `reveal`; 1 is all the way.
+    pub come: f64 = 1.0
+    pub by: Motion = .None
+}
+
+pub fn ease(e: Ease, p: f64) -> f64 {
+    let t = std.f64.clamp(p, 0.0, 1.0)
+    let back = 1.0 - t
+    match e {
+        .Linear => t
+        .In => t * t * t
+        .Out => 1.0 - back * back * back
+        .Smooth => if t < 0.5 { 4.0 * t * t * t } else { 1.0 - 4.0 * back * back * back }
+        .Back => 1.0 - 2.70158 * back * back * back + 1.70158 * back * back
+    }
+}
+
+/// Lines of text that are revealed follow each other by this many seconds.
+const LINE_GAP: f64 = 0.09
+
+/// Seconds from when a layer appears until it is at rest.
+priv fn Layer.settle(l: Layer, lines: u64) -> f64 {
+    let out = if l.enter == .None { 0.0 } else { l.enter_time }
+    if l.enter == .Reveal && lines > 1 { out += LINE_GAP * (lines - 1).to_f64() }
+    if l.kind == .Number { out = std.f64.max(out, l.count) }
+    if !l.keys.is_empty() { out = std.f64.max(out, l.keys[l.keys.len() - 1].at) }
+    out
+}
+
+/// Seconds until everything has arrived, and seconds before the end at which something first leaves.
+pub fn Graphic.rests(g: Graphic, places: Vec<Place>) -> (f64, f64) {
+    let there = 0.0
+    let going = 0.0
+    for i in 0..g.layers.len() {
+        let l = g.layers[i]
+        if places[i].gone { continue }
+        there = std.f64.max(there, l.at + l.settle(places[i].lines.len()))
+        going = std.f64.max(going, l.until + if l.leave == .None { 0.0 } else { l.leave_time })
+    }
+    (there, going)
+}
+
+/// How many frames a graphic stays when nobody says: two seconds and a half after everything is there.
+pub fn Graphic.reading_time(g: Graphic) -> i64 fails { Refused } {
+    let (there, going) = g.rests(g.places(92.0)?)
+    std.num.max<i64>(frames(there + going + 2.5), 3 * FPS)
+}
+
+/// How much faster than written a graphic has to move to fit in `run` frames.
+priv fn pace(rests: (f64, f64), run: i64) -> f64 { std.f64.max((rests.0 + rests.1) * FPS.to_f64() / std.num.max<i64>(run, 1).to_f64(), 1.0) }
+
+/// The frames of clip `c`, from its start, in which nothing moves: from when everything has arrived
+/// until something leaves.
+pub fn Clip.still_part(c: Clip) -> (i64, i64) {
+    let .Some(g) = c.graphic.clone() else { return (0, c.len) }
+    let rests = g.rests(try { g.places(92.0)? } catch { Refused { .. } => return (0, c.len) })
+    let speed = pace(rests, c.whole())
+    let from = std.f64.round(rests.0 / speed * FPS.to_f64()).to_i64() - c.src_in
+    let to = c.whole() - std.f64.round(rests.1 / speed * FPS.to_f64()).to_i64() - c.src_in
+    let a = std.num.clamp<i64>(from, 0, c.len)
+    (a, std.num.clamp<i64>(to, a, c.len))
+}
+
+/// Layer `l` at `t` seconds, in a graphic `run` seconds long.
+pub fn Layer.pose(l: Layer, t: f64, run: f64) -> Pose {
+    let p = Pose {}
+    let age = t - l.at
+    if l.enter != .None && l.enter_time > 0.0 {
+        let e = age / l.enter_time
+        come(mut p, l.enter, e, ease(if l.enter == .Pop { .Back } else if l.enter == .Grow { .Smooth } else { .Out }, e), age)
+    }
+    let left = run - l.until - t
+    if l.leave != .None && l.leave_time > 0.0 && left < l.leave_time {
+        let e = left / l.leave_time
+        // Leaving is coming in played backwards, but it carries on the same way.
+        let q = Pose {}
+        come(mut q, l.leave, e, 1.0 - ease(.In, 1.0 - e), left)
+        p.x -= q.x
+        p.y -= q.y
+        p.scale *= q.scale
+        p.alpha *= q.alpha
+        p.shown *= q.shown
+        if q.by != .None { p.by = q.by; p.come = q.come }
+    }
+    if l.keys.is_empty() { return p }
+    let last = Key { at: 0.0 }
+    for k in l.keys {
+        if age >= k.at { last = k; continue }
+        let e = ease(k.ease, (age - last.at) / std.f64.max(k.at - last.at, 0.001))
+        last = Key {
+            at: k.at, x: last.x + (k.x - last.x) * e, y: last.y + (k.y - last.y) * e, scale: last.scale + (k.scale - last.scale) * e
+            turn: last.turn + (k.turn - last.turn) * e, opacity: last.opacity + (k.opacity - last.opacity) * e
+        }
+        break
+    }
+    p.x += last.x
+    p.y += last.y
+    p.scale *= last.scale / 100.0
+    p.turn += last.turn
+    p.alpha *= last.opacity / 100.0
+    p
+}
+
+/// Puts `p` part of the way in: `e` is how far in time, `s` the same after easing.
+priv fn come(mut p: Pose, m: Motion, e: f64, s: f64, age: f64) {
+    if e >= 1.0 && m != .Reveal { return }
+    let soft = std.f64.clamp(e * 1.6, 0.0, 1.0)
+    match m {
+        .None => {}
+        .Fade => p.alpha = std.f64.clamp(e, 0.0, 1.0)
+        .Rise => { p.y = (1.0 - s) * 6.0; p.alpha = soft }
+        .Drop => { p.y = (s - 1.0) * 6.0; p.alpha = soft }
+        .SlideLeft => { p.x = (1.0 - s) * 14.0; p.alpha = soft }
+        .SlideRight => { p.x = (s - 1.0) * 14.0; p.alpha = soft }
+        .Pop => { p.scale = 0.6 + 0.4 * s; p.alpha = std.f64.clamp(e * 2.5, 0.0, 1.0) }
+        .Grow => p.shown = std.f64.clamp(s, 0.0, 1.0)
+        // Each line has its own start, so the time itself is passed on.
+        .Reveal => { p.by = .Reveal; p.come = std.f64.max(age, 0.0) }
+        .Type | .Words => { p.by = m; p.come = std.f64.clamp(e, 0.0, 1.0) }
+    }
+}
+
+/// Turns the graphic's lengths into pixels, with a layer's pose applied around its middle.
+@derive(Copy)
+priv struct Brush { seat: Seat, cx: f64, cy: f64, pose: Pose, sin: f64, cos: f64 }
+
+priv fn Brush.at(b: Brush, x: f64, y: f64) -> (f64, f64) {
+    let dx = (x - b.cx) * b.pose.scale
+    let dy = (y - b.cy) * b.pose.scale
+    let px = b.cx + dx * b.cos - dy * b.sin + b.pose.x
+    let py = b.cy + dx * b.sin + dy * b.cos + b.pose.y
+    (b.seat.x + px * b.seat.unit, b.seat.y + py * b.seat.unit)
+}
+
+/// Adds a point to a path. Paths are written in eighths of a pixel.
+priv fn Brush.put(b: Brush, mut out: str, x: f64, y: f64) {
+    let (px, py) = b.at(x, y)
+    std.text.push_i64(mut out, std.f64.round(px * 8.0).to_i64())
+    out.push(" ")
+    std.text.push_i64(mut out, std.f64.round(py * 8.0).to_i64())
+    out.push(" ")
+}
+
+/// How far a curve's handles reach to look like a quarter of a circle.
+const ROUND: f64 = 0.5523
+
+/// A box with round corners. Run backwards it is a hole in the shape before it.
+priv fn Brush.boxed(b: Brush, mut out: str, l: f64, t: f64, r: f64, bot: f64, radius: f64, hole: bool) {
+    let q = std.f64.max(std.f64.min(radius, std.f64.min((r - l) / 2.0, (bot - t) / 2.0)), 0.0)
+    let k = q * (1.0 - ROUND)
+    // Eight points and the handles between them, clockwise from the top left.
+    let path = [
+        (l + q, t), (r - q, t), (r - k, t), (r, t + k), (r, t + q), (r, bot - q), (r, bot - k), (r - k, bot)
+        (r - q, bot), (l + q, bot), (l + k, bot), (l, bot - k), (l, bot - q), (l, t + q), (l, t + k), (l + k, t)
+    ]
+    out.push("m ")
+    b.put(mut out, path[0].0, path[0].1)
+    if hole {
+        for side in 0..4u64 {
+            let i = 15 - side * 4
+            out.push("b ")
+            for j in 0..3u64 { b.put(mut out, path[i - j].0, path[i - j].1) }
+            out.push("l ")
+            b.put(mut out, path[i - 3].0, path[i - 3].1)
+        }
+        return
+    }
+    for side in 0..4u64 {
+        let i = side * 4 + 1
+        out.push("l ")
+        b.put(mut out, path[i].0, path[i].1)
+        out.push("b ")
+        for j in 1..4u64 { b.put(mut out, path[(i + j) % 16].0, path[(i + j) % 16].1) }
+    }
+}
+
+/// An arc from `a` to `z` degrees, as curves carrying on from the last point.
+priv fn Brush.arc(b: Brush, mut out: str, x: f64, y: f64, r: f64, a: f64, z: f64) {
+    let steps = std.num.max<i64>(std.f64.round(std.f64.abs(z - a) / 30.0 + 0.5).to_i64(), 1)
+    let turn = (z - a) / steps.to_f64() * std.f64.PI / 180.0
+    // tan(turn / 4) * 4 / 3, from the half angle.
+    let (hs, hc) = std.f64.sin_cos(turn / 2.0)
+    let reach = r * 4.0 / 3.0 * hs / (1.0 + hc)
+    for i in 0..steps {
+        let from = a * std.f64.PI / 180.0 + turn * i.to_f64()
+        let (s0, c0) = std.f64.sin_cos(from)
+        let (s1, c1) = std.f64.sin_cos(from + turn)
+        out.push("b ")
+        b.put(mut out, x + r * c0 - reach * s0, y + r * s0 + reach * c0)
+        b.put(mut out, x + r * c1 + reach * s1, y + r * s1 - reach * c1)
+        b.put(mut out, x + r * c1, y + r * s1)
+    }
+}
+
+/// A straight stroke with round ends.
+priv fn Brush.stick(b: Brush, mut out: str, from: Point, to: Point, thick: f64) {
+    let r = thick / 2.0
+    let a = std.f64.atan2(to.y - from.y, to.x - from.x) * 180.0 / std.f64.PI
+    let (s, c) = std.f64.sin_cos((a - 90.0) * std.f64.PI / 180.0)
+    out.push("m ")
+    b.put(mut out, from.x + r * c, from.y + r * s)
+    out.push("l ")
+    b.put(mut out, to.x + r * c, to.y + r * s)
+    b.arc(mut out, to.x, to.y, r, a - 90.0, a + 90.0)
+    out.push("l ")
+    b.put(mut out, from.x - r * c, from.y - r * s)
+    b.arc(mut out, from.x, from.y, r, a + 90.0, a + 270.0)
+}
+
+/// The part of a box that has grown from `side`.
+priv fn grown(side: Side, p: Place, much: f64) -> Place {
+    let out = Place { l: p.l, t: p.t, r: p.r, b: p.b }
+    match side {
+        .Left => out.r = p.l + (p.r - p.l) * much
+        .Right => out.l = p.r - (p.r - p.l) * much
+        .Top => out.b = p.t + (p.b - p.t) * much
+        .Bottom => out.t = p.b - (p.b - p.t) * much
+    }
+    out
+}
+
+/// The outline of a layer that is not words, or "" when there is nothing to see yet.
+priv fn shape(g: Graphic, l: Layer, p: Place, b: Brush, w: i64, h: i64) -> str {
+    let out = ""
+    // What cannot be revealed line by line grows instead.
+    let part = (number_of(g.told(l.part)) ?? 100.0) / 100.0
+    let much = b.pose.shown
+    if b.pose.by == .Reveal { much *= ease(.Smooth, b.pose.come / std.f64.max(l.enter_time, 0.01)) }
+    if much <= 0.0005 { return out }
+    match l.kind {
+        .Box => {
+            let o = grown(l.side, p, much * part)
+            if o.r - o.l < 0.001 || o.b - o.t < 0.001 { return out }
+            b.boxed(mut out, o.l, o.t, o.r, o.b, l.radius, false)
+            let s = l.stroke
+            if s > 0.0 && o.r - o.l > s * 2.0 && o.b - o.t > s * 2.0 { b.boxed(mut out, o.l + s, o.t + s, o.r - s, o.b - s, std.f64.max(l.radius - s, 0.0), true) }
+        }
+        .Ring => {
+            let (x, y) = ((p.l + p.r) / 2.0, (p.t + p.b) / 2.0)
+            let r = (p.r - p.l) / 2.0
+            let inner = std.f64.max(r - l.stroke, 0.0)
+            let sweep = 360.0 * much * part
+            if sweep < 0.05 { return out }
+            // `left` is what a layer has when nobody chose a side, and a ring usually starts at the top.
+            let first: f64 = match l.side { .Left | .Top => -90.0, .Right => 0.0, .Bottom => 90.0 }
+            let (s0, c0) = std.f64.sin_cos(first * std.f64.PI / 180.0)
+            let (s1, c1) = std.f64.sin_cos((first + sweep) * std.f64.PI / 180.0)
+            out.push("m ")
+            b.put(mut out, x + r * c0, y + r * s0)
+            b.arc(mut out, x, y, r, first, first + sweep)
+            out.push(if sweep > 359.9 { "m " } else { "l " })
+            b.put(mut out, x + inner * c1, y + inner * s1)
+            b.arc(mut out, x, y, inner, first + sweep, first)
+        }
+        .Line => {
+            let whole = 0.0
+            for i in 1..l.points.len() { whole += std.f64.hypot(l.points[i].x - l.points[i - 1].x, l.points[i].y - l.points[i - 1].y) }
+            let left = whole * much
+            let tip = l.points[0]
+            let along = 0.0
+            for i in 1..l.points.len() {
+                let (a, z) = (l.points[i - 1], l.points[i])
+                let long = std.f64.hypot(z.x - a.x, z.y - a.y)
+                if long < 0.0001 { continue }
+                if left <= 0.0001 { break }
+                let k = std.f64.min(left / long, 1.0)
+                tip = Point { x: a.x + (z.x - a.x) * k, y: a.y + (z.y - a.y) * k }
+                along = std.f64.atan2(z.y - a.y, z.x - a.x)
+                b.stick(mut out, Point { x: a.x + l.x, y: a.y + l.y }, Point { x: tip.x + l.x, y: tip.y + l.y }, l.stroke)
+                left -= long
+            }
+            if l.arrow {
+                let far = std.f64.min(l.stroke * 4.0, whole * much)
+                for side in [2.5f64, -2.5] {
+                    let (s, c) = std.f64.sin_cos(along + side)
+                    b.stick(mut out, Point { x: tip.x + l.x, y: tip.y + l.y }, Point { x: tip.x + l.x + far * c, y: tip.y + l.y + far * s }, l.stroke)
+                }
+            }
+        }
+        .Fill => {
+            let o = grown(l.side, Place { l: -1.0, t: -1.0, r: w.to_f64() + 1.0, b: h.to_f64() + 1.0 }, much)
+            let flat = Brush { seat: Seat { unit: 1.0, x: 0.0, y: 0.0 }, cx: 0.0, cy: 0.0, pose: Pose {}, sin: 0.0, cos: 1.0 }
+            flat.boxed(mut out, o.l, o.t, o.r, o.b, 0.0, false)
+        }
+        _ => {}
+    }
+    out
+}
+
+/// `text` as libass prints it: braces and backslashes would otherwise be commands.
+priv fn printed(text: str) -> str {
+    let out = ""
+    for c in text.chars() {
+        if c == '{' || c == '}' { out.push("\\") }
+        if c >= 32 { out.push_char(c) }
+        // An invisible joiner keeps the letter after a backslash from making it a command.
+        if c == '\\' { out.push("\u{2060}") }
+    }
+    out
+}
+
+priv fn see_through(alpha: f64) -> str {
+    let digits = "0123456789ABCDEF"
+    let a = 255 - std.f64.round(std.f64.clamp(alpha, 0.0, 1.0) * 255.0).to_i64().to_u64()
+    "\\1a&H${digits[a / 16..a / 16 + 1]}${digits[a % 16..a % 16 + 1]}&"
+}
+
+/// libass sizes type by the tallest and lowest any letter reaches, which is this much of Archivo's
+/// own size, and places it by the top of that.
+const TYPE_BOX: f64 = 1.51
+const TYPE_TOP: f64 = 1.1
+
+/// Draws the words of a layer, one entry for each line.
+priv fn lettering(g: Graphic, l: Layer, p: Place, b: Brush, age: f64) -> Vec<str> {
+    let out: Vec<str> = []
+    let lines = p.lines.clone()
+    if l.kind == .Number && age < l.count {
+        let (from, to) = (number_of(g.told(l.from)) ?? 0.0, number_of(g.told(l.value)) ?? 0.0)
+        lines = [g.words_of(l, from + (to - from) * ease(.Smooth, age / l.count))]
+    }
+    let all: u64 = 0
+    let words: u64 = 0
+    for line in lines { for _ in line.chars() { all += 1 }; words += line.split(" ").len() }
+    let typed = std.f64.round(b.pose.come * all.to_f64()).to_i64()
+    let word: u64 = 0
+    let top = p.t + l.size * CAPS
+    for i in 0..lines.len() {
+        let line = lines[i]
+        let base = top + l.size * PITCH * i.to_f64()
+        let wide = l.line_width(line)
+        let x = match l.align { .Left => p.l, .Center => (p.l + p.r) / 2.0, .Right => p.r }
+        let left = match l.align { .Left => x, .Center => x - wide / 2.0, .Right => x - wide }
+        let sunk = 0.0
+        let clip = ""
+        // Room for tails and accents above and below the line, inside what hides it.
+        let (above, under) = (base - l.size * 0.95, base + l.size * 0.28)
+        if b.pose.by == .Reveal {
+            let e = 1.0 - ease(.Out, (b.pose.come - LINE_GAP * i.to_f64()) / std.f64.max(l.enter_time, 0.01))
+            if e >= 0.999 { continue }
+            sunk = e * (under - above)
+            if e > 0.0 { clip = window(b, left - l.size, above, left + wide + l.size, under) }
+        }
+        if b.pose.shown < 1.0 {
+            let o = grown(l.side, Place { l: p.l - l.size * 0.1, t: p.t - l.size * 0.3, r: p.r + l.size * 0.1, b: p.b + l.size * 0.3 }, b.pose.shown)
+            clip = window(b, o.l, o.t, o.r, o.b)
+        }
+        let said = ""
+        match b.pose.by {
+            .Type => {
+                let seen = ""
+                let rest = ""
+                for c in line.chars() {
+                    if typed > 0 { seen.push_char(c); typed -= 1 } else { rest.push_char(c) }
+                }
+                if seen.is_empty() { continue }
+                said = printed(seen)
+                // The rest is there but cannot be seen, so the line does not slide as it grows.
+                if !rest.is_empty() { said.push("{\\1a&HFF&}${printed(rest)}") }
+            }
+            .Words => {
+                for one in line.split(" ") {
+                    let e = b.pose.come * (words + 2).to_f64() - word.to_f64()
+                    word += 1
+                    said.push("{${see_through(b.pose.alpha * l.opacity.to_f64() / 100.0 * std.f64.clamp(e / 3.0, 0.0, 1.0))}}${printed(one)} ")
+                }
+                said = said.trim_end()
+            }
+            _ => said = printed(line)
+        }
+        let (px, py) = b.at(x, base - l.size * TYPE_TOP + sunk)
+        let size = l.size * b.seat.unit * b.pose.scale * TYPE_BOX
+        if size < 0.5 { continue }
+        let turn = l.turn + b.pose.turn
+        let spin = if turn == 0.0 { "" } else { "\\frz${decimal(0.0 - turn, 2)}" }
+        let anchor: i64 = match l.align { .Left => 7, .Center => 8, .Right => 9 }
+        out.push("\\an${anchor}\\pos(${decimal(px, 2)},${decimal(py, 2)})\\fs${decimal(size, 2)}${spin}${clip}}${said}")
+    }
+    out
+}
+
+/// Hides everything outside a stretch of the frame.
+priv fn window(b: Brush, l: f64, t: f64, r: f64, bot: f64) -> str {
+    let (x0, y0) = b.at(l, t)
+    let (x1, y1) = b.at(r, bot)
+    "\\clip(${std.f64.floor(x0).to_i64()},${std.f64.floor(y0).to_i64()},${std.f64.round(x1 + 0.5).to_i64()},${std.f64.round(y1 + 0.5).to_i64()})"
+}
+
+priv fn two(n: i64) -> str { if n < 10 { "0${n}" } else { "${n}" } }
+
+/// When frame `f` starts, as libass reads times. They sit between two frames, so rounding to its
+/// hundredths of a second never shows a frame early or late.
+priv fn stamp_of(f: i64) -> str {
+    let c = std.num.max<i64>((2 * f - 1) * 5 / 3, 0)
+    "${c / 360_000}:${two(c / 6000 % 60)}:${two(c / 100 % 60)}.${two(c % 100)}"
+}
+
+/// The script that draws the whole of clip `c`'s graphic in a `w` by `h` frame, timed from the
+/// graphic's own start.
+pub fn script(c: Clip, g: Graphic, w: i64, h: i64) -> str fails { Refused } {
+    let (where, places) = seat(c, g, w, h)?
+    let run = c.whole()
+    let speed = pace(g.rests(places), run)
+    let long = run.to_f64() / FPS.to_f64() * speed
+    let out = "[Script Info]\nScriptType: v4.00+\nPlayResX: ${w}\nPlayResY: ${h}\nWrapStyle: 2\nScaledBorderAndShadow: yes\n\n[V4+ Styles]\n"
+    out.push("Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n")
+    for (name, font) in [("S", "Archivo SemiBold"), ("X", "Archivo ExtraBold")] {
+        out.push("Style: ${name},${font},40,&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,7,0,0,0,1\n")
+    }
+    out.push("\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n")
+    for i in 0..g.layers.len() {
+        let l = g.layers[i]
+        let p = places[i]
+        if p.gone { continue }
+        let first = std.num.max<i64>(std.f64.round(l.at / speed * FPS.to_f64()).to_i64(), 0)
+        let end = std.num.min<i64>(std.f64.round((long - l.until) / speed * FPS.to_f64()).to_i64(), run)
+        // Between arriving and leaving nothing changes, so one entry covers all of it.
+        let calm = first + (l.settle(p.lines.len()) / speed * FPS.to_f64()).to_i64() + 2
+        let going = end - (l.leave_time / speed * FPS.to_f64()).to_i64() - 2
+        let shown: Vec<str> = []
+        let since = first
+        let f = first
+        while f < end {
+            let now = layer_at(g, l, p, where, f.to_f64() / FPS.to_f64() * speed, long, w, h)
+            if now != shown {
+                put_entries(mut out, i, l, shown, since, f)
+                shown = move now
+                since = f
+            }
+            f = if f >= calm && f < going { going } else { f + 1 }
+        }
+        put_entries(mut out, i, l, shown, since, end)
+    }
+    out
+}
+
+priv fn put_entries(mut out: str, i: u64, l: Layer, shown: Vec<str>, from: i64, to: i64) {
+    if to <= from { return }
+    for one in shown { out.push("Dialogue: ${i},${stamp_of(from)},${stamp_of(to)},${if l.bold { "X" } else { "S" }},,0,0,0,,{${one}\n") }
+}
+
+/// Everything layer `l` draws at `t` seconds, back to front.
+priv fn layer_at(g: Graphic, l: Layer, p: Place, where: Seat, t: f64, long: f64, w: i64, h: i64) -> Vec<str> {
+    let pose = l.pose(t, long)
+    let alpha = pose.alpha * l.opacity.to_f64() / 100.0
+    if alpha < 0.002 || pose.scale < 0.001 { return [] }
+    let (sin, cos) = std.f64.sin_cos((l.turn + pose.turn) * std.f64.PI / 180.0)
+    let b = Brush { seat: where, cx: (p.l + p.r) / 2.0, cy: (p.t + p.b) / 2.0, pose, sin, cos }
+    let (red, green, blue) = color_of(g.told(l.color)) ?? (255u8, 255u8, 255u8)
+    let ink = "\\1c&H${hex(blue)}${hex(green)}${hex(red)}&"
+    let wordy = l.kind == .Text || l.kind == .Number
+    let out: Vec<str> = []
+    let drawn: Vec<str> = if wordy { lettering(g, l, p, b, t - l.at) } else {
+        let path = shape(g, l, p, b, w, h)
+        if path.is_empty() { [] } else { ["\\an7\\pos(0,0)\\p4}${path.trim_end()}"] }
+    }
+    if l.shadow > 0 && l.kind != .Fill {
+        let soft = where.unit * (if wordy { l.size * 0.14 } else { 1.6 })
+        // The shadow of a word is the word again, darker, softer and a little lower.
+        let low = b
+        low.pose.y += if wordy { l.size * 0.05 } else { 0.7 }
+        let under: Vec<str> = if wordy { lettering(g, l, p, low, t - l.at) } else { ["\\an7\\pos(0,0)\\p4}${shape(g, l, p, low, w, h).trim_end()}"] }
+        for one in under { if !drawn.is_empty() { out.push("\\1c&H000000&${see_through(alpha * l.shadow.to_f64() / 100.0)}\\blur${decimal(soft, 2)}${one}") } }
+    }
+    for one in drawn { out.push("${ink}${see_through(alpha)}${one}") }
+    out
+}
+
+priv fn hex(x: u8) -> str {
+    let digits = "0123456789ABCDEF"
+    let n = x.to_u64()
+    "${digits[n / 16..n / 16 + 1]}${digits[n % 16..n % 16 + 1]}"
+}
+
+/// The same script with every colour white: drawn on black, it is how solid the graphic is.
+pub fn whitened(script: str) -> str {
+    let out = ""
+    let from: u64 = 0
+    while from < script.len {
+        let at = script.find_from("\\1c&H", from) ?? script.len
+        out.push(script[from..at])
+        if at >= script.len { break }
+        out.push("\\1c&HFFFFFF")
+        from = at + 11
+    }
+    out
+}

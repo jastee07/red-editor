@@ -26,10 +26,61 @@ pub const GUIDE: str = """
     - Footage shot in the other direction: `fit` "cover" with focus_x when there is one subject, "blur" when the whole width matters.
     - Music goes on the music track; it dips under speech and ends with the video by itself.
 
+    Motion graphics
+    - Moving titles, counters, charts, cards and lower thirds are graphics: `edit` with `do` "graphic". Start from a template: `templates` lists the ones the person saved and the ones that come with Red. Use theirs first, so their videos look alike.
+    - When none fits, make a `design`. `graphic` shows how a template is built; copy one and change it. Give a field to everything that changes from video to video: words, numbers, colours.
+    - Use one when it explains or marks something: a number, a name, a list, a new part. A plain title is enough for the rest.
+    - One new thing at a time: start the next layer when the one before has landed. Two colours at most besides white and grey. Leave space around things.
+    - Words are read while someone talks: keep them short, and let the finished graphic stand still for at least a second, longer when there is more to read.
+    - Match the voice. The thing being named should land on its word: take the word's time from `transcript` with `words`, and start that much earlier than the layer needs to arrive. `look` says when each graphic stands still.
+    - After making one, `filmstrip` from its start to its end, and `see` the moment it stands still. Check that nothing hides a face or touches the captions.
+    - When the person likes one or wants it again, `save_template`. It is then there for every video they make. Say so once after making a good one; do not save without being asked.
+
     Times are seconds. x, y, focus_x and focus_y are percent of the frame from the top left. Pictures on later tracks cover earlier ones.
     """
 
 const STYLE_SCHEMA: str = r#"{"type":"object","additionalProperties":false,"description":"Leave out what should not change.","properties":{"volume":{"type":"integer","minimum":0,"maximum":400,"description":"Percent"},"speed":{"type":"integer","minimum":25,"maximum":400,"description":"Percent. The same part of the file plays, so the clip gets shorter or longer."},"fade_in":{"type":"number","description":"Seconds, picture and sound"},"fade_out":{"type":"number"},"fit":{"enum":["cover","contain","blur"],"description":"How a picture of another shape fills the frame: cropped, with bars, or with a blurred copy behind"},"x":{"type":"integer","description":"Centre, percent of the width"},"y":{"type":"integer","description":"Centre, percent of the height"},"scale":{"type":"integer","minimum":5,"maximum":400,"description":"Pictures: percent of the frame, over 100 zooms in, about 30 makes picture-in-picture. Words: percent of the normal size."},"focus_x":{"type":"integer","minimum":0,"maximum":100,"description":"Which part stays when cropped"},"focus_y":{"type":"integer","minimum":0,"maximum":100},"brightness":{"type":"integer","minimum":0,"maximum":200,"description":"100 is as shot"},"contrast":{"type":"integer","minimum":0,"maximum":200},"saturation":{"type":"integer","minimum":0,"maximum":300}}}"#
+
+/// What a graphic is made of, for whoever writes one.
+const DESIGN_SCHEMA: str = r##"{"type":"object","additionalProperties":false,"required":["name","layers"],"description":"Lengths and places are in hundredths of the frame's short side: 16:9 is about 178 wide and 100 tall, 9:16 is 100 by 178. 0,0 is the clip's x and y; x grows right, y grows down. It is made smaller or moved if it would leave the frame.","properties":{
+    "name":{"type":"string"},
+    "centered":{"type":"boolean","description":"Keep the middle of the whole at the clip's x and y, whatever the words are. Good for cards; leave out for a lower third"},
+    "fields":{"type":"array","description":"What a person changes each time. Write {name} in a layer's text, value, from, part or color to use one","items":{"type":"object","additionalProperties":false,"required":["name","value"],"properties":{"name":{"type":"string"},"value":{"type":"string"}}}},
+    "layers":{"type":"array","minItems":1,"maxItems":60,"description":"From the back to the front","items":{"type":"object","additionalProperties":false,"required":["kind"],"properties":{
+        "kind":{"enum":["text","number","box","line","ring","fill"],"description":"number counts up or down to value. fill covers the whole frame. A ring as thick as half its width is a disc"},
+        "name":{"type":"string","description":"For below and around"},
+        "only_if":{"type":"string","description":"A field; the layer is left out while it is empty. Text that comes out empty is left out by itself"},
+        "x":{"type":"number"},"y":{"type":"number","description":"Middle of the layer. With below: the gap under that layer"},
+        "align":{"enum":["left","center","right"],"description":"Which part of the layer is at x. Default center"},
+        "below":{"type":"string","description":"Name of the layer this sits under"},
+        "around":{"type":"string","description":"Names of layers, with commas. A box without w and h takes their size plus pad_x and pad_y, for a card behind words; anything else is placed against them"},
+        "pad_x":{"type":"number"},"pad_y":{"type":"number"},
+        "w":{"type":"number","description":"Width of a box or ring; for text the widest a line may be"},"h":{"type":"number"},
+        "radius":{"type":"number","description":"Round corners"},
+        "stroke":{"type":"number","description":"Thickness of a line or ring; on a box, only the outline is drawn"},
+        "text":{"type":"string","description":"In a number, # is the number: ${#}k"},
+        "size":{"type":"number","description":"Height of the type. 4 is small, 6 is body, 12 is a title, 26 is a big number"},
+        "bold":{"type":"boolean"},
+        "value":{"type":"string","description":"What a number counts to"},"from":{"type":"string"},"decimals":{"type":"integer","minimum":0,"maximum":4},"count":{"type":"number","description":"Seconds the counting takes. Default 1.2"},
+        "part":{"type":"string","description":"Percent of a box or ring that is filled, for bars and progress"},
+        "side":{"enum":["left","right","top","bottom"],"description":"Where grow and part start"},
+        "points":{"type":"array","description":"Corners of a line, from its start","items":{"type":"object","additionalProperties":false,"required":["x","y"],"properties":{"x":{"type":"number"},"y":{"type":"number"}}}},
+        "arrow":{"type":"boolean","description":"Arrowhead at the end of a line"},
+        "color":{"type":"string","description":"#RRGGBB"},"opacity":{"type":"integer","minimum":0,"maximum":100},
+        "shadow":{"type":"integer","minimum":0,"maximum":100,"description":"Soft shadow. Use about 60 for words straight on footage"},
+        "turn":{"type":"number","description":"Degrees clockwise"},
+        "bleed":{"type":"boolean","description":"May run off the frame"},
+        "at":{"type":"number","description":"Seconds after the graphic starts that the layer comes in"},
+        "enter":{"enum":["none","fade","rise","drop","slide_left","slide_right","pop","grow","reveal","type","words"],"description":"How it comes in. reveal: lines slide up from behind an edge. grow: from side, or along a line or ring. type: letter by letter. words: word by word. Default fade"},
+        "enter_time":{"type":"number","description":"Default 0.5"},
+        "leave":{"enum":["none","fade","rise","drop","slide_left","slide_right","pop","grow","reveal","type","words"],"description":"The same played backwards. Default fade"},
+        "leave_time":{"type":"number","description":"Default 0.3"},
+        "until":{"type":"number","description":"Seconds before the end of the graphic by which it is gone"},
+        "keys":{"type":"array","description":"Movement besides coming in and leaving. Each says where the layer is at a moment, against where it rests, and stays there after the last","items":{"type":"object","additionalProperties":false,"required":["at"],"properties":{"at":{"type":"number","description":"Seconds after the layer comes in"},"x":{"type":"number"},"y":{"type":"number"},"scale":{"type":"number","description":"Percent"},"turn":{"type":"number"},"opacity":{"type":"number"},"ease":{"enum":["smooth","out","in","back","linear"],"description":"Avoid linear"}}}}
+    }}}
+}}"##
+
+const FIELDS_SCHEMA: str = r#"{"type":"array","description":"New values for the fields of the graphic","items":{"type":"object","additionalProperties":false,"required":["name","value"],"properties":{"name":{"type":"string"},"value":{"type":"string"}}}}"#
 
 /// Every tool with its description and the JSON Schema of its arguments.
 pub fn tool_list() -> Vec<(str, str, str)> {
@@ -37,17 +88,18 @@ pub fn tool_list() -> Vec<(str, str, str)> {
     let actions = r#"{"type":"array","minItems":1,"items":{"oneOf":[
         {"type":"object","additionalProperties":false,"required":["do","media"],"description":"Put a file on the timeline","properties":{"do":{"const":"place"},"media":{"type":"integer"},"track":{"type":"integer","description":"Left out: the main track, or the first sound track"},"start":{"type":"number","description":"Left out: after the last clip on the track"},"from":{"type":"number","description":"Start of the part to use, in the file"},"to":{"type":"number","description":"End of the part to use, in the file"},"insert":{"type":"boolean","description":"Push everything after start later to make room"},"style":STYLE}},
         {"type":"object","additionalProperties":false,"required":["do","text","start","duration"],"description":"Put words on screen","properties":{"do":{"const":"text"},"text":{"type":"string"},"start":{"type":"number"},"duration":{"type":"number"},"track":{"type":"integer"},"look":{"enum":["title","hook","caption","label"],"description":"title: large, centred. hook: dark on white boxes near the top, for the opening of a reel. caption: outlined, low. label: small on a dark box, for names and places."},"style":STYLE}},
+        {"type":"object","additionalProperties":false,"required":["do","start"],"description":"Put motion graphics on screen, from a template or a design. They go under titles and captions","properties":{"do":{"const":"graphic"},"template":{"type":"string","description":"Name from `templates`"},"design":DESIGN,"fields":FIELDS,"start":{"type":"number"},"duration":{"type":"number","description":"Left out: the template's own, or long enough to read. A longer one stands still for longer"},"track":{"type":"integer"},"style":STYLE}},
         {"type":"object","additionalProperties":false,"required":["do","from","to"],"description":"Take a stretch out of the whole video and close the gap. Music stays whole.","properties":{"do":{"const":"cut"},"from":{"type":"number"},"to":{"type":"number"}}},
         {"type":"object","additionalProperties":false,"required":["do","clip","at"],"description":"Split a clip in two. The left part keeps the id.","properties":{"do":{"const":"split"},CLIP,"at":{"type":"number"}}},
         {"type":"object","additionalProperties":false,"required":["do","clip"],"description":"Move a clip's edges, in seconds of the video. ripple closes or opens the gap on every track.","properties":{"do":{"const":"trim"},CLIP,"start":{"type":"number"},"end":{"type":"number"},"ripple":{"type":"boolean"}}},
         {"type":"object","additionalProperties":false,"required":["do","clip","start"],"properties":{"do":{"const":"move"},CLIP,"start":{"type":"number"},"track":{"type":"integer"}}},
         {"type":"object","additionalProperties":false,"required":["do","clip"],"description":"ripple also closes the gap on every track","properties":{"do":{"const":"remove"},CLIP,"ripple":{"type":"boolean"}}},
-        {"type":"object","additionalProperties":false,"required":["do","clip"],"properties":{"do":{"const":"set"},CLIP,"text":{"type":"string"},"look":{"enum":["title","hook","caption","label"]},"style":STYLE}},
+        {"type":"object","additionalProperties":false,"required":["do","clip"],"properties":{"do":{"const":"set"},CLIP,"text":{"type":"string"},"look":{"enum":["title","hook","caption","label"]},"fields":FIELDS,"design":{"type":"object","description":"For a graphic: a whole new design, written as for `graphic`. Fields it keeps keep their values"},"style":STYLE}},
         {"type":"object","additionalProperties":false,"required":["do","format"],"properties":{"do":{"const":"format"},"format":{"enum":["youtube","vertical","square","portrait"],"description":"16:9, 9:16 for reels, shorts and TikTok, 1:1, 4:5"}}},
         {"type":"object","additionalProperties":false,"required":["do","name","kind"],"description":"Video tracks go above the other video tracks","properties":{"do":{"const":"add_track"},"name":{"type":"string"},"kind":{"enum":["video","text","audio"]},"music":{"type":"boolean","description":"Dips under speech and ends with the video"}}},
         {"type":"object","additionalProperties":false,"required":["do","track"],"properties":{"do":{"const":"set_track"},"track":{"type":"integer"},"name":{"type":"string"},"hidden":{"type":"boolean"},"muted":{"type":"boolean"},"music":{"type":"boolean"}}},
         {"type":"object","additionalProperties":false,"required":["do","track"],"properties":{"do":{"const":"remove_track"},"track":{"type":"integer"}}}
-    ]}}"#.replace("\n", "").replace("CLIP", clip).replace("STYLE", STYLE_SCHEMA)
+    ]}}"#.replace("\n", "").replace("CLIP", clip).replace("STYLE", STYLE_SCHEMA).replace("DESIGN", DESIGN_SCHEMA.replace("\n", "").replace("    ", "")).replace("FIELDS", FIELDS_SCHEMA)
     [
         ("look", "The whole project as text: files, tracks, every clip with its id and times, and the person's open comments.", schema("", "")),
         ("see", "One finished frame of the video as a picture. With `comment`, the moment that comment is about, with the person's drawing on it.", schema(r#""at":{"type":"number","description":"Seconds"},"comment":{"type":"integer"}"#, "")),
@@ -55,6 +107,10 @@ pub fn tool_list() -> Vec<(str, str, str)> {
         ("transcript", "What is said, as phrases with start and end times. With `media`, times are in that file and every word can be asked for; without, times are in the video.", schema(r#""media":{"type":"integer"},"words":{"type":"boolean","description":"Give each word its own time, for exact cuts"}"#, "")),
         ("save_transcript", "Store a transcript of a file that was made with another service, with a time for each word in seconds of the file.", schema(r#""media":{"type":"integer"},"words":{"type":"array","items":{"type":"object","required":["text","from","to"],"properties":{"text":{"type":"string"},"from":{"type":"number"},"to":{"type":"number"}}}}"#, r#""media","words""#)),
         ("edit", "Change the video. All the actions happen, or none do. One call is one undo step.", schema("\"summary\":{\"type\":\"string\",\"description\":\"What changed, in the person's words, under 60 characters\"},\"actions\":${actions}", r#""summary","actions""#)),
+        ("templates", "The graphics that can be used in any video, with their fields: the person's own and the ones that come with Red.", schema("", "")),
+        ("graphic", "How a graphic is built, as a design you can change and use. Give a clip or a template.", schema(r#""clip":{"type":"integer"},"template":{"type":"string"}"#, "")),
+        ("save_template", "Save a graphic from the video, so it can be used in every video. Its present words become the usual ones.", schema(r#""clip":{"type":"integer"},"name":{"type":"string","description":"Short, for the person"},"about":{"type":"string","description":"What it is for, in a few words"},"replace":{"type":"boolean","description":"Take the place of the one with this name. Only when the person means that"}"#, r#""clip","name","about""#)),
+        ("delete_template", "Delete one of the person's saved graphics for good. Only when they ask. Videos that use it stay as they are.", schema(r#""name":{"type":"string"}"#, r#""name""#)),
         ("captions", "Caption everything that is said, on a track of its own. Call it again after cutting; it replaces the old captions and keeps their place and look.", schema("\"words_per_caption\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":12,\"description\":\"3 suits reels, 6 suits YouTube\"},\"style\":${STYLE_SCHEMA}", "")),
         ("tighten", "Cut the pauses out of the main track.", schema(r#""shortest_pause":{"type":"number","description":"Seconds. Default 0.6"},"keep":{"type":"number","description":"Quiet left on each side of a cut, in seconds. Default 0.12"},"quieter_than":{"type":"integer","description":"Decibels. Default -35. Use -30 for noisy rooms."}"#, "")),
         ("import_media", "Add a video, sound or picture file that is on this computer.", schema(r#""path":{"type":"string"}"#, r#""path""#)),
@@ -89,6 +145,15 @@ priv struct SaveArgs { media: u64, words: Vec<Word> }
 
 @derive(std.Json) @std.Json(deny_unknown_fields)
 priv struct EditArgs { summary: str, actions: Vec<Action> }
+
+@derive(std.Json) @std.Json(deny_unknown_fields)
+priv struct GraphicArgs { clip: Option<u64> = .None, template: str = "" }
+
+@derive(std.Json) @std.Json(deny_unknown_fields)
+priv struct KeepArgs { clip: u64, name: str, about: str = "", replace: bool = false }
+
+@derive(std.Json) @std.Json(deny_unknown_fields)
+priv struct NameArgs { name: str }
 
 @derive(std.Json) @std.Json(deny_unknown_fields)
 priv struct CaptionArgs { words_per_caption: i64 = 4, style: Style = Style {} }
@@ -150,8 +215,33 @@ pub fn call_tool(root: str, name: str, args: str) -> Reply
         "edit" => {
             let a = read_args<EditArgs>(args)?
             let what = if a.summary.trim().is_empty() { "Edited the video" } else { a.summary.trim() }
-            let p = change(root, .Editor, what, { mut e => try e.apply_all(a.actions) })?
+            let actions = with_templates(shelf_dir(), a.actions)?
+            let p = change(root, .Editor, what, { mut e => try e.apply_all(actions) })?
             .Text("Done. The video now:\n${timeline(p.edit)}")
+        }
+        "templates" => {
+            let _ = read_args<NoArgs>(args)?
+            let out = ""
+            for s in templates(shelf_dir()) { out.push("${template_line(s)}\n") }
+            .Text(out)
+        }
+        "graphic" => {
+            let a = read_args<GraphicArgs>(args)?
+            if a.clip is .Some(id) { return .Text(graphic_named(load(root)?.edit, id)?.brief()) }
+            .Text(find_template(shelf_dir(), a.template)?.graphic.brief())
+        }
+        "save_template" => {
+            let a = read_args<KeepArgs>(args)?
+            let e = load(root)?.edit
+            let _ = graphic_named(e, a.clip)?
+            let .Some((ti, ci)) = e.find_clip(a.clip) else { fail Refused { why: "There is no clip ${a.clip}." } }
+            save_template(shelf_dir(), template_of(e.tracks[ti].clips[ci], a.name, a.about)?, a.replace)?
+            .Text("Saved \"${a.name.trim()}\". It can be used in every video now.")
+        }
+        "delete_template" => {
+            let a = read_args<NameArgs>(args)?
+            delete_template(shelf_dir(), a.name)?
+            .Text("Deleted \"${a.name.trim()}\".")
         }
         "captions" => {
             let a = read_args<CaptionArgs>(args)?
@@ -191,6 +281,18 @@ pub fn call_tool(root: str, name: str, args: str) -> Reply
         }
         _ => fail Refused { why: "There is no tool called ${name}." }
     }
+}
+
+priv fn graphic_named(e: Edit, id: u64) -> Graphic fails { Refused } {
+    let .Some((ti, ci)) = e.find_clip(id) else { fail Refused { why: "There is no clip ${id}." } }
+    if e.tracks[ti].clips[ci].graphic.clone() is .Some(g) { g } else { fail Refused { why: "Clip ${id} is not a graphic." } }
+}
+
+priv fn fields_line(g: Graphic) -> str { std.text.join(["${f.name} \"${f.value.replace("\n", " / ")}\"" for f in g.fields], ", ") }
+
+priv fn template_line(s: Shelved) -> str {
+    let t = s.template
+    "\"${t.name}\"${if s.own { " (theirs)" } else { "" }}: ${t.about}${if t.about.is_empty() || t.about.ends_with(".") { "" } else { "." }} ${decimal(t.seconds, 2)}s. Fields: ${if t.graphic.fields.is_empty() { "none" } else { fields_line(t.graphic) }}"
 }
 
 priv fn media_named(e: Edit, id: u64) -> Media fails { Refused } {
@@ -275,7 +377,10 @@ pub fn timeline(e: Edit) -> str {
 
 priv fn clip_line(e: Edit, c: Clip) -> str {
     let out = "clip ${c.id} ${decimal(seconds(c.start), 2)}-${decimal(seconds(c.end()), 2)}"
-    if c.media == 0 {
+    if c.graphic is .Some(g) {
+        let (a, b) = c.still_part()
+        out.push(" graphic \"${g.name}\"${if g.fields.is_empty() { "" } else { " (${fields_line(g)})" }}, stands still ${decimal(seconds(c.start + a), 2)}-${decimal(seconds(c.start + b), 2)}")
+    } else if c.media == 0 {
         let look = match c.look { .Title => "title", .Caption => "caption", .Label => "label", .Hook => "hook" }
         out.push(" ${look} \"${c.text.replace("\n", " / ")}\"")
     } else if e.find_media(c.media) is .Some(mi) {

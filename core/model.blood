@@ -67,7 +67,8 @@ pub struct Media {
     pub hdr: bool = false
 }
 
-/// One piece on a track. Pictures and sound use `media` and `src_in`; words use `text` and `look`.
+/// One piece on a track. Pictures and sound use `media` and `src_in`; words use `text` and `look`;
+/// motion graphics use `graphic`.
 @derive(Eq, Show, std.Json)
 pub struct Clip {
     pub id: u64
@@ -96,9 +97,17 @@ pub struct Clip {
     pub saturation: i64 = 100
     pub text: str = ""
     pub look: Look = .Title
+    pub graphic: Option<Graphic> = .None
+    /// For a graphic that was split: how long all of it is. This clip shows it from `src_in` on.
+    /// 0 when the clip is the whole graphic.
+    pub run: i64 = 0
 }
 
 pub fn Clip.end(c: Clip) -> i64 { c.start + c.len }
+
+/// How many frames the whole of a clip's graphic takes. A graphic is made to fit its time: it comes
+/// in at the start, leaves at the end, and holds still for as long as there is between.
+pub fn Clip.whole(c: Clip) -> i64 { if c.run > 0 { c.run } else { c.len } }
 
 /// How many source frames `len` timeline frames use at this clip's speed.
 pub fn Clip.source_len(c: Clip, len: i64) -> i64 { len * c.speed / 100 }
@@ -170,6 +179,11 @@ pub fn Edit.find_clip(e: Edit, id: u64) -> Option<(u64, u64)> {
     }
     .None
 }
+
+/// Whether this is a track that motion graphics go on by themselves, under the titles and captions.
+pub fn Track.for_graphics(t: Track) -> bool { t.kind == .Text && t.name.starts_with(GRAPHICS) }
+
+pub const GRAPHICS: str = "Graphics"
 
 /// The clip on `track` that covers `frame`.
 pub fn Track.clip_at(t: Track, frame: i64) -> Option<u64> {
