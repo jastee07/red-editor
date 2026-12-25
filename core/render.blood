@@ -249,6 +249,7 @@ pub fn sound(e: Edit, root: str, from: i64, to: i64) -> Job {
     let total = e.length()
     let voice: Vec<str> = []
     let music: Vec<str> = []
+    let over = voiced(e)
     for t in e.tracks {
         if t.muted || t.kind == .Text { continue }
         for ci in 0..t.clips.len() {
@@ -278,6 +279,7 @@ pub fn sound(e: Edit, root: str, from: i64, to: i64) -> Job {
             else if c.speed != 100 { f.push(",atempo=${decimal(c.speed.to_f64() / 100.0, 3)}") }
             f.push(",apad,atrim=end_sample=${count * SAMPLES}")
             if c.volume != 100 { f.push(",volume=${decimal(c.volume.to_f64() / 100.0, 2)}") }
+            if !t.music && !t.voice_over { f.push(dip(over, c, first)) }
             // A short fade hides the click a cut makes, except where the file simply plays on.
             let joined_in = ci > 0 && plays_on(t.clips[ci - 1], c)
             let joined_out = ci + 1 < t.clips.len() && plays_on(c, t.clips[ci + 1])

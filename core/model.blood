@@ -69,6 +69,8 @@ pub struct Media {
     pub steady: bool = false
     pub of: u64 = 0
     pub of_from: i64 = 0
+    /// Set for a voice recorded in Red.
+    pub take: Option<Take> = .None
 }
 
 /// One piece on a track. Pictures and sound use `media` and `src_in`; words use `text` and `look`.
@@ -150,6 +152,8 @@ pub struct Track {
     pub muted: bool = false
     /// Background music: dips under speech, is not sliced by cuts, and ends with the video.
     pub music: bool = false
+    /// The person's voice recorded over the video: the footage's own sound dips under it.
+    pub voice_over: bool = false
     pub clips: Vec<Clip> = []
 }
 
@@ -158,6 +162,8 @@ pub struct Edit {
     pub format: Format = .Youtube
     pub media: Vec<Media> = []
     pub tracks: Vec<Track> = []
+    /// Lines to read aloud while recording a voice, in time order.
+    pub cues: Vec<Cue> = []
     pub next_id: u64 = 1
 }
 

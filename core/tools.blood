@@ -26,6 +26,12 @@ pub const GUIDE: str = """
     - Footage shot in the other direction: `fit` "cover" with focus_x when there is one subject, "blur" when the whole width matters.
     - Music goes on the music track; it dips under speech and ends with the video by itself.
 
+    Their own voice
+    - The person can record their voice over the video in the window, with the Record voice button. Only they can start it: say so when it is time, and never promise to record or make up a voice.
+    - Before that, offer lines to read. Look at the pictures first, then `write_script`: one short sentence for each thing that is shown, said while it is shown, in their own way of talking. Count 2.5 words a second and leave a breath between lines. The window shows each line at its moment while they record.
+    - Recordings land on the track "Voice", cleaned and written down. The footage's own sound dips under them. `look` lists the takes of each place; read each with `transcript` and `media`, put the best one in with `use_take`, and say which you chose. The others are kept.
+    - Tidy a take with `split`, `trim` and `remove` without ripple, so the picture stays where it is. `cut` takes the picture out too.
+
     Finishing, once the cut is right
     - Sound first: people forgive a poor picture, not poor sound. `fix_sound` cleans speech and brings every voice to one level. You cannot hear, so say what you measured, not how it sounds.
     - Colour: `fix_color` corrects; with `like`, it matches one clip to another so two cameras or two rooms sit together. Look with `see` afterwards: skin should look like skin. Then add a mood with `style` if they want one. Warm and bright is warmth 15, shadows 15. Moody is brightness 85, contrast 115, saturation 85, highlights -15. Black and white is saturation 0. Small numbers go a long way.
@@ -59,7 +65,8 @@ pub fn tool_list() -> Vec<(str, str, str)> {
         {"type":"object","additionalProperties":false,"required":["do","clip"],"description":"Put a clip's sound on a sound track of its own, to cut it apart from the picture","properties":{"do":{"const":"detach_sound"},CLIP}},
         {"type":"object","additionalProperties":false,"required":["do","format"],"properties":{"do":{"const":"format"},"format":{"enum":["youtube","vertical","square","portrait"],"description":"16:9, 9:16 for reels, shorts and TikTok, 1:1, 4:5"}}},
         {"type":"object","additionalProperties":false,"required":["do","name","kind"],"description":"Video tracks go above the other video tracks","properties":{"do":{"const":"add_track"},"name":{"type":"string"},"kind":{"enum":["video","text","audio"]},"music":{"type":"boolean","description":"Dips under speech and ends with the video"}}},
-        {"type":"object","additionalProperties":false,"required":["do","track"],"properties":{"do":{"const":"set_track"},"track":{"type":"integer"},"name":{"type":"string"},"hidden":{"type":"boolean"},"muted":{"type":"boolean"},"music":{"type":"boolean"}}},
+        {"type":"object","additionalProperties":false,"required":["do","track"],"properties":{"do":{"const":"set_track"},"track":{"type":"integer"},"name":{"type":"string"},"hidden":{"type":"boolean"},"muted":{"type":"boolean"},"music":{"type":"boolean"},"voice_over":{"type":"boolean","description":"The footage's own sound dips while this track is heard"}}},
+        {"type":"object","additionalProperties":false,"required":["do","media"],"description":"Hear another recorded take of the same place instead","properties":{"do":{"const":"use_take"},"media":{"type":"integer"}}},
         {"type":"object","additionalProperties":false,"required":["do","track"],"properties":{"do":{"const":"remove_track"},"track":{"type":"integer"}}}
     ]}}"#.replace("\n", "").replace("CLIP", clip).replace("STYLE", STYLE_SCHEMA)
     [
@@ -72,6 +79,7 @@ pub fn tool_list() -> Vec<(str, str, str)> {
         ("captions", "Caption everything that is said, on a track of its own. Call it again after cutting; it replaces the old captions and keeps their place and look.", schema("\"words_per_caption\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":12,\"description\":\"3 suits reels, 6 suits YouTube\"},\"style\":${STYLE_SCHEMA}", "")),
         ("tighten", "Cut the pauses out of the main track.", schema(r#""shortest_pause":{"type":"number","description":"Seconds. Default 0.6"},"keep":{"type":"number","description":"Quiet left on each side of a cut, in seconds. Default 0.12"},"quieter_than":{"type":"integer","description":"Decibels. Default -35. Use -30 for noisy rooms."},"fillers":{"type":"boolean","description":"Also cut every um and uh"}"#, "")),
         ("cut_parts", "Cut several stretches out of the whole video at once, such as sentences or repeated takes found in the transcript. Give all the times as they are now; they do not shift while cutting.", schema("\"summary\":{\"type\":\"string\"},\"parts\":{\"type\":\"array\",\"minItems\":1,\"items\":{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"from\",\"to\"],\"properties\":{\"from\":{\"type\":\"number\"},\"to\":{\"type\":\"number\"}}}}", r#""summary","parts""#)),
+        ("write_script", "Lines for the person to read aloud while they record their voice. The window shows each line at its time. Replaces the lines between `from` and `to`, or all of them; an empty list takes them away. A line that is too long for its time is refused.", schema(r#""lines":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["text","start","end"],"properties":{"text":{"type":"string"},"start":{"type":"number","description":"Seconds of the video"},"end":{"type":"number"}}}},"from":{"type":"number"},"to":{"type":"number"}"#, r#""lines""#)),
         ("fix_sound", "Measure speech and repair it: noise out, voice clearer, every clip equally loud. Tells you what it measured. Without `clips`, everything that is heard except music.", schema(r#""clips":{"type":"array","items":{"type":"integer"}},"clean":{"type":"integer","minimum":0,"maximum":100,"description":"Left out: as much as the noise needs"},"voice":{"type":"integer","minimum":0,"maximum":100}"#, "")),
         ("fix_color", "Measure the picture and correct it: exposure, contrast and the colour of the light. With `like`, match the clips to that clip instead. Without `clips`, every picture. Tells you the measurements and the settings, which `edit` can change.", schema(r#""clips":{"type":"array","items":{"type":"integer"}},"like":{"type":"integer","description":"The clip to match"}"#, "")),
         ("beats", "Find the beat of a song: its tempo and the times to cut on. The times are in the video when the song is on the timeline, else in the file.", schema(r#""media":{"type":"integer"}"#, r#""media""#)),
@@ -150,6 +158,9 @@ priv struct UndoArgs { redo: bool = false }
 @derive(std.Json) @std.Json(deny_unknown_fields)
 priv struct AnswerArgs { comment: u64, text: str, done: bool = true }
 
+@derive(std.Json) @std.Json(deny_unknown_fields)
+priv struct ScriptArgs { lines: Vec<ReadLine>, from: Option<f64> = .None, to: Option<f64> = .None }
+
 /// Reads a tool's arguments, saying which one is wrong when they do not fit.
 priv fn read_args<T: std.Json>(args: str) -> T fails { Refused } {
     try { std.json.decode<T>(args)? } catch {
@@ -221,6 +232,11 @@ pub fn call_tool(root: str, name: str, args: str) -> Reply
             let saved: i64 = 0
             let p = change(root, .Editor, if a.summary.trim().is_empty() { "Cut some parts" } else { a.summary.trim() }, { mut e => saved = e.cut_all(parts); .Ok(()) })?
             .Text("Cut ${decimal(seconds(saved), 2)} seconds. The video now:\n${timeline(p.edit)}")
+        }
+        "write_script" => {
+            let a = read_args<ScriptArgs>(args)?
+            let p = change(root, .Editor, "Wrote lines to read", { mut e => try e.apply(.Lines { lines: a.lines.clone(), from: a.from, to: a.to }) })?
+            .Text("The person sees these when they press Record voice.\n${voice_words(p.edit)}")
         }
         "fix_sound" => {
             let a = read_args<SoundArgs>(args)?
@@ -372,6 +388,7 @@ pub fn overview(root: str) -> str needs { std.sys.Fs } fails { Refused } {
         for (id, name) in all { out.push("  version ${id} \"${name}\"${if id == p.version { ", open now" } else { "" }}\n") }
     }
     out.push(timeline(p.edit))
+    out.push(voice_words(p.edit))
     let open = ""
     for n in load_talk(root)?.notes {
         if n.who != .You || n.done || n.at is .None { continue }
@@ -412,6 +429,7 @@ priv fn clip_line(e: Edit, c: Clip) -> str {
     } else if e.find_media(c.media) is .Some(mi) {
         out.push(" ${e.media[mi].name}")
         if e.media[mi].steady { out.push(" (steadied)") }
+        out.push(take_words(e, c.media))
         if e.media[mi].kind != .Image {
             out.push(" from ${decimal(seconds(c.src_in), 2)} to ${decimal(seconds(c.src_in + c.source_len(c.len)), 2)}")
         }
