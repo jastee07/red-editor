@@ -1,4 +1,7 @@
 /// Timeline checks only. No rendering, transcription or changes to the project.
+///
+/// Whoever reads the findings acts on them, so when something could be deliberate, or cannot be
+/// known from the edit alone, it is left out.
 namespace red
 
 @derive(Eq, Show, std.Json)
@@ -7,6 +10,8 @@ pub struct Finding {
     pub from: i64
     pub to: i64
     pub clip: u64 = 0
+    /// The second clip, when it takes two. 0 means there is none.
+    pub other: u64 = 0
 }
 
 @derive(Eq, Show, std.Json)
@@ -21,7 +26,31 @@ priv struct PictureSpan { from: i64, to: i64 }
 
 /// A title over black may be deliberate. Report uncovered stretches for inspection,
 /// taking the union of all visible video layers so cutaways can cover the main track.
-pub fn validate_edit(p: Project, offset: u64) -> EditReport {
+pub fn validate_edit(p: Project, offset: u64) -> EditReport { report_of(p, timeline_findings(p), offset) }
+
+/// The same, with what the files say. `gone` holds the files that are not on disk, and `heard` the
+/// transcripts there are: a file without one is not checked for cut words.
+pub fn validate_sources(p: Project, gone: Set<u64>, heard: Map<u64, Transcript>, offset: u64) -> EditReport {
+    let issues = timeline_findings(p)
+    missing_media(p.edit, gone, mut issues)
+    cut_word_edges(p.edit, heard, mut issues)
+    report_of(p, issues, offset)
+}
+
+/// Checks a project where it is. Files nobody has listened to yet stay that way.
+pub fn validate_project(root: str, p: Project, offset: u64) -> EditReport needs { std.sys.Fs } {
+    let gone = Set.new<u64>()
+    let heard = Map.new<u64, Transcript>()
+    for m in p.edit.media {
+        if !there(media_path(root, m)) { let _ = gone.insert(m.id) }
+        if !m.sound || !current_transcript(root, m) { continue }
+        // A transcript that cannot be read says nothing about the cut.
+        if (try cached_words(root, m)) is .Ok(t) { heard.insert(m.id, t.clone()) }
+    }
+    validate_sources(p, gone, heard, offset)
+}
+
+priv fn timeline_findings(p: Project) -> Vec<Finding> {
     let spans: Vec<PictureSpan> = []
     let issues: Vec<Finding> = []
     let (w, h) = p.edit.format.size()
@@ -61,11 +90,227 @@ pub fn validate_edit(p: Project, offset: u64) -> EditReport {
     let length = p.edit.length()
     if length > end { issues.push(Finding { code: "picture_gap", from: end, to: length }) }
     if length == 0 { issues.push(Finding { code: "empty_timeline", from: 0, to: 0 }) }
-    issues.sort_by({ a, b => a.from.cmp(b.from) })
-    let report = EditReport { revision: p.revision, total: issues.len() }
-    for i in offset..issues.len() {
+    caption_overlaps(p.edit, mut issues)
+    graphic_findings(p.edit, mut issues)
+    issues
+}
+
+/// One page of `issues`, always in the same order.
+priv fn report_of(p: Project, issues: Vec<Finding>, offset: u64) -> EditReport {
+    let sorted = issues.clone()
+    sorted.sort_by({ a, b =>
+        if a.from != b.from { a.from.cmp(b.from) } else if a.to != b.to { a.to.cmp(b.to) } else if a.code != b.code { a.code.cmp(b.code) }
+        else if a.clip != b.clip { a.clip.cmp(b.clip) } else { a.other.cmp(b.other) }
+    })
+    let report = EditReport { revision: p.revision, total: sorted.len() }
+    for i in offset..sorted.len() {
         if report.findings.len() == 50 { break }
-        report.findings.push(issues[i].clone())
+        report.findings.push(sorted[i].clone())
     }
     report
+}
+
+/// Clips on one track never overlap, so two captions at once are on two tracks.
+priv fn caption_overlaps(e: Edit, mut issues: Vec<Finding>) {
+    let before: Vec<Clip> = []
+    for t in e.tracks {
+        if t.hidden || t.kind != .Text { continue }
+        let own: Vec<Clip> = []
+        for c in t.clips {
+            if c.graphic is .Some(_) || c.look != .Caption || c.text.trim().is_empty() { continue }
+            for o in before {
+                let (from, to) = (std.num.max<i64>(c.start, o.start), std.num.min<i64>(c.end(), o.end()))
+                if from < to { issues.push(Finding { code: "overlapping_captions", from, to, clip: o.id, other: c.id }) }
+            }
+            own.push(c.clone())
+        }
+        for c in own { before.push(c.clone()) }
+    }
+}
+
+/// A part of the frame, in pixels.
+@derive(Copy)
+priv struct Area { l: f64, t: f64, r: f64, b: f64 }
+
+/// Whether the two share more than a hair.
+priv fn touching(a: Area, b: Area) -> bool {
+    std.f64.min(a.r, b.r) - std.f64.max(a.l, b.l) > 1.0 && std.f64.min(a.b, b.b) - std.f64.max(a.t, b.t) > 1.0
+}
+
+priv fn holds(a: Area, b: Area) -> bool { a.l <= b.l && a.t <= b.t && a.r >= b.r && a.b >= b.b }
+
+/// What a graphic shows while it stands still. `cards` are the boxes behind its own words.
+priv struct Still { from: i64, to: i64, words: Vec<Area> = [], shapes: Vec<Area> = [], cards: Vec<(Area, i64)> = [], fills: bool = false }
+
+/// Measures the graphic of clip `c` the way it is drawn. `None` when it never stands still: what
+/// passes through is movement, not layout. Fills and layers that may bleed are not measured.
+priv fn at_rest(c: Clip, g: Graphic, w: i64, h: i64) -> Option<Still> {
+    let (a, b) = c.still_part()
+    if a >= b { return .None }
+    let (where, places) = try { seat(c, g, w, h)? } catch { Refused { .. } => return .None }
+    let out = Still { from: c.start + a, to: c.start + b }
+    let boxes: Vec<(Area, i64)> = []
+    for i in 0..places.len() {
+        let l = g.layers[i]
+        let p = places[i]
+        if p.gone { continue }
+        // Long after it has arrived, and long before it leaves.
+        let pose = l.pose(1.0e4, 1.0e6)
+        if l.opacity == 0 || pose.alpha <= 0.0 || pose.scale <= 0.0 { continue }
+        if l.kind == .Fill { out.fills = true; continue }
+        if l.bleed { continue }
+        let (sin, cos) = std.f64.sin_cos((l.turn + pose.turn) * std.f64.PI / 180.0)
+        let brush = Brush { seat: where, cx: (p.l + p.r) / 2.0, cy: (p.t + p.b) / 2.0, pose, sin, cos }
+        let (x, y) = brush.at(p.l, p.t)
+        let s = Area { l: x, t: y, r: x, b: y }
+        for (px, py) in [(p.r, p.t), (p.r, p.b), (p.l, p.b)] {
+            let (x, y) = brush.at(px, py)
+            s = Area { l: std.f64.min(s.l, x), t: std.f64.min(s.t, y), r: std.f64.max(s.r, x), b: std.f64.max(s.b, y) }
+        }
+        if l.kind == .Text || l.kind == .Number { out.words.push(s); continue }
+        out.shapes.push(s)
+        if l.kind == .Box { boxes.push((s, l.opacity)) }
+    }
+    for (s, solid) in boxes { if out.words.find_index({ o => touching(s, o) }) is .Some(_) { out.cards.push((s, solid)) } }
+    .Some(out)
+}
+
+/// Whether a graphic at rest is cut off. Its words have to be in the safe area, as titles do; its
+/// shapes only when it has no words, because a card or an arrow may reach past them.
+priv fn Still.unsafe(s: Still, e: Edit) -> bool {
+    let (w, h) = e.format.size()
+    let (fw, fh) = (w.to_f64(), h.to_f64())
+    let frame = Area { l: 0.0, t: 0.0, r: fw, b: fh }
+    // A panel or a bar right across the frame is meant to meet its edges, and what has been moved
+    // off the frame altogether has left.
+    let shapes = s.shapes.filter { a => a.r - a.l < fw * 0.9 && a.b - a.t < fh * 0.9 && touching(a, frame) }
+    let words = s.words.filter { a => touching(a, frame) }
+    // A stroke or the corner of a tilted card may graze the edge.
+    let graze = std.f64.min(fw, fh) / 100.0
+    let room = Area { l: 0.0 - graze, t: 0.0 - graze, r: fw + graze, b: fh + graze }
+    for a in shapes { if !holds(room, a) { return true } }
+    for a in words { if !holds(room, a) { return true } }
+    if e.format != .Vertical { return false }
+    for a in if s.words.is_empty() { shapes } else { words } {
+        if a.t < fh * 0.12 - 0.5 || a.b > fh * 0.78 + 0.5 { return true }
+    }
+    false
+}
+
+/// Whether `text` runs into what a graphic says. Words inside its card but clear of its own words
+/// may be put there on purpose, unless the card is on top and hides them.
+priv fn Still.hits(s: Still, text: Vec<Area>, over: bool) -> bool {
+    // Text under a full-frame fill is not on screen.
+    if over && s.fills { return false }
+    for a in text {
+        if s.words.find_index({ o => touching(a, o) }) is .Some(_) { return true }
+        for (card, solid) in s.cards { if touching(a, card) && (!holds(card, a) || (over && solid >= 50)) { return true } }
+    }
+    false
+}
+
+priv fn graphic_findings(e: Edit, mut issues: Vec<Finding>) {
+    let (w, h) = e.format.size()
+    // Where every line of text is, from the top of its capitals to its baseline.
+    let texts: Vec<(u64, u64, Vec<Area>)> = []
+    for ti in 0..e.tracks.len() {
+        if e.tracks[ti].hidden || e.tracks[ti].kind != .Text { continue }
+        for ci in 0..e.tracks[ti].clips.len() {
+            if e.tracks[ti].clips[ci].graphic is .Some(_) { continue }
+            let set = set_words(e.tracks[ti].clips[ci], w, h)
+            let lines: Vec<Area> = []
+            for o in set.lines {
+                let left = (o.x - o.w / 2).to_f64()
+                lines.push(Area { l: left, t: (o.base - set.size * 69 / 100).to_f64(), r: left + o.w.to_f64(), b: o.base.to_f64() })
+            }
+            texts.push((ti, ci, lines))
+        }
+    }
+    for ti in 0..e.tracks.len() {
+        if e.tracks[ti].hidden || e.tracks[ti].kind != .Text { continue }
+        for c in e.tracks[ti].clips {
+            let .Some(g) = c.graphic.clone() else { continue }
+            let .Some(s) = at_rest(c, g, w, h) else { continue }
+            if s.unsafe(e) { issues.push(Finding { code: "unsafe_graphic", from: s.from, to: s.to, clip: c.id }) }
+            for (at, ci, lines) in texts {
+                let o = e.tracks[at].clips[ci]
+                let (from, to) = (std.num.max<i64>(s.from, o.start), std.num.min<i64>(s.to, o.end()))
+                if from < to && s.hits(lines, ti > at) { issues.push(Finding { code: "graphic_over_text", from, to, clip: c.id, other: o.id }) }
+            }
+        }
+    }
+}
+
+/// Whether the sound of `c` is in the video.
+priv fn is_heard(t: Track, c: Clip, m: Media) -> bool { !t.muted && t.kind != .Text && c.volume > 0 && m.sound }
+
+/// Clips that are seen or heard and have no file behind them. One that is neither, or music that
+/// starts after the video ends, is never read.
+priv fn missing_media(e: Edit, gone: Set<u64>, mut issues: Vec<Finding>) {
+    let length = e.length()
+    for t in e.tracks {
+        for c in t.clips {
+            if !gone.contains(c.media) || c.start >= length { continue }
+            let .Some(mi) = e.find_media(c.media) else { continue }
+            if (t.kind == .Video && !t.hidden) || is_heard(t, c, e.media[mi]) {
+                issues.push(Finding { code: "missing_media", from: c.start, to: c.end(), clip: c.id })
+            }
+        }
+    }
+}
+
+/// Where in its file, in frames, clip `c` is at frame `at` of the video.
+priv fn Clip.source_at(c: Clip, at: i64) -> f64 { c.src_in.to_f64() + ((at - c.start) * c.speed).to_f64() / 100.0 }
+
+/// Where the same file is playing on the other side of an edge of `c`, on any track.
+priv fn beyond(playing: Vec<Clip>, c: Clip, ending: bool) -> Vec<f64> {
+    let out: Vec<f64> = []
+    let edge = if ending { c.end() } else { c.start }
+    for o in playing {
+        if o.id == c.id || o.media != c.media { continue }
+        if if ending { o.start <= edge && edge < o.end() } else { o.start < edge && edge <= o.end() } { out.push(o.source_at(edge)) }
+    }
+    out
+}
+
+/// A word timed longer than this has a pause in it: the shortest one `tighten` takes out by itself.
+const PAUSE_IN_WORD: f64 = 0.6
+
+/// Clips that start or stop in the middle of a word. The range is the part of the word that is heard.
+priv fn cut_word_edges(e: Edit, heard: Map<u64, Transcript>, mut issues: Vec<Finding>) {
+    let playing: Vec<Clip> = []
+    for t in e.tracks {
+        if t.music { continue }
+        for c in t.clips { if e.find_media(c.media) is .Some(mi) && is_heard(t, c, e.media[mi]) { playing.push(c.clone()) } }
+    }
+    for c in playing {
+        let .Some(said) = heard.get_view(c.media) else { continue }
+        let .Some(mi) = e.find_media(c.media) else { continue }
+        let whole = e.media[mi].frames.to_f64()
+        // Rounding moves a word by half a frame, and an edge by what one frame of the video plays.
+        let slack = 0.5 + ((c.speed + 99) / 100).to_f64()
+        for ending in [false, true] {
+            let at = c.source_at(if ending { c.end() } else { c.start })
+            let others = beyond(playing, c, ending)
+            // It plays on without a break, so nothing is lost.
+            if others.find_index({ o => std.f64.abs(o - at) <= slack }) is .Some(_) { continue }
+            for word in said.words {
+                let text = word.text.trim()
+                // One entry can be a whole phrase, and where its words are is then not known.
+                if text.contains(" ") || text == "…" || search_terms(text).is_empty() { continue }
+                let from = std.f64.max(word.from * FPS.to_f64(), 0.0)
+                let to = std.f64.min(word.to * FPS.to_f64(), whole)
+                if !(at - from > slack && to - at > slack) { continue }
+                // A jump inside one long word took out the pause that was timed with it.
+                let pause = others.find_index({ o => o > from - slack && o < to + slack && (o > at) == ending }) is .Some(_)
+                if pause && word.to - word.from > PAUSE_IN_WORD { continue }
+                let a = std.num.max<i64>(c.start + (frames(word.from) - c.src_in) * 100 / c.speed, c.start)
+                let b = std.num.min<i64>(c.start + (frames(word.to) - c.src_in) * 100 / c.speed, c.end())
+                let found = Finding { code: "cut_word", from: a, to: std.num.max<i64>(b, a + 1), clip: c.id }
+                // A clip inside a single word is one finding, not two.
+                if !issues.contains(found) { issues.push(move found) }
+                break
+            }
+        }
+    }
 }
