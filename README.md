@@ -70,6 +70,14 @@ Templates are files in `~/.red/graphics`. Copy one to another computer to use it
 
 `red mcp FOLDER` serves the same editing tools over MCP, so another agent can work on a project, even while the window is open. `red help` lists the other commands.
 
+### Finding and checking cuts over MCP
+
+- Call `transcript` with a media ID first. Then `find_moments` with `{"query":"first attempt"}` searches cached transcripts, including unused takes. Results are source seconds, up to 20 matches. Narrow by `media` to search one file. Matching ignores ASCII case and splits on ASCII punctuation.
+- Read the revision from `look` and send it as `expected_revision` with `edit`, `captions`, `tighten` and `undo`. On conflict, read the new timeline and reconsider the request. Older clients can omit this field, so their edits may still apply to a changed timeline.
+- Run `validate_edit` to check for gaps in visible video, empty text, short captions and estimated text placement issues. Times are frame ranges with an exclusive end. Pass `offset` in steps of 50 for more findings. Inspect warnings before changing anything. A title over black can be deliberate.
+
 ## Work on Red
 
 `core/` holds the timeline, rendering and agent tools, and `app/` holds the window. Check changes with `blood check` and `blood test core`.
+
+For a headless test of agent tools and concurrent edits, run `blood build red.cli.main -o /tmp/red-cli` and `python3 tools/test_agent.py /tmp/red-cli`. The test uses FFmpeg to create a temporary silent clip.

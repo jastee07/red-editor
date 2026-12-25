@@ -1,0 +1,50 @@
+namespace red.qa_tests
+
+test "visible pictures cover one another and music does not extend the edit" {
+    let p = red.Project { revision: 8, edit: red.Edit.start(.Youtube) }
+    p.edit.tracks[0].clips = [
+        red.Clip { id: 5, start: 1, len: 30 },
+        red.Clip { id: 6, start: 60, len: 30 },
+    ]
+    p.edit.tracks[1].clips.push(red.Clip { id: 7, start: 15, len: 45 })
+    p.edit.tracks[2].clips.push(red.Clip { id: 8, start: 30, len: 65, text: "Title" })
+    p.edit.tracks[3].clips.push(red.Clip { id: 9, start: 0, len: 150 })
+    let before = p.clone()
+    let report = red.validate_edit(p, 0)
+    assert p == before && report.revision == 8 && report.total == 2
+    assert report.findings[0] == red.Finding { code: "picture_gap", from: 0, to: 1 }
+    assert report.findings[1] == red.Finding { code: "picture_gap", from: 90, to: 95 }
+    p.edit.tracks[1].hidden = true
+    assert red.validate_edit(p, 0).findings[1] == red.Finding { code: "picture_gap", from: 31, to: 60 }
+}
+
+test "readability uses visible text and the half-second threshold is exclusive" {
+    let p = red.Project { edit: red.Edit.start(.Vertical) }
+    p.edit.tracks[0].clips.push(red.Clip { id: 5, start: 0, len: 90 })
+    p.edit.tracks[2].clips = [
+        red.Clip { id: 6, start: 0, len: 15, look: .Caption, text: "Fine" },
+        red.Clip { id: 7, start: 15, len: 14, look: .Caption, text: "Fast" },
+        red.Clip { id: 8, start: 30, len: 30, text: "Too low", y: 90 },
+        red.Clip { id: 9, start: 60, len: 30, text: "   " },
+    ]
+    let r = red.validate_edit(p, 0)
+    assert r.total == 3
+    assert r.findings[0].code == "short_caption" && r.findings[0].clip == 7
+    assert r.findings[1].code == "unsafe_text" && r.findings[1].clip == 8
+    assert r.findings[2].code == "empty_text"
+    p.edit.tracks[2].hidden = true
+    assert red.validate_edit(p, 0).total == 0
+}
+
+test "reports page findings and distinguish an empty edit from a clean one" {
+    let p = red.Project { edit: red.Edit.start(.Youtube) }
+    assert red.validate_edit(p, 0).findings[0].code == "empty_timeline"
+    for i in 0..51i64 {
+        p.edit.tracks[0].clips.push(red.Clip { id: i.to_u64() + 5, start: 2 * i + 1, len: 1 })
+    }
+    let r = red.validate_edit(p, 0)
+    assert r.total == 51 && r.findings.len() == 50
+    let last = red.validate_edit(p, 50)
+    assert last.findings.len() == 1 && last.findings[0].from == 100
+    assert red.validate_edit(p, 60).findings.is_empty()
+}

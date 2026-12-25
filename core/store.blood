@@ -123,9 +123,15 @@ priv fn take_turn(root: str) -> std.os.Fd needs { std.sys.Fs } fails { Refused }
 /// Changes the edit and records it as one undo step. When `f` refuses, nothing is written.
 pub fn change(root: str, who: Author, what: str, f: |mut Edit| -> Result<(), Refused>) -> Project
     needs { std.sys.Fs } fails { Refused } {
+    change_at(root, .None, who, what, f)?
+}
+
+pub fn change_at(root: str, expected: Option<u64>, who: Author, what: str, f: |mut Edit| -> Result<(), Refused>) -> Project
+    needs { std.sys.Fs } fails { Refused } {
     let turn = take_turn(root)?
     defer std.sys.Fs.close_quiet(move turn)
     let p = load(root)?
+    check_revision(p, expected)?
     let before = p.edit.clone()
     f(mut p.edit)?
     if p.edit == before { return p }
@@ -149,9 +155,14 @@ priv fn drop_step(root: str, move s: Option<Step>) needs { std.sys.Fs } {
 
 /// Steps back (or forward) through the undo steps. Returns what was undone or redone.
 pub fn travel(root: str, back: bool) -> str needs { std.sys.Fs } fails { Refused } {
+    travel_at(root, .None, back)?
+}
+
+pub fn travel_at(root: str, expected: Option<u64>, back: bool) -> str needs { std.sys.Fs } fails { Refused } {
     let turn = take_turn(root)?
     defer std.sys.Fs.close_quiet(move turn)
     let p = load(root)?
+    check_revision(p, expected)?
     if back && !p.can_undo() { fail Refused { why: "There is nothing to undo." } }
     if !back && !p.can_redo() { fail Refused { why: "There is nothing to redo." } }
     let to = if back { p.at - 1 } else { p.at + 1 }
@@ -276,4 +287,10 @@ pub fn Note.now(n: Note, e: Edit) -> Option<i64> {
         }
     }
     best
+}
+
+pub fn check_revision(p: Project, expected: Option<u64>) fails { Refused } {
+    if expected is .Some(n) && n != p.revision {
+        fail Refused { why: "The edit changed from revision ${n} to ${p.revision}. Call look again and reconsider the change." }
+    }
 }

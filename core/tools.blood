@@ -8,9 +8,12 @@ pub const GUIDE: str = """
 
     How to work
     - Start with `look`. It lists the files, every clip with its id and times, and the comments waiting for you.
+    - Pass the latest revision as expected_revision to `edit`, `captions`, `tighten` and `undo`. Refresh with `look` after a conflict or when unsure. Reconsider the change before retrying.
+    - Use `find_moments` to locate a quote in transcribed files, even in unused takes.
     - Look before you cut: `filmstrip` for a file or a stretch of the video, `see` for one frame, `transcript` for what is said. Judge from what you saw and heard, not from file names.
     - A comment with a drawing marks a spot on the picture. Call `see` with that comment's id: the drawing is painted on in red.
     - Make changes with `edit`, several at once when they belong together. The person sees them at once and can undo each `edit` as one step, so `summary` should name the change in their words ("Cut the slow start").
+    - After cutting or adding text, run `validate_edit` and inspect warnings. A gap may be intentional, such as a title over black.
     - Afterwards check your work with `see` or `filmstrip`: is text readable, inside the frame, and not over a face? Fix it before you reply.
     - When a comment is dealt with, call `answer_comment` for it.
     - Pick a sensible option and say what you picked. Ask only when a wrong guess would waste their time, such as which take to use.
@@ -102,22 +105,28 @@ pub fn tool_list() -> Vec<(str, str, str)> {
     ]}}"#.replace("\n", "").replace("CLIP", clip).replace("STYLE", STYLE_SCHEMA).replace("DESIGN", DESIGN_SCHEMA.replace("\n", "").replace("    ", "")).replace("FIELDS", FIELDS_SCHEMA)
     [
         ("look", "The whole project as text: files, tracks, every clip with its id and times, and the person's open comments.", schema("", "")),
+        ("validate_edit", "Read-only timeline warnings in JSON, 50 per page. Times are frames [from,to) at fps. Clip 0 means no specific clip. Checks for an empty timeline, gaps across visible video tracks, empty text, captions under half a second and estimated text bounds outside the frame or vertical safe area (12–78%). Inspect warnings with see. No audio or pixel analysis.", schema(r#""offset":{"type":"integer","minimum":0,"description":"Number of findings to skip. Default 0. Restart if revision changes."}"#, "")),
         ("see", "One finished frame of the video as a picture. With `comment`, the moment that comment is about, with the person's drawing on it.", schema(r#""at":{"type":"number","description":"Seconds"},"comment":{"type":"integer"}"#, "")),
         ("filmstrip", "Frames spread evenly over a stretch, in one picture, read left to right then down. With `media`, frames of that file; without, frames of the finished video.", schema(r#""media":{"type":"integer"},"from":{"type":"number"},"to":{"type":"number"},"count":{"type":"integer","minimum":2,"maximum":16,"description":"Default 9"}"#, "")),
+        ("find_moments", "Find a whole word or phrase in cached source transcripts, including unused footage. Optional media id. Returns up to 20 matches in source seconds. Use transcript on missing files first.", schema(r#""query":{"type":"string"},"media":{"type":"integer"}"#, r#""query""#)),
         ("transcript", "What is said, as phrases with start and end times. With `media`, times are in that file and every word can be asked for; without, times are in the video.", schema(r#""media":{"type":"integer"},"words":{"type":"boolean","description":"Give each word its own time, for exact cuts"}"#, "")),
         ("save_transcript", "Store a transcript of a file that was made with another service, with a time for each word in seconds of the file.", schema(r#""media":{"type":"integer"},"words":{"type":"array","items":{"type":"object","required":["text","from","to"],"properties":{"text":{"type":"string"},"from":{"type":"number"},"to":{"type":"number"}}}}"#, r#""media","words""#)),
-        ("edit", "Change the video. All the actions happen, or none do. One call is one undo step.", schema("\"summary\":{\"type\":\"string\",\"description\":\"What changed, in the person's words, under 60 characters\"},\"actions\":${actions}", r#""summary","actions""#)),
+        ("edit", "Change the video. All the actions happen, or none do. One call is one undo step.", revision_schema("\"summary\":{\"type\":\"string\",\"description\":\"What changed, in the person's words, under 60 characters\"},\"actions\":${actions}", r#""summary","actions""#)),
         ("templates", "The graphics that can be used in any video, with their fields: the person's own and the ones that come with Red.", schema("", "")),
         ("graphic", "How a graphic is built, as a design you can change and use. Give a clip or a template.", schema(r#""clip":{"type":"integer"},"template":{"type":"string"}"#, "")),
         ("save_template", "Save a graphic from the video, so it can be used in every video. Its present words become the usual ones.", schema(r#""clip":{"type":"integer"},"name":{"type":"string","description":"Short, for the person"},"about":{"type":"string","description":"What it is for, in a few words"},"replace":{"type":"boolean","description":"Take the place of the one with this name. Only when the person means that"}"#, r#""clip","name","about""#)),
         ("delete_template", "Delete one of the person's saved graphics for good. Only when they ask. Videos that use it stay as they are.", schema(r#""name":{"type":"string"}"#, r#""name""#)),
-        ("captions", "Caption everything that is said, on a track of its own. Call it again after cutting; it replaces the old captions and keeps their place and look.", schema("\"words_per_caption\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":12,\"description\":\"3 suits reels, 6 suits YouTube\"},\"style\":${STYLE_SCHEMA}", "")),
-        ("tighten", "Cut the pauses out of the main track.", schema(r#""shortest_pause":{"type":"number","description":"Seconds. Default 0.6"},"keep":{"type":"number","description":"Quiet left on each side of a cut, in seconds. Default 0.12"},"quieter_than":{"type":"integer","description":"Decibels. Default -35. Use -30 for noisy rooms."}"#, "")),
+        ("captions", "Caption everything that is said, on a track of its own. Call it again after cutting; it replaces the old captions and keeps their place and look.", revision_schema("\"words_per_caption\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":12,\"description\":\"3 suits reels, 6 suits YouTube\"},\"style\":${STYLE_SCHEMA}", "")),
+        ("tighten", "Cut the pauses out of the main track.", revision_schema(r#""shortest_pause":{"type":"number","description":"Seconds. Default 0.6"},"keep":{"type":"number","description":"Quiet left on each side of a cut, in seconds. Default 0.12"},"quieter_than":{"type":"integer","description":"Decibels. Default -35. Use -30 for noisy rooms."}"#, "")),
         ("import_media", "Add a video, sound or picture file that is on this computer.", schema(r#""path":{"type":"string"}"#, r#""path""#)),
-        ("undo", "Take back the last change to the video. With `redo` true, bring it back.", schema(r#""redo":{"type":"boolean"}"#, "")),
+        ("undo", "Take back the last change to the video. With `redo` true, bring it back.", revision_schema(r#""redo":{"type":"boolean"}"#, "")),
         ("answer_comment", "Mark a comment as dealt with and tell the person what you did about it, in one sentence.", schema(r#""comment":{"type":"integer"},"text":{"type":"string"},"done":{"type":"boolean","description":"False when you still need something from them. Default true."}"#, r#""comment","text""#)),
         ("export", "Write the finished video to the project's exports folder. Takes a while.", schema("", "")),
     ]
+}
+
+priv fn revision_schema(properties: str, required: str) -> str {
+    schema("\"expected_revision\":{\"type\":\"integer\",\"minimum\":0,\"description\":\"Revision from look. Refuse if the timeline changed.\"},${properties}", required)
 }
 
 priv fn schema(properties: str, required: str) -> str {
@@ -132,6 +141,9 @@ pub enum Reply { Text { text: str }, Picture { text: str, jpeg: Vec<u8> } }
 priv struct NoArgs {}
 
 @derive(std.Json) @std.Json(deny_unknown_fields)
+priv struct ValidateArgs { offset: u64 = 0 }
+
+@derive(std.Json) @std.Json(deny_unknown_fields)
 priv struct SeeArgs { at: Option<f64> = .None, comment: Option<u64> = .None }
 
 @derive(std.Json) @std.Json(deny_unknown_fields)
@@ -144,7 +156,7 @@ priv struct TranscriptArgs { media: Option<u64> = .None, words: bool = false }
 priv struct SaveArgs { media: u64, words: Vec<Word> }
 
 @derive(std.Json) @std.Json(deny_unknown_fields)
-priv struct EditArgs { summary: str, actions: Vec<Action> }
+priv struct EditArgs { expected_revision: Option<u64> = .None, summary: str, actions: Vec<Action> }
 
 @derive(std.Json) @std.Json(deny_unknown_fields)
 priv struct GraphicArgs { clip: Option<u64> = .None, template: str = "" }
@@ -156,16 +168,16 @@ priv struct KeepArgs { clip: u64, name: str, about: str = "", replace: bool = fa
 priv struct NameArgs { name: str }
 
 @derive(std.Json) @std.Json(deny_unknown_fields)
-priv struct CaptionArgs { words_per_caption: i64 = 4, style: Style = Style {} }
+priv struct CaptionArgs { expected_revision: Option<u64> = .None, words_per_caption: i64 = 4, style: Style = Style {} }
 
 @derive(std.Json) @std.Json(deny_unknown_fields)
-priv struct TightenArgs { shortest_pause: f64 = 0.6, keep: f64 = 0.12, quieter_than: i64 = -35 }
+priv struct TightenArgs { expected_revision: Option<u64> = .None, shortest_pause: f64 = 0.6, keep: f64 = 0.12, quieter_than: i64 = -35 }
 
 @derive(std.Json) @std.Json(deny_unknown_fields)
 priv struct ImportArgs { path: str }
 
 @derive(std.Json) @std.Json(deny_unknown_fields)
-priv struct UndoArgs { redo: bool = false }
+priv struct UndoArgs { expected_revision: Option<u64> = .None, redo: bool = false }
 
 @derive(std.Json) @std.Json(deny_unknown_fields)
 priv struct AnswerArgs { comment: u64, text: str, done: bool = true }
@@ -188,8 +200,13 @@ pub fn call_tool(root: str, name: str, args: str) -> Reply
             let _ = read_args<NoArgs>(args)?
             .Text(overview(root)?)
         }
+        "validate_edit" => {
+            let a = read_args<ValidateArgs>(args)?
+            .Text(std.json.encode<EditReport>(validate_edit(load(root)?, a.offset)))
+        }
         "see" => see(root, read_args<SeeArgs>(args)?)?
         "filmstrip" => filmstrip(root, read_args<StripArgs>(args)?)?
+        "find_moments" => .Text(find_moments(root, read_args<SearchArgs>(args)?)?)
         "transcript" => {
             let a = read_args<TranscriptArgs>(args)?
             let e = load(root)?.edit
@@ -216,8 +233,8 @@ pub fn call_tool(root: str, name: str, args: str) -> Reply
             let a = read_args<EditArgs>(args)?
             let what = if a.summary.trim().is_empty() { "Edited the video" } else { a.summary.trim() }
             let actions = with_templates(shelf_dir(), a.actions)?
-            let p = change(root, .Editor, what, { mut e => try e.apply_all(actions) })?
-            .Text("Done. The video now:\n${timeline(p.edit)}")
+            let p = change_at(root, a.expected_revision, .Editor, what, { mut e => try e.apply_all(actions) })?
+            .Text("Done. Revision ${p.revision}. The video now:\n${timeline(p.edit)}")
         }
         "templates" => {
             let _ = read_args<NoArgs>(args)?
@@ -245,9 +262,11 @@ pub fn call_tool(root: str, name: str, args: str) -> Reply
         }
         "captions" => {
             let a = read_args<CaptionArgs>(args)?
-            let words = spoken(load(root)?.edit, transcripts(root, load(root)?.edit)?)
+            let snapshot = load(root)?
+            check_revision(snapshot, a.expected_revision)?
+            let words = spoken(snapshot.edit, transcripts(root, snapshot.edit)?)
             let made: u64 = 0
-            let _ = change(root, .Editor, "Captioned the video", { mut e =>
+            let _ = change_at(root, .Some(snapshot.revision), .Editor, "Captioned the video", { mut e =>
                 match try e.caption(words, std.num.clamp<i64>(a.words_per_caption, 1, 12), a.style) {
                     .Ok(n) => { made = n; .Ok(()) }
                     .Err(bad) => .Err(bad)
@@ -264,7 +283,7 @@ pub fn call_tool(root: str, name: str, args: str) -> Reply
         }
         "undo" => {
             let a = read_args<UndoArgs>(args)?
-            let what = travel(root, !a.redo)?
+            let what = travel_at(root, a.expected_revision, !a.redo)?
             .Text("${if a.redo { "Brought back" } else { "Took back" }}: ${what}. The video now:\n${timeline(load(root)?.edit)}")
         }
         "answer_comment" => {
@@ -315,7 +334,9 @@ pub fn transcripts(root: str, e: Edit) -> Map<u64, Transcript>
 }
 
 priv fn tighten(root: str, a: TightenArgs) -> Reply needs { std.sys.Fs, std.sys.Process } fails { Refused } {
-    let e = load(root)?.edit
+    let snapshot = load(root)?
+    check_revision(snapshot, a.expected_revision)?
+    let e = snapshot.edit
     let quiet = Map.new<u64, Vec<(i64, i64)>>()
     if e.tracks.find_index({ t => t.kind == .Video }) is .Some(ti) {
         for c in e.tracks[ti].clips {
@@ -326,7 +347,7 @@ priv fn tighten(root: str, a: TightenArgs) -> Reply needs { std.sys.Fs, std.sys.
     }
     let cuts: u64 = 0
     let saved: i64 = 0
-    let p = change(root, .Editor, "Took out the pauses", { mut e =>
+    let p = change_at(root, .Some(snapshot.revision), .Editor, "Took out the pauses", { mut e =>
         let (n, time) = e.tighten(quiet, std.num.max<i64>(frames(a.keep), 0))
         cuts = n
         saved = time
@@ -339,7 +360,7 @@ priv fn tighten(root: str, a: TightenArgs) -> Reply needs { std.sys.Fs, std.sys.
 /// The project as an agent reads it.
 pub fn overview(root: str) -> str needs { std.sys.Fs } fails { Refused } {
     let p = load(root)?
-    let out = "Files\n"
+    let out = "Revision ${p.revision}\nFiles\n"
     if p.edit.media.is_empty() { out.push("  none yet. The person can drop files into ${footage_dir(root)}\n") }
     for m in p.edit.media { out.push("  ${media_line(m)}${if has_transcript(root, m.id) { ", transcribed" } else { "" }}\n") }
     out.push(timeline(p.edit))
