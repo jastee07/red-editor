@@ -24,6 +24,7 @@ pub const GUIDE: str = """
     - When a comment is dealt with, call `answer_comment` for it.
     - Pick a sensible option and say what you picked. Ask only when a wrong guess would waste their time, such as which take to use.
     - Export only when they ask.
+    - Before you present an export, run `check_export` when it matters that the file is right, and look into what it finds.
 
     Making it good
     - The first three seconds decide whether people stay. Open on the most interesting moment or a clear promise; cut greetings and warm-up.
@@ -135,6 +136,7 @@ pub fn tool_list() -> Vec<(str, str, str)> {
         ("undo", "Take back the last change to the video. With `redo` true, bring it back.", revision_schema(r#""redo":{"type":"boolean"}"#, "")),
         ("answer_comment", "Mark a comment as dealt with and tell the person what you did about it, in one sentence.", schema(r#""comment":{"type":"integer"},"text":{"type":"string"},"done":{"type":"boolean","description":"False when you still need something from them. Default true."}"#, r#""comment","text""#)),
         ("export", "Write the finished video to the project's exports folder. Takes a while.", schema("", "")),
+        ("check_export", "Play an exported video through and report problems in JSON: a missing or damaged file, a length that no longer matches the timeline, black the timeline does not explain, and sound that is silent, clipping or far from -14 LUFS. Also gives loudness and true peak. Frames are [from,to) at fps. Takes a while on long videos. Changes nothing. A clean result does not prove the export shows the latest edit: see project_changed_since.", schema(r#""file":{"type":"string","description":"Name of a file in the exports folder. Left out: the newest export"}"#, "")),
     ]
 }
 
@@ -353,6 +355,7 @@ pub fn call_tool(root: str, name: str, args: str) -> Reply
             export_video(root, e, out, { _ => () })?
             .Text("Saved ${out}, ${clock(e.length())} long.")
         }
+        "check_export" => .Text(std.json.encode<ExportReport>(check_export(root, read_args<CheckExportArgs>(args)?.file)?))
         _ => fail Refused { why: "There is no tool called ${name}." }
     }
 }
