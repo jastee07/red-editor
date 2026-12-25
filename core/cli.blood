@@ -19,7 +19,12 @@ pub const HELP: str = """
 pub fn run(args: Vec<str>) -> Option<u8> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     if args.is_empty() { return .None }
     let known: Vec<str> = ["new", "add", "edit", "look", "frame", "export", "mcp", "mix", "levels", "fix", "doctor", "help", "--help", "-h"]
-    if !known.contains(args[0]) { return .None }
+    if !known.contains(args[0]) {
+        // One name is a video to open. More than that is a mistyped command.
+        if args.len() < 2 { return .None }
+        say("Red has no command \"${args[0]}\". `red help` lists them. A folder with spaces in its name needs quotes.")
+        return .Some(1)
+    }
     if args[0] == "doctor" { return .Some(doctor()) }
     if args[0] == "mcp" && args.len() > 1 && red.is_project(full_path(args[1])) { return .Some(red.mcp.serve(full_path(args[1]))) }
     try {
@@ -159,6 +164,11 @@ priv fn doctor() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys
         }
         if !filters.contains(" zscale ") { say("Note     This ffmpeg cannot convert HDR phone video. Film in SDR, or install a full build.") }
     }
+    let lacks: Vec<str> = []
+    for (filter, what) in [("afftdn", "taking out noise"), ("perspective", "slow zooms"), ("vidstabdetect", "steadying shaky shots")] {
+        if !filters.is_empty() && !filters.contains(" ${filter} ") { lacks.push(what.clone()) }
+    }
+    if !lacks.is_empty() { say("Note     This ffmpeg cannot do these: ${std.text.join(lacks, ", ")}. A full build can.") }
     if std.sys.which("ffprobe", .AllowScripts) is .None { bad = 1; say("Missing  ffprobe. It comes with ffmpeg.") }
     if std.sys.which("claude", .AllowScripts) is .Some(_) { say("OK       Claude Code") } else {
         bad = 1

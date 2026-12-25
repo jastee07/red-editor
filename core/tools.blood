@@ -4,7 +4,7 @@ namespace red
 
 /// How an agent should work here. Sent to it once, when it connects.
 pub const GUIDE: str = """
-    You are the editor. The person you work with has no editing experience: they say what they want, point at moments, and draw on the picture. You make the edit. Talk about the video, never about tracks, codecs or tool names, and keep replies to a few plain sentences.
+    You are the editor. The person you work with has no editing experience: they say what they want, point at moments, and draw on the picture. You make the edit. Talk about the video, never about tracks, codecs or tool names, and keep replies to a few plain sentences. The window shows plain text only, so no Markdown: no asterisks, headings, lists or tables.
 
     How to work
     - Start with `look`. It lists the files, every clip with its id and times, and the comments waiting for you.
@@ -36,6 +36,8 @@ pub const GUIDE: str = """
     - To let sound start before its picture or run on after it, use `detach_sound`, then trim the two apart.
     - `steady` for shaky handheld shots.
     - Another shape or length of a video that is already good is a new version, not a change to it: call `versions` with a name first, then edit. Everything they had stays.
+
+    - Publishing: offer a title, a description and chapters from the transcript when a YouTube video is done (chapters start at 0:00, each at least 10 seconds). `save_cover` saves a sharp frame with a clear face or subject for the thumbnail.
 
     Times are seconds. x, y, focus_x and focus_y are percent of the frame from the top left. Pictures on later tracks cover earlier ones.
     """
@@ -78,6 +80,7 @@ pub fn tool_list() -> Vec<(str, str, str)> {
         ("import_media", "Add a video, sound or picture file that is on this computer.", schema(r#""path":{"type":"string"}"#, r#""path""#)),
         ("undo", "Take back the last change to the video. With `redo` true, bring it back.", schema(r#""redo":{"type":"boolean"}"#, "")),
         ("answer_comment", "Mark a comment as dealt with and tell the person what you did about it, in one sentence.", schema(r#""comment":{"type":"integer"},"text":{"type":"string"},"done":{"type":"boolean","description":"False when you still need something from them. Default true."}"#, r#""comment","text""#)),
+        ("save_cover", "Save one moment of the video as a full-size picture beside the finished videos, for a thumbnail or cover. For words on it, make a version for the cover first.", schema(r#""at":{"type":"number","description":"Seconds"}"#, r#""at""#)),
         ("export", "Write the finished video to the project's exports folder. Takes a while.", schema("", "")),
     ]
 }
@@ -125,6 +128,9 @@ priv struct SoundArgs { clips: Vec<u64> = [], clean: Option<i64> = .None, voice:
 
 @derive(std.Json) @std.Json(deny_unknown_fields)
 priv struct ColorArgs { clips: Vec<u64> = [], like: Option<u64> = .None }
+
+@derive(std.Json) @std.Json(deny_unknown_fields)
+priv struct CoverArgs { at: f64 }
 
 @derive(std.Json) @std.Json(deny_unknown_fields)
 priv struct BeatArgs { media: u64 }
@@ -259,6 +265,12 @@ pub fn call_tool(root: str, name: str, args: str) -> Reply
             let a = read_args<AnswerArgs>(args)?
             let _ = change_talk(root, { mut t => try t.answer(a.comment, a.text, a.done) })?
             .Text("Answered.")
+        }
+        "save_cover" => {
+            let e = load(root)?.edit
+            if e.length() < 1 { fail Refused { why: "There is nothing in the video yet." } }
+            ready(root)?
+            .Text("Saved ${save_cover(root, e, std.num.clamp<i64>(frames(read_args<CoverArgs>(args)?.at), 0, e.length() - 1))?}")
         }
         "export" => {
             let _ = read_args<NoArgs>(args)?

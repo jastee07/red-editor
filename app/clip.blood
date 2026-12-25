@@ -110,8 +110,13 @@ pub fn clip_panel(s: Model, c: Clip, kind: TrackKind, mut v: ui.View<Msg>) {
         }
         if kind != .Text && media is .Some(m) && m.sound {
             group(mut v, "Sound", c.treated() || c.volume != 100, false)
-            if idle { press(mut v, "sound", "Fix the sound", .Plain, .Fix { what: "sound" }) }
-            for k in SOUND { knob(s, c, k, mut v) }
+            // Noise and clarity are about talking, so a song only gets the rest.
+            let music = s.shown.on_music(c.id)
+            if idle && !music { press(mut v, "sound", "Fix the sound", .Plain, .Fix { what: "sound" }) }
+            for k in SOUND {
+                if music && (k is .Clean || k is .Voice) { continue }
+                knob(s, c, k, mut v)
+            }
         }
     }
 }

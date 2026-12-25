@@ -98,32 +98,57 @@ priv fn listen(root: str, e: Edit, c: Clip) -> Loudness needs { std.sys.Process 
 const SPEECH_LEVEL: f64 = -20.0
 
 /// Makes the talking in the clips `ids` clear and equally loud: takes out steady noise where there is
-/// some, evens the voice and sets the volume. Says what it found and did, one line for each clip.
+/// some, evens the voice and sets the volume. Says what it found and did, one line for each recording.
+///
+/// A recording is judged as a whole and all its pieces get the same settings. A piece of a second has
+/// no pause to hear the background in, and noise that came and went at every cut would be worse than
+/// noise that stays.
 pub fn fix_sound(root: str, who: Author, ids: Vec<u64>, clean: Option<i64>, voice: Option<i64>) -> str
     needs { std.sys.Fs, std.sys.Process } fails { Refused } {
     let e = load(root)?.edit
     let out = ""
-    let fixes: Vec<Action> = []
+    let files: Vec<(u64, Vec<Clip>)> = []
     for id in ids {
         let c = heard_clip(e, id)?
-        let bare = c.clone()
-        bare.level = 0
-        bare.clean = 0
-        bare.voice = 0
-        let was = listen(root, e, bare)?
-        if was.speech < -70.0 { out.push("clip ${id}: nothing to hear\n"); continue }
+        // Brought to the loudness of a voice, a song would drown the talking.
+        if e.on_music(id) {
+            if ids.len() == 1 { fail Refused { why: "Clip ${id} is music. This repair is for talking; use volume, bass and treble." } }
+            out.push("clip ${id}: music, left as it was\n")
+            continue
+        }
+        let media = c.media
+        if files.find_index({ f => f.0 == media }) is .Some(i) { files[i].1.push(c) } else { files.push((media, [c])) }
+    }
+    ready(root)?
+    let fixes: Vec<Action> = []
+    for (media, clips) in files {
+        let m = media_named(e, media)?
+        let names: Vec<str> = []
+        for c in clips { names.push("${c.id}") }
+        let whose = "${if clips.len() == 1 { "clip" } else { "clips" }} ${std.text.join(names, ", ")} (${m.name})"
+        let was = judge(levels(root, m)?)
+        if was.speech < -70.0 { out.push("${whose}: nothing to hear\n"); continue }
         let apart = was.speech - was.noise
         // Under 8 dB nothing stands out: music or a steady hum, which cleaning would eat.
         let steady = apart < 8.0
         let need = if steady || apart > 42.0 { 0 } else { std.num.clamp<i64>(((46.0 - apart) * 3.0).to_i64(), 15, 90) }
-        let new = c.clone()
+        let new = clips[0].clone()
         new.level = std.num.clamp<i64>(std.f64.round(SPEECH_LEVEL - was.speech).to_i64(), -30, 40)
         new.clean = clean ?? need
         new.voice = voice ?? (if steady { 0 } else { 45 })
-        let now = listen(root, e, new)?
-        fixes.push(.Set { clip: id, style: Style { level: .Some(new.level), clean: .Some(new.clean), voice: .Some(new.voice), volume: .Some(100) } })
-        let room = if steady { "no pauses to compare it with" } else if was.noise < -90.0 { "no background noise" } else { "background ${decimal(apart, 0)} dB under it, now ${decimal(now.speech - now.noise, 0)}" }
-        out.push("clip ${id}: talking was at ${decimal(was.speech, 0)} dB, ${room}; set level ${new.level}, clean ${new.clean}, voice ${new.voice}, volume 100\n")
+        for c in clips {
+            // A clip someone silenced stays silent.
+            fixes.push(.Set { clip: c.id, style: Style { level: .Some(new.level), clean: .Some(new.clean), voice: .Some(new.voice), volume: .Some(if c.volume == 0 { 0 } else { 100 }) } })
+        }
+        let room = if steady { "no pauses to compare it with" } else if was.noise < -90.0 { "no background noise" } else {
+            // Up to half a minute around the first piece is enough to tell what the cleaning did.
+            new.speed = 100
+            new.len = std.num.min<i64>(m.frames, FPS * 30)
+            new.src_in = std.num.clamp<i64>(new.src_in - FPS * 5, 0, m.frames - new.len)
+            let now = listen(root, e, new)?
+            "background ${decimal(apart, 0)} dB under it, now ${decimal(now.speech - now.noise, 0)}"
+        }
+        out.push("${whose}: talking was at ${decimal(was.speech, 0)} dB, ${room}; set level ${new.level}, clean ${new.clean}, voice ${new.voice}\n")
     }
     if !fixes.is_empty() { let _ = change(root, who, "Fixed the sound", { mut e => try e.apply_all(fixes) })? }
     out
@@ -136,6 +161,11 @@ priv fn heard_clip(e: Edit, id: u64) -> Clip fails { Refused } {
     let ok = if e.find_media(c.media) is .Some(mi) { e.media[mi].sound } else { false }
     if !ok { fail Refused { why: "Clip ${id} has no sound." } }
     c
+}
+
+/// Whether clip `id` is on a music track.
+pub fn Edit.on_music(e: Edit, id: u64) -> bool {
+    if e.find_clip(id) is .Some((ti, _)) { e.tracks[ti].music } else { false }
 }
 
 /// Clips people talk in: everything heard that is not music.

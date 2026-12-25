@@ -133,3 +133,15 @@ test "no scraps are left between cuts or at the ends" {
     assert saved == 20 + 56 + 20
     for c in e.tracks[0].clips { assert c.len > 6 }
 }
+
+test "music is never taken for a voice" {
+    let e = red.action_tests.sample()
+    done(mut e, [.Place { media: 10, to: .Some(5.0) }, .Place { media: 13 }])
+    let songs: u64 = 0
+    for t in e.tracks { for c in t.clips {
+        assert e.on_music(c.id) == t.music
+        if t.music { songs += 1; assert !red.voices(e).contains(c.id) }
+    } }
+    assert songs == 1
+    assert !e.on_music(9999)
+}

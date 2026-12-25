@@ -388,7 +388,7 @@ pub fn update(mut s: Model, move m: Msg, mut c: ui.Cmds<Msg>) needs { std.sys.Fs
             if clip {
                 let .Some((ti, ci)) = s.shown.find_clip(s.selected) else { return }
                 let media = s.shown.tracks[ti].clips[ci].media
-                for t in s.shown.tracks { for c in t.clips { if c.id == s.selected || (what == "color" && c.media == media && t.kind == .Video) { same.push(c.id) } } }
+                for t in s.shown.tracks { for c in t.clips { if c.id == s.selected || (c.media == media && (what == "color" && t.kind == .Video || what == "sound" && !t.music)) { same.push(c.id) } } }
             }
             if clip { s.look_at_clip() } else { s.playing = false; s.starting = false; s.line = .None; s.struck = [] }
             s.notice = ""

@@ -339,10 +339,10 @@ priv fn join_sound(parts: Vec<str>, name: str, frames: i64) -> str {
 }
 
 /// Speech over music: the music dips while someone talks. Input 0 is the voice, input 1 the music.
+/// A `loud` mix keeps its peaks, for [[red.settle_level]] to deal with.
 pub fn mix_filter(loud: bool) -> str {
     let f = "[0:a]asplit[v][k];[1:a][k]sidechaincompress=threshold=0.02:ratio=6:attack=15:release=350[m]"
     f.push(";[v][m]amix=inputs=2:normalize=0:dropout_transition=0")
-    // YouTube, Instagram and TikTok all play at about -14 LUFS.
-    f.push(if loud { ",loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000[a]" } else { ",alimiter=limit=0.95:level=disabled[a]" })
+    f.push(if loud { "[a]" } else { ",alimiter=limit=0.95:level=disabled[a]" })
     f
 }

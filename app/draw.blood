@@ -103,7 +103,7 @@ priv fn welcome(s: Model, mut v: ui.View<Msg>) {
     }
     v.text("w1", "What are we making?", big)
     v.text("w2", "Say it in your own words. To point at something, stop the video there and comment, or draw on the picture.", body)
-    let ideas: Vec<str> = ["Make a first cut from my footage", "Take out the pauses and add captions", "Make a 30 second reel from the best part"]
+    let ideas: Vec<str> = ["Make a first cut from my footage", "Take out the ums and pauses, and add captions", "Fix the sound and the colours", "Make a 30 second reel from the best part"]
     for i in 0..ideas.len() { press(mut v, "idea${i}", ideas[i], .Plain, .Suggest { text: ideas[i].clone() }) }
 }
 
@@ -133,7 +133,7 @@ priv fn one_note(s: Model, n: Note, mut v: ui.View<Msg>) {
                 }
             }
         }
-        if !n.text.is_empty() { v.text("t", n.text, words(mut v, 13.5, ui.FACE_REGULAR, if n.done { c_soft() } else { c_ink() })) }
+        if !n.text.is_empty() { v.text("t", if mine { n.text.clone() } else { n.text.replace("**", "") }, words(mut v, 13.5, ui.FACE_REGULAR, if n.done { c_soft() } else { c_ink() })) }
     }
 }
 

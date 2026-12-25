@@ -6,6 +6,10 @@ A video editor for people who don't edit. You talk to an agent, it does the cutt
 - **Comment.** Stop the video where something is off and pin a comment there. It stays with that moment when the edit changes. Collect a few, then send them together.
 - **Draw.** Press Draw and mark the picture. The agent sees the frame with your marks on it.
 - **Edit yourself, if you like.** Drag clips and their edges, split, delete. Every change can be undone, yours and the agent's.
+- **Cut by reading.** The Script tab shows what is said. Strike out words and that part of the video goes. One button takes out the ums and long pauses.
+- **Fix the sound.** Click a clip and press Fix the sound: less background noise, a clearer voice, and every voice at about the same loudness. Exports are set to the loudness YouTube, Instagram and TikTok play at.
+- **Fix the colour.** Fix the colour corrects dark, flat or tinted shots. Sliders do the rest, and the agent can match one shot to another.
+- **Versions.** Make a reel from a finished video, or try an idea, without touching the original.
 - **Layers.** Text, b-roll, main footage and music each have their own tracks.
 - **Shapes.** YouTube (16:9), Reel (9:16, also for Shorts and TikTok), Square (1:1) and Portrait (4:5). Switch at any time. Text wraps to fit; ask the agent to check the framing.
 
@@ -48,6 +52,18 @@ You need Clang 16 or newer, ffmpeg, Claude Code, a Vulkan driver, and [wgpu-nati
 4. Press **Export**. The finished video goes in the project's `exports` folder.
 
 Click the picture or the timeline first to use these keys: Space plays, the arrows step one frame (one second with Shift), S splits, D draws, Delete removes the selected clip, and Cmd+Z undoes.
+
+## Things to ask for
+
+- "Fix the sound and the colours, and take out the ums."
+- "Make a 30 second reel from this as a new version. Keep me in the frame."
+- "Cut the b-roll to the beat of the music."
+- "This shot is shaky." Red makes a steadier copy and keeps your file.
+- "Make the second clip look like the first."
+- "Zoom in slowly on the photos and blend them together."
+- "Write a title, a description and chapters, and save a picture for the thumbnail."
+
+The agent measures sound but cannot hear it, so listen before you publish.
 
 ## Good to know
 
