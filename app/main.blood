@@ -22,6 +22,13 @@ struct Crew {
     poster: Kid
     poster_bytes: std.bytes.Bytes
     poster_for: u64
+    /// What the picture being made is of, and its size.
+    poster_of: u64
+    poster_size: (i64, i64)
+    /// Templates whose picture has been tried.
+    drawn: Vec<u64>
+    shelf_stamp: i64
+    shelf_at: u64
     /// Footage seen on the last look, with its size then. A file is added once it stops growing.
     seen: Vec<(str, u64)>
     failed: Vec<str>
@@ -36,11 +43,15 @@ struct Crew {
 
 const POSTER_W: i64 = 144
 const POSTER_H: i64 = 81
+/// Templates are shown larger, so their words can be read.
+const FACE_W: i64 = 224
+const FACE_H: i64 = 126
 
 fn crew(me: str) -> Crew {
     Crew {
         player: Player.new(), agent: Kid.empty(), heard: std.bytes.Bytes.new(), grumble: "", asked: "", export: Kid.empty(), export_said: std.bytes.Bytes.new()
         helper: Kid.empty(), helper_said: std.bytes.Bytes.new(), picking: false, poster: Kid.empty(), poster_bytes: std.bytes.Bytes.new(), poster_for: 0
+        poster_of: 0, poster_size: (0, 0), drawn: [], shelf_stamp: 0, shelf_at: 0
         seen: [], failed: [], stamp: (0, 0), look_at: 0, footage_at: 0, me: me.clone(), version: 0, calm_at: 0
     }
 }
@@ -84,7 +95,8 @@ pub fn main() -> u8 {
 fn run(root: str, project: Project, talk: Talk) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, ui.WindowHost } fails { Refused } {
     let r = ui.app.Runner.open<Win, Msg>()
     defer r.close()
-    let s = Model.open(root, project, talk)
+    let s = Model.open(root, project, talk, shelf_dir())
+    s.reload_shelf()
     let me = try { std.sys.Process.self_path()? } catch { e => fail trouble("Could not find Red itself", e) }
     let c = crew(me)
     let title = "${file_name(root)}"
@@ -137,6 +149,12 @@ fn tend(mut s: Model, mut c: Crew, now: u64) -> Found needs { std.sys.Env, std.s
             s.talk = load_talk(s.root)?
             found.changed = true
         }
+    }
+    // The editor, or another window, may have saved a graphic.
+    if now >= c.shelf_at {
+        c.shelf_at = now + 1_000_000_000
+        let mark = try { std.sys.Fs.stat(s.shelf_dir)?.modified.ns } catch { _ => 0 }
+        if mark != c.shelf_stamp { c.shelf_stamp = mark; s.reload_shelf(); found.changed = true }
     }
     if now >= c.footage_at && !c.helper.busy() {
         c.footage_at = now + 1_000_000_000
@@ -349,15 +367,16 @@ fn collect(mut s: Model, mut c: Crew) -> bool needs { std.sys.Fs, std.sys.Proces
     true
 }
 
-/// Small pictures of the footage, made one at a time while nothing else is going on.
-fn next_poster(s: Model, mut c: Crew) -> Option<(ui.ImageId, u64, Picture)> needs { std.sys.Process } fails { Refused } {
-    let need = (POSTER_W * POSTER_H * 4).to_u64()
+/// Small pictures of the footage and the templates, made one at a time while nothing else is going on.
+fn next_poster(s: Model, mut c: Crew) -> Option<(ui.ImageId, u64, Picture)> needs { std.sys.Fs, std.sys.Process } fails { Refused } {
+    let (w, h) = c.poster_size
+    let need = (w * h * 4).to_u64()
     if c.poster.busy() {
         let heard = c.poster.hear(mut c.poster_bytes, need)
         if c.poster_bytes.len() >= need {
             c.poster.stop()
             let rgba = std.mem.replace<std.bytes.Bytes>(mut c.poster_bytes, std.bytes.Bytes.new())
-            return .Some((ui.ImageId.none(), c.poster_for, Picture { rgba: move rgba, w: POSTER_W, h: POSTER_H }))
+            return .Some((ui.ImageId.none(), c.poster_of, Picture { rgba: move rgba, w, h }))
         }
         let _ = heard
         return .None
@@ -366,6 +385,8 @@ fn next_poster(s: Model, mut c: Crew) -> Option<(ui.ImageId, u64, Picture)> need
         // Files are numbered as they arrive, so everything up to `poster_for` has been tried.
         if m.kind == .Audio || m.id <= c.poster_for { continue }
         c.poster_for = m.id
+        c.poster_of = m.id
+        c.poster_size = (POSTER_W, POSTER_H)
         c.poster_bytes.clear()
         let args: Vec<str> = if m.kind == .Image { [] } else { ["-ss", decimal(seconds(m.frames / 4), 2)] }
         for a in [
@@ -373,6 +394,18 @@ fn next_poster(s: Model, mut c: Crew) -> Option<(ui.ImageId, u64, Picture)> need
             "-vf", "scale=${POSTER_W}:${POSTER_H}:force_original_aspect_ratio=increase,crop=${POSTER_W}:${POSTER_H}", "-pix_fmt", "rgba", "-f", "rawvideo", "pipe:1"
         ] { args.push(a.clone()) }
         c.poster.start(ffmpeg(s.root, args), "", false)?
+        return .None
+    }
+    if s.tab != 2 { return .None }
+    for one in s.shelf {
+        let mark = one.template.mark()
+        if c.drawn.contains(mark) { continue }
+        c.drawn.push(mark)
+        c.poster_of = mark
+        c.poster_size = (FACE_W, FACE_H)
+        c.poster_bytes.clear()
+        let (e, at) = one.template.sample()
+        c.poster.start(frames_command(s.root, e, at, at + 1, FACE_W, FACE_H)?, "", false)?
         return .None
     }
     .None

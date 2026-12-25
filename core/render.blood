@@ -185,10 +185,13 @@ priv fn draw_graphic(mut j: Job, c: Clip, g: Graphic, n: i64, from: i64, to: i64
 }
 
 /// A file name for `text`: the same words always get the same name.
-pub fn name_of(text: str) -> str {
+pub fn name_of(text: str) -> str { "${mark_of(text)}" }
+
+/// A number for `text`: the same words always get the same number.
+pub fn mark_of(text: str) -> u64 {
     let x: u64 = 14695981039346656037
     for i in 0..text.len { x = (x ^ text.byte(i).to_u64()).wrapping_mul(1099511628211) }
-    "${x}"
+    x
 }
 
 /// Where long sound jobs can be split: about every 30 seconds, never inside a clip whose speed is

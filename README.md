@@ -6,7 +6,8 @@ A video editor for people who don't edit. You talk to an agent, it does the cutt
 - **Comment.** Stop the video where something is off and pin a comment there. It stays with that moment when the edit changes. Collect a few, then send them together.
 - **Draw.** Press Draw and mark the picture. The agent sees the frame with your marks on it.
 - **Edit yourself, if you like.** Drag clips and their edges, split, delete. Every change can be undone, yours and the agent's.
-- **Layers.** Text, b-roll, main footage and music each have their own tracks.
+- **Motion graphics.** Counting numbers, name tags, charts, lists, titles, arrows. Ask for one, or add one from the Graphics tab. Save the ones you like and use them in every video.
+- **Layers.** Text, graphics, b-roll, main footage and music each have their own tracks.
 - **Shapes.** YouTube (16:9), Reel (9:16, also for Shorts and TikTok), Square (1:1) and Portrait (4:5). Switch at any time. Text wraps to fit; ask the agent to check the framing.
 
 Red is a native app written in [Blood](https://github.com/anomalyco/blood), with its own window and no web browser inside. ffmpeg makes the pictures and the sound. The agent is [Claude Code](https://code.claude.com/docs), using your own sign-in.
@@ -48,6 +49,16 @@ You need Clang 16 or newer, ffmpeg, Claude Code, a Vulkan driver, and [wgpu-nati
 4. Press **Export**. The finished video goes in the project's `exports` folder.
 
 Click the picture or the timeline first to use these keys: Space plays, the arrows step one frame (one second with Shift), S splits, D draws, Delete removes the selected clip, and Cmd+Z undoes.
+
+## Motion graphics
+
+Tell the agent what you want to see: "Count up to 12,000 when I say it", "Draw an arrow from the oven to the bread". It designs the graphic, times it to your words and puts it on the timeline.
+
+Or do it yourself in the **Graphics** tab. **Add** puts a graphic at the playhead. Click it on the timeline to change its words, numbers and colours, then press **Apply**. Red comes with eight: Lower third, Big number, Title card, Quote, List, Bars, Ring and Typed line.
+
+To use a graphic again, give it a name and press **Save template**, or ask the agent to save it. It then shows up in the Graphics tab of every video, and the agent can use it too. Changing or deleting a template does not change videos that already use it.
+
+Templates are files in `~/.red/graphics`. Copy one to another computer to use it there. Graphics are made of text, numbers, boxes, rings and lines; they cannot hold pictures or logos yet.
 
 ## Good to know
 

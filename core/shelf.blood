@@ -106,6 +106,36 @@ pub fn template_of(c: Clip, name: str, about: str) -> Template fails { Refused }
     }
 }
 
+/// The change that puts this template in a video. What is not said is taken from the template.
+pub fn Template.put(t: Template, start: f64, duration: Option<f64>, fields: Vec<Field>, track: Option<u64>, style: Style) -> Action {
+    let s = style.clone()
+    if s.x is .None { s.x = .Some(t.x) }
+    if s.y is .None { s.y = .Some(t.y) }
+    if s.scale is .None { s.scale = .Some(t.scale) }
+    if s.fade_in is .None { s.fade_in = .Some(t.fade_in) }
+    if s.fade_out is .None { s.fade_out = .Some(t.fade_out) }
+    .Graphic { start, duration: .Some(duration ?? t.seconds), design: .Some(t.graphic.clone()), fields: fields.clone(), track, style: move s }
+}
+
+/// A number that is this template's own until it changes. Never the number of a file in a project.
+pub fn Template.mark(t: Template) -> u64 { mark_of(std.json.encode<Template>(t)) | (1u64 << 63) }
+
+/// Whether two names are the same template.
+pub fn same_name(a: str, b: str) -> bool { slug(a) == slug(b) }
+
+/// An edit that shows only this template, on a plain grey so that light and dark parts both stand
+/// out, and the frame where it stands still. For its picture in the window.
+pub fn Template.sample(t: Template) -> (Edit, i64) {
+    let e = Edit.start(.Youtube)
+    let g = t.graphic.clone()
+    let _ = try g.layers.insert(0, Layer { kind: .Fill, color: "#5B636B", enter: .None, leave: .None })
+    // Without what cannot be drawn, its picture is the plain grey.
+    let _ = try e.apply(Template { graphic: move g, ..t.clone() }.put(0.0, .None, [], .None, Style {}))
+    let at: i64 = 0
+    for track in e.tracks { for c in track.clips { let (a, b) = c.still_part(); at = (a + b) / 2 } }
+    (e, at)
+}
+
 /// `actions` with every template looked up. The project keeps the design itself, so changing or
 /// deleting a template later leaves videos that use it as they are.
 pub fn with_templates(shelf: str, actions: Vec<Action>) -> Vec<Action> needs { std.sys.Fs } fails { Refused } {
@@ -114,14 +144,7 @@ pub fn with_templates(shelf: str, actions: Vec<Action>) -> Vec<Action> needs { s
         out.push(match a {
             .Graphic { start, duration, template, design, fields, track, style } => {
                 if template.trim().is_empty() || design is .Some(_) { a.clone() } else {
-                    let t = find_template(shelf, template)?
-                    let s = style.clone()
-                    if s.x is .None { s.x = .Some(t.x) }
-                    if s.y is .None { s.y = .Some(t.y) }
-                    if s.scale is .None { s.scale = .Some(t.scale) }
-                    if s.fade_in is .None { s.fade_in = .Some(t.fade_in) }
-                    if s.fade_out is .None { s.fade_out = .Some(t.fade_out) }
-                    red.Action.Graphic { start, duration: .Some(duration ?? t.seconds), design: .Some(t.graphic.clone()), fields: fields.clone(), track, style: move s }
+                    find_template(shelf, template)?.put(start, duration, fields, track, style)
                 }
             }
             _ => a.clone()

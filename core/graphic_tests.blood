@@ -214,3 +214,33 @@ test "tool descriptions are JSON, and name every kind of layer and movement" {
         assert !schema.contains("DESIGN") && !schema.contains("FIELDS") && !schema.contains("STYLE") && !schema.contains("CLIP")
     }
 }
+
+test "a template's picture shows it standing still, and changes when the template does" {
+    let marks: Vec<u64> = []
+    for src in red.starters() {
+        let t = try { std.json.decode<red.Template>(src)? } catch { std.json.Bad { .. } => { assert false; continue } }
+        let (e, at) = t.sample()
+        let shown = false
+        for track in e.tracks { for c in track.clips {
+            let (a, b) = c.still_part()
+            shown = c.graphic is .Some(_) && at >= a && at <= b && at < c.len
+        } }
+        assert shown
+        assert !marks.contains(t.mark()) && t.mark() >= 1u64 << 63
+        marks.push(t.mark())
+        let other = t.clone()
+        other.graphic.fields[0].value = "Another"
+        assert other.mark() != t.mark()
+    }
+    assert red.same_name("Sales counter", " sales COUNTER") && !red.same_name("Sales", "Sale")
+}
+
+test "a template keeps its own place and length unless told otherwise" {
+    let t = red.Template { name: "T", seconds: 3.0, x: 20, y: 80, graphic: red.Graphic { name: "T", layers: [red.Layer { kind: .Text, text: "Hi" }] } }
+    let e = red.Edit.start(.Vertical)
+    assert (try e.apply(t.put(1.0, .None, [], .None, red.Style {}))) is .Ok(_)
+    assert (try e.apply(t.put(6.0, .Some(2.0), [], .None, red.Style { y: .Some(30) }))) is .Ok(_)
+    let seen: Vec<(i64, i64, i64)> = []
+    for track in e.tracks { for c in track.clips { seen.push((c.len, c.x, c.y)) } }
+    assert seen == [(90, 20, 80), (60, 20, 30)]
+}

@@ -31,10 +31,11 @@ priv fn side(s: Model, h: f32, mut v: ui.View<Msg>) {
         v.row("head", ui.Box { h: .Fixed(46.0), align: .Center, gap: 4.0, style: head }) { mut v =>
             press(mut v, "talk", "Talk", if s.tab == 0 { .Plain } else { .Quiet }, .Tab { choice: 0 })
             press(mut v, "footage", "Footage", if s.tab == 1 { .Plain } else { .Quiet }, .Tab { choice: 1 })
+            press(mut v, "graphics", "Graphics", if s.tab == 2 { .Plain } else { .Quiet }, .Tab { choice: 2 })
             v.space()
             if s.adding { v.text("adding", "Adding files", words(mut v, 12.0, ui.FACE_REGULAR, c_soft())) } else { press(mut v, "add", "Add files", if s.shown.media.is_empty() { .Main } else { .Plain }, .AddFiles) }
         }
-        if s.tab == 1 { footage(s, mut v) } else {
+        if s.tab == 1 { footage(s, mut v) } else if s.tab == 2 { graphics(s, mut v) } else {
             feed(s, h - 46.0 - 150.0, mut v)
             composer(s, mut v)
         }
@@ -122,23 +123,31 @@ priv fn one_note(s: Model, n: Note, mut v: ui.View<Msg>) {
     }
 }
 
+priv fn notice(s: Model, mut v: ui.View<Msg>) {
+    if s.notice.is_empty() { return }
+    let st = v.style(ui.Style { bg: .Some(c_raised()), radius: 6.0, pad: ui.Insets.xy(10.0, 7.0) })
+    v.row("notice", ui.Box { style: st, gap: 8.0, align: .Center }) { mut v =>
+        v.col("say", ui.Box { w: .Fill }) { mut v => v.text("t", s.notice, words(mut v, 12.5, ui.FACE_REGULAR, c_words())) }
+        press(mut v, "ok", "OK", .Quiet, .Dismiss)
+    }
+}
+
+/// The look of a line to type in. An empty one shows its hint faintly.
+priv fn typing(empty: bool, mut v: ui.View<Msg>) -> ui.StyleId {
+    v.style(ui.Style {
+        bg: .Some(c_room()), hover_bg: .Some(c_room()), pressed_bg: .Some(c_room()), border: .Some(c_lit()), border_w: 1.0
+        color: .Some(if empty { c_soft() } else { c_ink() }), caret_ink: .Some(c_ink()), radius: 8.0, pad: ui.Insets.xy(11.0, 8.0), font: ui.Font.sized(13.5, ui.FACE_REGULAR)
+    })
+}
+
 priv fn composer(s: Model, mut v: ui.View<Msg>) {
     let area = v.style(ui.Style { pad: ui.Insets.all(14.0) })
     v.col("composer", ui.Box { gap: 9.0, style: area }) { mut v =>
-        if !s.notice.is_empty() {
-            let st = v.style(ui.Style { bg: .Some(c_raised()), radius: 6.0, pad: ui.Insets.xy(10.0, 7.0) })
-            v.row("notice", ui.Box { style: st, gap: 8.0, align: .Center }) { mut v =>
-                v.col("say", ui.Box { w: .Fill }) { mut v => v.text("t", s.notice, words(mut v, 12.5, ui.FACE_REGULAR, c_words())) }
-                press(mut v, "ok", "OK", .Quiet, .Dismiss)
-            }
-        }
+        notice(s, mut v)
         if !s.strokes.is_empty() {
             v.text("drawn", "Your drawing at ${clock(s.at)} goes with this.", words(mut v, 12.0, ui.FACE_REGULAR, c_grease()))
         }
-        let field = v.style(ui.Style {
-            bg: .Some(c_room()), hover_bg: .Some(c_room()), pressed_bg: .Some(c_room()), border: .Some(c_lit()), border_w: 1.0
-            color: .Some(c_ink()), caret_ink: .Some(c_ink()), radius: 8.0, pad: ui.Insets.xy(11.0, 8.0), font: ui.Font.sized(13.5, ui.FACE_REGULAR)
-        })
+        let field = typing(s.draft.is_empty(), mut v)
         v.field("say", "Tell your editor what you want", s.draft, ui.FieldSpec { w: .Fill, h: .Fixed(38.0), style: field }, |move text| .Draft { text: move text })
         v.on_key(.Enter, ui.Mods {}, .Send)
         v.row("send", ui.Box { gap: 8.0, align: .Center }) { mut v =>
@@ -169,11 +178,90 @@ priv fn footage(s: Model, mut v: ui.View<Msg>) {
     }
 }
 
+/// The selected graphic's words, then every graphic there is to add.
+priv fn graphics(s: Model, mut v: ui.View<Msg>) {
+    let list = v.style(ui.Style { pad: ui.Insets.xy(14.0, 8.0) })
+    v.scroll("graphics", ui.Box { w: .Fill, h: .Fill, gap: 12.0, style: list }) { mut v =>
+        notice(s, mut v)
+        let body = words(mut v, 13.0, ui.FACE_REGULAR, c_soft())
+        if s.graphic() is .Some(c) && c.graphic is .Some(g) { form(s, g, mut v) } else {
+            v.text("how", "Add one at the playhead and change its words here. For something else, ask your editor to make it.", body)
+        }
+        for i in 0..s.shelf.len() { shelved(s, i, mut v) }
+    }
+}
+
+priv fn form(s: Model, g: Graphic, mut v: ui.View<Msg>) {
+    let box = v.style(ui.Style { border: .Some(c_lit()), border_w: 1.0, radius: 8.0, pad: ui.Insets.all(12.0) })
+    // A new selection gets lines of its own, so the caret does not carry over.
+    v.col("form${s.selected}", ui.Box { w: .Fill, gap: 8.0, style: box }) { mut v =>
+        v.text("title", g.name, words(mut v, 14.0, ui.FACE_SEMIBOLD, c_ink()))
+        let label = words(mut v, 12.0, ui.FACE_REGULAR, c_soft())
+        for f in g.fields {
+            let field = typing(s.value_of(f).is_empty(), mut v)
+            v.row("f-${f.name}", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                v.text_box("label", spaced(f.name), .Fixed(92.0), .Fixed(16.0), label)
+                let name = f.name.clone()
+                v.field("value", "Empty", s.value_of(f), ui.FieldSpec { w: .Fill, h: .Fixed(34.0), style: field }, |move text| .Fill { field: name.clone(), text: move text })
+                v.on_key(.Enter, ui.Mods {}, .Apply)
+            }
+        }
+        if s.unsaved(g) { v.row("do", ui.Box { w: .Fill }) { mut v => v.space(); press(mut v, "apply", "Apply", .Main, .Apply) } }
+        v.text("keep-why", "Save it to use it in other videos.", label)
+        let name = s.name_to_keep(g)
+        v.row("keep", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+            v.field("name", "Name", name, ui.FieldSpec { w: .Fill, h: .Fixed(34.0), style: typing(name.is_empty(), mut v) }, |move text| .KeepName { text: move text })
+            v.on_key(.Enter, ui.Mods {}, .Keep)
+            let mine = s.shelf.find_index({ t => t.own && same_name(t.template.name, name) }) is .Some(_)
+            press(mut v, "save", if mine { "Replace" } else { "Save template" }, .Plain, .Keep)
+        }
+    }
+}
+
+/// `first_percent` as a person writes it: `First percent`.
+priv fn spaced(name: str) -> str {
+    let plain = name.replace("_", " ")
+    if plain.is_empty() || plain.byte(0) < 'a' || plain.byte(0) > 'z' { return plain }
+    let out = ""
+    out.push_char(std.text.Char(plain.byte(0).to_u32() - 32))
+    out.push(plain[1..])
+    out
+}
+
+priv fn shelved(s: Model, i: u64, mut v: ui.View<Msg>) {
+    let one = s.shelf[i]
+    let t = one.template
+    v.row("g-${t.name}", ui.Box { w: .Fill, gap: 10.0, align: .Center }) { mut v =>
+        picture_of(s, t.mark(), .Text, 112.0, 63.0, mut v)
+        v.col("about", ui.Box { w: .Fill, gap: 5.0 }) { mut v =>
+            v.text("name", t.name, words(mut v, 13.0, ui.FACE_MEDIUM, c_ink()))
+            if s.doomed == t.name {
+                v.text("sure", "Delete it for good? Videos that use it keep it.", words(mut v, 12.0, ui.FACE_REGULAR, c_soft()))
+                v.row("do", ui.Box { gap: 6.0 }) { mut v =>
+                    press(mut v, "yes", "Delete", .On, .Discard { name: t.name.clone() })
+                    press(mut v, "no", "Keep", .Plain, .Spare)
+                }
+            } else {
+                v.text("what", if t.about.is_empty() { "Yours" } else { t.about.clone() }, words(mut v, 12.0, ui.FACE_REGULAR, c_soft()))
+                v.row("do", ui.Box { gap: 6.0 }) { mut v =>
+                    press(mut v, "use", "Add", .Plain, .UseGraphic { choice: i })
+                    if one.own { press(mut v, "drop", "Delete", .Quiet, .Discard { name: t.name.clone() }) }
+                }
+            }
+        }
+    }
+}
+
 priv fn poster(s: Model, m: Media, w: f32, h: f32, mut v: ui.View<Msg>) {
-    if s.posters.find_index({ p => p.0 == m.id }) is .Some(i) {
+    picture_of(s, m.id, if m.kind == .Audio { .Audio } else { .Video }, w, h, mut v)
+}
+
+/// The small picture of a file or a template, or a plain patch until there is one.
+priv fn picture_of(s: Model, of: u64, kind: TrackKind, w: f32, h: f32, mut v: ui.View<Msg>) {
+    if s.posters.find_index({ p => p.0 == of }) is .Some(i) {
         v.image("poster", ui.Size { w, h }, s.posters[i].1)
     } else {
-        let st = v.style(ui.Style { bg: .Some(kind_ink(if m.kind == .Audio { .Audio } else { .Video }).with_alpha(0.35)), radius: 3.0 })
+        let st = v.style(ui.Style { bg: .Some(kind_ink(kind).with_alpha(0.35)), radius: 3.0 })
         v.rect("poster", ui.Box { w: .Fixed(w), h: .Fixed(h), style: st })
     }
 }
@@ -292,6 +380,7 @@ priv fn transport(s: Model, mut v: ui.View<Msg>) {
         press(mut v, "pen", if s.pen { "Drawing" } else { "Draw" }, if s.pen { .On } else { .Plain }, .Pen)
         if !s.strokes.is_empty() { press(mut v, "wipe", "Clear drawing", .Quiet, .Wipe) }
         press(mut v, "split", "Split", .Plain, .Split)
+        if s.graphic() is .Some(_) && s.tab != 2 { press(mut v, "words", "Change words", .Plain, .Tab { choice: 2 }) }
         if s.selected != 0 { press(mut v, "remove", "Delete clip", .Plain, .Remove) } else { faded(mut v, "remove-off", "Delete clip") }
         if s.zoom > 1 { press(mut v, "out", "Zoom out", .Quiet, .Closer { by: -1 }) }
         press(mut v, "in", "Zoom in", .Quiet, .Closer { by: 1 })
@@ -416,11 +505,14 @@ priv fn face(s: Model, c: Clip, l: Lane, wide: f64, mut v: ui.View<Msg>) {
     }
     let room = wide - left - 6.0
     if room < 24.0 { return }
-    let name = if c.media == 0 { c.text.replace("\n", " ") } else if s.shown.find_media(c.media) is .Some(mi) { s.shown.media[mi].name.clone() } else { "" }
+    let name = if c.graphic is .Some(g) { titled(g) } else if c.media == 0 { c.text.replace("\n", " ") } else if s.shown.find_media(c.media) is .Some(mi) { s.shown.media[mi].name.clone() } else { "" }
     if left < 8.0 { v.spacer("in", .Fixed(1.0), .Fill) }
     let fits = std.num.max<i64>((room / 6.4).to_i64(), 1).to_u64()
     v.text("n", if fits < 9 || c.media == 0 { cut_to(name, fits) } else { short(name, fits) }, words(mut v, 11.0, ui.FACE_MEDIUM, c_ink()))
 }
+
+/// The first of a graphic's words and then its name, to tell two of the same kind apart.
+priv fn titled(g: Graphic) -> str { if g.fields.is_empty() || g.fields[0].value.is_empty() { g.name.clone() } else { "${g.fields[0].value} (${g.name})" } }
 
 priv fn cut_to(name: str, n: u64) -> str {
     let out = ""
