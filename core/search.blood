@@ -6,7 +6,7 @@ pub struct SearchArgs { pub query: str, pub media: Option<u64> = .None }
 
 /// Fold ASCII case and treat punctuation as boundaries in both queries and transcripts.
 /// A single Whisper entry can contain multiple words with one shared time range.
-priv fn search_terms(text: str) -> Vec<str> {
+pub fn search_terms(text: str) -> Vec<str> {
     let terms: Vec<str> = []
     let word = ""
     for c in text.chars() {

@@ -8,6 +8,7 @@
 ///   .red/project.json   the edit and its undo steps
 ///   .red/talk.json      chat, comments and drawings
 ///   .red/history/       the edit after each step
+///   .red/versions/      named cuts independent of undo history
 ///   .red/words/         transcripts, one per file
 ///   .red/cache/         everything that can be made again
 /// ```
@@ -106,7 +107,7 @@ pub fn load(root: str) -> Project needs { std.sys.Fs } fails { Refused } {
 
 /// Waits until no other program is changing the project or the talk. Closing the file gives the
 /// turn to the next one.
-priv fn take_turn(root: str) -> std.os.Fd needs { std.sys.Fs } fails { Refused } {
+pub fn take_turn(root: str) -> std.os.Fd needs { std.sys.Fs } fails { Refused } {
     let fd = try { std.sys.Fs.open(std.path.join(red_dir(root), "lock"), .ReadWriteCreateNoFollow)? } catch {
         e => fail trouble("Could not lock the project", e)
     }
@@ -168,14 +169,18 @@ pub fn travel_at(root: str, expected: Option<u64>, back: bool) -> str needs { st
     let to = if back { p.at - 1 } else { p.at + 1 }
     let what = p.steps[if back { p.at - 1 } else { p.at }].what.clone()
     let then = read_file<Edit>(step_file(root, p.steps[to - 1].id))?
-    // Files added since then stay in the project: undoing a cut should not lose footage.
-    for m in p.edit.media { if then.find_media(m.id) is .None { then.media.push(m.clone()) } }
-    then.next_id = std.num.max<u64>(then.next_id, p.edit.next_id)
-    p.edit = move then
+    p.edit.restore_cut(move then)
     p.at = to
     p.revision += 1
     write_file(project_file(root), std.json.encode<Project>(p))?
     what
+}
+
+/// Files added since the cut stay in the project. Never recycle a previously issued id.
+pub fn Edit.restore_cut(mut e: Edit, move then: Edit) {
+    for m in e.media { if then.find_media(m.id) is .None { then.media.push(m.clone()) } }
+    then.next_id = std.num.max<u64>(then.next_id, e.next_id)
+    e = move then
 }
 
 /// Something said about the video: a chat message, a comment on a moment, a drawing, or a reply.

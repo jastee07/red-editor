@@ -70,6 +70,16 @@ Templates are files in `~/.red/graphics`. Copy one to another computer to use it
 
 `red mcp FOLDER` serves the same editing tools over MCP, so another agent can work on a project, even while the window is open. `red help` lists the other commands.
 
+### Trying a new cut
+
+On an empty timeline with a talking-head recording, try asking Red:
+
+> Make a first cut of this take. Show me where I restarted a sentence, keep deliberate repetition, and save the finished draft as Opening A.
+
+The agent can call `plan_first_cut` with a video media ID. It transcribes locally if needed and returns a preview without changing the timeline. Red compares adjacent speech groups separated by half a second to four seconds. When the next group repeats all 4–30 words of the previous group at its start, Red proposes keeping the later take. This can miss paraphrases and flag intentional repetition. The agent should review the source times and words before sending the actions in one `edit` with the returned revision and a summary.
+
+Ask Red to **save this cut as Opening A**, **list my saved cuts**, or **restore Opening A**. Each name is unique within a project. A saved cut stores the timeline, not copies of footage, transcripts or comments. Keep the original files in place. Restoring keeps later imports and can be undone. The MCP tools are `save_version`, `list_versions` and `restore_version`. Both save and restore need a name and the current `expected_revision` from `look`.
+
 ### Finding and checking cuts over MCP
 
 - Call `transcript` with a media ID first. Then `find_moments` with `{"query":"first attempt"}` searches cached transcripts, including unused takes. Results are source seconds, up to 20 matches. Narrow by `media` to search one file. Matching ignores ASCII case and splits on ASCII punctuation.
