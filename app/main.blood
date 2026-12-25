@@ -19,6 +19,9 @@ struct Crew {
     helper: Kid
     helper_said: std.bytes.Bytes
     picking: bool
+    analysis: Kid
+    report: std.bytes.Bytes
+    attempted: Set<u64>
     poster: Kid
     poster_bytes: std.bytes.Bytes
     poster_for: u64
@@ -51,18 +54,20 @@ fn crew(me: str) -> Crew {
     Crew {
         player: Player.new(), agent: Kid.empty(), heard: std.bytes.Bytes.new(), grumble: "", asked: "", export: Kid.empty(), export_said: std.bytes.Bytes.new()
         helper: Kid.empty(), helper_said: std.bytes.Bytes.new(), picking: false, poster: Kid.empty(), poster_bytes: std.bytes.Bytes.new(), poster_for: 0
+        analysis: Kid.empty(), report: std.bytes.Bytes.new(), attempted: Set.new<u64>()
         poster_of: 0, poster_size: (0, 0), drawn: [], shelf_stamp: 0, shelf_at: 0
         seen: [], failed: [], stamp: (0, 0), look_at: 0, footage_at: 0, me: me.clone(), version: 0, calm_at: 0
     }
 }
 
 fn Crew.end(move c: Crew) needs { std.sys.Process } {
-    let Crew { player, agent, export, helper, poster, .. } = move c
+    let Crew { player, agent, export, helper, poster, analysis, .. } = move c
     player.end()
     agent.end()
     export.end()
     helper.end()
     poster.end()
+    analysis.end()
 }
 
 /// Which folder to open: the one named, the current one if it is a project, or the first video.
@@ -138,6 +143,23 @@ fn tend(mut s: Model, mut c: Crew, now: u64) -> Found needs { std.sys.Env, std.s
     if c.export.busy() && hear_export(mut s, mut c) { found.changed = true }
     if c.helper.busy() && hear_helper(mut s, mut c)? { found.changed = true }
 
+    if c.analysis.busy() {
+        let state = c.analysis.hear(mut c.report, 64_000)
+        c.report.clear()
+        if state is .Finished { code } {
+            if s.project.edit.find_media(s.analyzing) is .Some(i) {
+                let m = s.project.edit.media[i]
+                if code != 0 || (m.sound && !current_transcript(s.root, m)) || (m.kind == .Video && !has_scenes(s.root, m)) {
+                    s.incomplete.push(m.id)
+                }
+            }
+            s.analyzing = 0
+            s.reload_words()
+            if code != 0 { s.notice = "Background analysis stopped. Run red analyze to retry." }
+            found.changed = true
+        }
+    }
+
     // The agent changes the project from its own program, so watch the files.
     if now >= c.look_at {
         c.look_at = now + 200_000_000
@@ -159,6 +181,19 @@ fn tend(mut s: Model, mut c: Crew, now: u64) -> Found needs { std.sys.Env, std.s
     if now >= c.footage_at && !c.helper.busy() {
         c.footage_at = now + 1_000_000_000
         if collect(mut s, mut c)? { found.changed = true }
+        // One recording at a time. Reopening retries interrupted or unavailable jobs.
+        if !c.analysis.busy() && !c.export.busy() && !s.playing && !s.starting {
+            for m in s.project.edit.media {
+                if !c.attempted.insert(m.id) { continue }
+                if (!m.sound || current_transcript(s.root, m)) && (m.kind != .Video || has_scenes(s.root, m)) { continue }
+                let cmd = std.sys.command(c.me)
+                cmd.args = ["analyze", s.root.clone(), "${m.id}"]
+                c.analysis.start(cmd, "", false)?
+                s.analyzing = m.id
+                found.changed = true
+                break
+            }
+        }
     }
 
     if s.starting {
@@ -342,7 +377,7 @@ fn hear_helper(mut s: Model, mut c: Crew) -> bool needs { std.sys.Process } fail
 
 fn add_files(mut s: Model, mut c: Crew, paths: Vec<str>) needs { std.sys.Process } fails { Refused } {
     let cmd = std.sys.command(c.me)
-    cmd.args = ["add", s.root.clone()]
+    cmd.args = ["ingest", s.root.clone()]
     for p in paths { cmd.args.push(p.clone()) }
     c.helper_said.clear()
     s.adding = true

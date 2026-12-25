@@ -1,0 +1,83 @@
+/// Source-frame positions of likely hard cuts. The first shot always starts at zero.
+namespace red
+
+@derive(std.Json)
+priv struct SceneCache { key: str, starts: Vec<i64> }
+
+priv fn scene_file(root: str, m: Media) -> str {
+    std.path.join(cache_dir(root), "scenes-${m.id}.json")
+}
+
+priv fn scene_key(root: str, m: Media) -> str needs { std.sys.Fs } fails { Refused } {
+    if m.kind != .Video || m.frames <= 0 { fail Refused { why: "Choose a video for scene detection." } }
+    let stat = try { std.sys.Fs.stat(media_path(root, m))? } catch { e => fail trouble("Could not check the video", e) }
+    "v1 ${FPS} ${m.frames} ${stat.len} ${stat.modified.ns} ${m.path}"
+}
+
+priv fn cached_scenes(root: str, m: Media, key: str) -> Option<Vec<i64>> needs { std.sys.Fs } {
+    let saved = try { read_file<SceneCache>(scene_file(root, m))? } catch { _ => return .None }
+    if saved.key != key || saved.starts.is_empty() || saved.starts[0] != 0 { return .None }
+    let last: i64 = -1
+    for at in saved.starts {
+        if at <= last || at >= m.frames { return .None }
+        last = at
+    }
+    .Some(saved.starts.clone())
+}
+
+pub fn has_scenes(root: str, m: Media) -> bool needs { std.sys.Fs } {
+    let key = try { scene_key(root, m)? } catch { _ => return false }
+    cached_scenes(root, m, key) is .Some(_)
+}
+
+/// The metadata filter emits one frame header and one scene score per match.
+/// Source timestamps may round to the same project frame on high frame rate footage.
+pub fn parse_scenes(output: str, length: i64) -> Vec<i64> {
+    let starts: Vec<i64> = [0]
+    let key = "pts_time:"
+    for line in output.lines() {
+        if !line.starts_with("frame:") { continue }
+        let i = try { line.find(key)? } catch { _ => continue }
+        let time = try { std.num.parse_f64(line[i + key.len..].trim())? } catch { _ => continue }
+        let at = frames(time)
+        if at > starts[starts.len() - 1] && at < length { starts.push(at) }
+    }
+    starts
+}
+
+pub fn scenes(root: str, m: Media) -> Vec<i64> needs { std.sys.Fs, std.sys.Process } fails { Refused } {
+    let key = scene_key(root, m)?
+    if cached_scenes(root, m, key) is .Some(starts) { return starts.clone() }
+    // Compare small RGB frames to catch colour changes even at similar luminance.
+    let filter = "setpts=PTS-STARTPTS,scale=160:90,format=rgb24,select='gt(scene,0.30)',metadata=print:key=lavfi.scene_score:file=-"
+    let cmd = ffmpeg(root, [
+        "-threads", "2", "-i", media_path(root, m), "-map", "0:V:0", "-filter_threads", "1"
+        "-vf", filter.clone(), "-f", "null", "-"
+    ])
+    let out = run_tool(cmd, 16_000_000)?
+    let starts = parse_scenes(std.bytes.to_str(out.stdout) ?? "", m.frames)
+    if scene_key(root, m)? != key { fail Refused { why: "The video changed during scene detection. Try again." } }
+    let saved = SceneCache { key: key.clone(), starts: starts.clone() }
+    write_file(scene_file(root, m), std.json.encode<SceneCache>(saved))?
+    starts
+}
+
+test "scene cache ignores replaced sources and damaged or out-of-order results" {
+    provide { std.sys.MemFs } {
+        try {
+            open_project("/v", .Youtube)?
+            let m = Media { id: 12, path: "footage/a.mp4", name: "a.mp4", kind: .Video, frames: 60 }
+            write_file(media_path("/v", m), "original")?
+            let key = scene_key("/v", m)?
+            let path = scene_file("/v", m)
+            write_file(path, "{")?
+            assert !has_scenes("/v", m)
+            write_file(path, std.json.encode<SceneCache>(SceneCache { key: key.clone(), starts: [0, 30, 20] }))?
+            assert !has_scenes("/v", m)
+            write_file(path, std.json.encode<SceneCache>(SceneCache { key: key.clone(), starts: [0, 30] }))?
+            assert has_scenes("/v", m)
+            write_file(media_path("/v", m), "different length")?
+            assert !has_scenes("/v", m)
+        } catch { Refused { why } => { assert why == "" } }
+    }
+}

@@ -1,0 +1,115 @@
+/// The transcript follows the audible timeline, including repeated uses of a source.
+namespace red
+
+@derive(std.Json) @std.Json(deny_unknown_fields)
+pub struct CutWordsArgs {
+    pub expected_revision: u64
+    /// One-based inclusive positions in the timeline transcript.
+    pub first: u64
+    pub last: u64
+    pub quote: str
+}
+
+/// A partial transcript gives misleading word numbers, so wait for every audible source.
+pub fn cached_spoken(root: str, e: Edit) -> Vec<Spoken> needs { std.sys.Fs } fails { Refused } {
+    let heard = Map.new<u64, Transcript>()
+    for t in e.tracks {
+        if t.muted || t.music || t.kind == .Text { continue }
+        for c in t.clips {
+            if c.volume == 0 || heard.contains(c.media) { continue }
+            let .Some(i) = e.find_media(c.media) else { continue }
+            if !e.media[i].sound { continue }
+            if !current_transcript(root, e.media[i]) {
+                fail Refused { why: "Waiting for a transcript of ${e.media[i].name}. Check speech recognition if it doesn't appear." }
+            }
+            heard.insert(c.media, cached_words(root, e.media[i])?)
+        }
+    }
+    spoken(e, heard)
+}
+
+/// Zero-based, half-open range for the window and caption alignment.
+pub fn passage(ws: Vec<Spoken>, start: u64, end: u64) -> str {
+    let out = ""
+    for i in start..end {
+        if i > start { out.push(" ") }
+        out.push(ws[i].text)
+    }
+    out
+}
+
+/// Find the starts of matching phrases even across punctuation and clip boundaries.
+pub fn word_matches(ws: Vec<Spoken>, query: str) -> Vec<u64> {
+    let wanted = search_terms(query)
+    let hits: Vec<u64> = []
+    if wanted.is_empty() { return hits }
+    let terms: Vec<str> = []
+    let indices: Vec<u64> = []
+    for i in 0..ws.len() {
+        for term in search_terms(ws[i].text) { terms.push(term.clone()); indices.push(i) }
+    }
+    for i in 0..terms.len() {
+        if i + wanted.len() > terms.len() { break }
+        let n: u64 = 0
+        while n < wanted.len() && wanted[n] == terms[i + n] { n += 1 }
+        if n == wanted.len() { hits.push(indices[i]) }
+    }
+    hits
+}
+
+/// Preserve existing styles and corrections outside the passage. Never guess how to
+/// split a manually rewritten caption that straddles a boundary.
+priv fn trim_captions(mut e: Edit, ws: Vec<Spoken>, from: i64, to: i64) fails { Refused } {
+    for t in mut e.tracks {
+        if t.kind != .Text || t.name != "Captions" { continue }
+        let empty = Set.new<u64>()
+        for c in mut t.clips {
+            if c.look != .Caption || c.end() <= from || c.start >= to || (c.start >= from && c.end() <= to) { continue }
+            let original = ""
+            let kept = ""
+            for w in ws {
+                if w.from >= c.end() { break }
+                if w.from < c.start { continue }
+                if !original.is_empty() { original.push(" ") }
+                original.push(w.text)
+                if w.from >= from && w.from < to { continue }
+                if !kept.is_empty() { kept.push(" ") }
+                kept.push(w.text)
+            }
+            if kept == original { continue }
+            if c.text != original { fail Refused { why: "A corrected caption crosses this cut. Select the entire caption or edit it first." } }
+            if kept.is_empty() { let _ = empty.insert(c.id) } else { c.text = move kept }
+        }
+        t.clips.retain({ c => !empty.contains(c.id) })
+    }
+}
+
+priv fn remove_passage(mut e: Edit, ws: Vec<Spoken>, a: CutWordsArgs) fails { Refused } {
+    if a.first == 0 || a.first > a.last || a.last > ws.len() {
+        fail Refused { why: "Choose a valid range of words, starting at 1." }
+    }
+    let start = a.first - 1
+    if a.quote.trim().is_empty() || passage(ws, start, a.last) != a.quote {
+        fail Refused { why: "The selected words have changed. Refresh the transcript and select them again." }
+    }
+    let from = ws[start].from
+    let to = ws[a.last - 1].to
+    for i in 0..ws.len() {
+        if i >= start && i < a.last {
+            if ws[i].to > to { fail Refused { why: "Select the entire overlapping speech." } }
+        } else if ws[i].from < to && ws[i].to > from {
+            fail Refused { why: "This cut would also remove part of another word. Select the entire overlapping speech." }
+        }
+    }
+    trim_captions(mut e, ws, from, to)?
+    e.apply(.Cut { from: seconds(from), to: seconds(to) })?
+}
+
+pub fn cut_words(root: str, who: Author, a: CutWordsArgs) -> Project needs { std.sys.Fs } fails { Refused } {
+    change_at(root, .Some(a.expected_revision), who, "Removed a spoken passage", { mut e =>
+        match try cached_spoken(root, e) {
+            .Ok(ws) => try remove_passage(mut e, ws, a)
+            .Err(bad) => .Err(bad.clone())
+        }
+    })?
+}

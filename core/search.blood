@@ -31,11 +31,11 @@ pub fn find_moments(root: str, a: SearchArgs) -> str needs { std.sys.Fs } fails 
     let count: i64 = 0
     for m in e.media {
         if a.media is .Some(id) && id != m.id { continue }
-        if !has_transcript(root, m.id) {
+        if !current_transcript(root, m) {
             if m.sound { missing.push(" ${m.id}") }
             continue
         }
-        let t = read_transcript(root, m.id)?
+        let t = cached_words(root, m)?
         let terms: Vec<str> = []
         let source: Vec<u64> = []
         for i in 0..t.words.len() {

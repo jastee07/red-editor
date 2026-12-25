@@ -27,15 +27,21 @@ priv fn bench_height(s: Model) -> f32 { (RULER + lanes_height(lanes(s.shown, LAN
 priv fn side(s: Model, h: f32, mut v: ui.View<Msg>) {
     let panel = v.style(ui.Style { bg: .Some(c_panel()) })
     v.col("side", ui.Box { w: .Fixed(SIDE.to_f32()), h: .Fill, style: panel }) { mut v =>
-        let head = v.style(ui.Style { pad: ui.Insets.xy(14.0, 9.0) })
-        v.row("head", ui.Box { h: .Fixed(46.0), align: .Center, gap: 4.0, style: head }) { mut v =>
-            press(mut v, "talk", "Talk", if s.tab == 0 { .Plain } else { .Quiet }, .Tab { choice: 0 })
-            press(mut v, "footage", "Footage", if s.tab == 1 { .Plain } else { .Quiet }, .Tab { choice: 1 })
-            press(mut v, "graphics", "Graphics", if s.tab == 2 { .Plain } else { .Quiet }, .Tab { choice: 2 })
+        let head = v.style(ui.Style { pad: ui.Insets.xy(8.0, 9.0) })
+        v.row("head", ui.Box { h: .Fixed(46.0), align: .Center, gap: 2.0, style: head }) { mut v =>
+            let tabs: Vec<str> = ["Talk", "Footage", "Graphics", "Transcript"]
+            for i in 0..tabs.len() {
+                let st = v.style(ui.Style {
+                    bg: .Some(if s.tab == i { c_raised() } else { ui.Color.clear() }), hover_bg: .Some(c_lit())
+                    color: .Some(if s.tab == i { c_ink() } else { c_soft() }), hover_color: .Some(c_ink())
+                    radius: 6.0, pad: ui.Insets.xy(6.0, 6.0), font: ui.Font.sized(12.0, ui.FACE_MEDIUM)
+                })
+                v.button_styled("tab${i}", tabs[i], st, .Tab { choice: i })
+            }
             v.space()
-            if s.adding { v.text("adding", "Adding files", words(mut v, 12.0, ui.FACE_REGULAR, c_soft())) } else { press(mut v, "add", "Add files", if s.shown.media.is_empty() { .Main } else { .Plain }, .AddFiles) }
+            if s.adding { v.text("adding", "Adding", words(mut v, 12.0, ui.FACE_REGULAR, c_soft())) } else { press(mut v, "add", "Add files", if s.shown.media.is_empty() { .Main } else { .Plain }, .AddFiles) }
         }
-        if s.tab == 1 { footage(s, mut v) } else if s.tab == 2 { graphics(s, mut v) } else {
+        if s.tab == 1 { footage(s, mut v) } else if s.tab == 2 { graphics(s, mut v) } else if s.tab == 3 { transcript_panel(s, mut v) } else {
             feed(s, h - 46.0 - 150.0, mut v)
             composer(s, mut v)
         }
@@ -170,7 +176,10 @@ priv fn footage(s: Model, mut v: ui.View<Msg>) {
                 poster(s, m, 72.0, 41.0, mut v)
                 v.col("about", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
                     v.text("name", short(m.name, 24), words(mut v, 13.0, ui.FACE_MEDIUM, c_ink()))
-                    v.text("long", if m.kind == .Image { "Photo" } else { clock(m.frames) }, words(mut v, 12.0, ui.FACE_REGULAR, c_soft()))
+                    let details = if s.analyzing == m.id { "Analyzing…" }
+                        else if s.incomplete.contains(m.id) { "Analysis incomplete" }
+                        else if m.kind == .Image { "Photo" } else { clock(m.frames) }
+                    v.text("long", details, words(mut v, 12.0, ui.FACE_REGULAR, c_soft()))
                 }
                 press(mut v, "use", "Add to end", .Plain, .Use { media: m.id })
             }
@@ -527,5 +536,80 @@ priv fn playhead(s: Model, scale: Scale, tall: f32, mut v: ui.View<Msg>) {
     v.row("head", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         v.spacer("s", .Fixed(std.f64.max(x - 1.0, 0.0).to_f32()), .Fill)
         v.rect("line", ui.Box { w: .Fixed(2.0), h: .Fixed(tall), style: v.style(ui.Style { bg: .Some(c_ink()) }) })
+    }
+}
+
+/// Only mount one page of words, even when the project is hours long.
+priv fn transcript_panel(s: Model, mut v: ui.View<Msg>) {
+    let p = s.transcript
+    let pad = v.style(ui.Style { pad: ui.Insets.xy(14.0, 8.0) })
+    let hint = words(mut v, 12.0, ui.FACE_REGULAR, c_soft())
+    v.col("transcript", ui.Box { w: .Fill, h: .Fill, gap: 9.0, style: pad }) { mut v =>
+        notice(s, mut v)
+        if p.ws.is_empty() {
+            let reason = if p.problem.is_empty() { "Add a clip with speech to the timeline to see its words here." } else { p.problem.clone() }
+            v.text("reason", reason, hint)
+            press(mut v, "refresh", "Refresh", .Plain, .Tab { choice: 3 })
+            if s.project.can_undo() { press(mut v, "undo", "Undo", .Quiet, .Undo) }
+            return
+        }
+        v.field("query", "Find a word or phrase", p.query, ui.FieldSpec { w: .Fill, h: .Fixed(34.0), style: typing(p.query.is_empty(), mut v) }, |move text| .FindWords { text: move text })
+        if !p.query.trim().is_empty() {
+            v.row("results", ui.Box { align: .Center, gap: 4.0 }) { mut v =>
+                if p.hits.is_empty() { v.text("none", "No matches", hint) } else {
+                    v.text("count", "${p.hit + 1} of ${p.hits.len()}", hint)
+                    press(mut v, "prev", "Previous", .Quiet, .NextHit { back: true })
+                    press(mut v, "next", "Next", .Quiet, .NextHit { back: false })
+                }
+            }
+        }
+        let limit = std.num.min<u64>(p.page + WORD_PAGE, p.ws.len())
+        v.row("pages", ui.Box { align: .Center }) { mut v =>
+            if p.page > 0 { press(mut v, "earlier", "Earlier", .Plain, .WordPage { start: p.page - WORD_PAGE }) }
+            v.space()
+            v.text("time", "${clock(p.ws[p.page].from)} – ${clock(p.ws[limit - 1].to)}", hint)
+            v.space()
+            if limit < p.ws.len() { press(mut v, "later", "Later", .Plain, .WordPage { start: limit }) }
+        }
+        v.scroll("page${p.page}", ui.Box { w: .Fill, h: .Fill, gap: 4.0 }) { mut v =>
+            let i = p.page
+            while i < limit {
+                let end = i + 1
+                let width = text_width(.Label, p.ws[i].text) * 14 / 1000 + 12
+                while end < limit && p.ws[end].from - p.ws[end - 1].to < FPS / 2 {
+                    width += text_width(.Label, p.ws[end].text) * 14 / 1000 + 12
+                    if width > 285 { break }
+                    end += 1
+                }
+                v.row("line${i}", ui.Box { gap: 2.0 }) { mut v =>
+                    for k in i..end {
+                        let w = p.ws[k]
+                        let selected = k >= p.first && k < p.end
+                        let active = w.from <= s.at && s.at < w.to
+                        let hit = !p.hits.is_empty() && p.hits[p.hit] == k
+                        let st = v.style(ui.Style {
+                            bg: .Some(if selected { c_picture() } else if active { c_lit() } else { ui.Color.clear() })
+                            color: .Some(if selected { c_room() } else if hit { c_words() } else { c_ink() })
+                            hover_bg: .Some(c_lit()), hover_color: .Some(c_ink())
+                            radius: 4.0, pad: ui.Insets.xy(4.0, 5.0), font: ui.Font.sized(13.0, ui.FACE_MEDIUM)
+                        })
+                        v.button_styled("word${k}", short(w.text, 24), st, .PickWord { index: k, revision: s.project.revision })
+                    }
+                }
+                i = end
+            }
+        }
+        if p.end > p.first {
+            if p.choosing_end { v.text("end", "Click the final word to extend the selection.", hint) }
+            v.text("selection", "Cut ${clock(p.ws[p.first].from)} – ${clock(p.ws[p.end - 1].to)} · ${p.end - p.first} selected", hint)
+            v.row("actions", ui.Box { align: .Center, gap: 4.0 }) { mut v =>
+                press(mut v, "cut", "Delete passage", .Main, .RemoveWords { revision: s.project.revision })
+                press(mut v, "clear", "Clear", .Quiet, .ClearWords)
+            }
+        } else { v.text("help", "Click a word to jump there. Click another to select the passage between them.", hint) }
+        v.row("history", ui.Box { align: .Center, gap: 4.0 }) { mut v =>
+            if s.project.can_undo() { press(mut v, "undo", "Undo", .Plain, .Undo) }
+            if s.project.can_redo() { press(mut v, "redo", "Redo", .Plain, .Redo) }
+        }
     }
 }

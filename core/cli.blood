@@ -6,6 +6,7 @@ pub const HELP: str = """
     red FOLDER              open a video (makes the folder if it is new)
     red new FOLDER [FORMAT] make a project: youtube, vertical, square or portrait
     red add FOLDER FILE...  add footage, photos or music
+    red analyze FOLDER [ID] cache speech and video scene starts locally
     red edit FOLDER JSON    make changes, written as a list of actions
     red look FOLDER         print the timeline
     red frame FOLDER SECONDS OUT.jpg   save one frame
@@ -17,7 +18,7 @@ pub const HELP: str = """
 /// Runs one command and returns the exit status, or `None` when it is not one of these.
 pub fn run(args: Vec<str>) -> Option<u8> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     if args.is_empty() { return .None }
-    let known: Vec<str> = ["new", "add", "edit", "look", "frame", "export", "mcp", "mix", "doctor", "help", "--help", "-h"]
+    let known: Vec<str> = ["new", "add", "ingest", "analyze", "edit", "look", "frame", "export", "mcp", "mix", "doctor", "help", "--help", "-h"]
     if !known.contains(args[0]) { return .None }
     if args[0] == "doctor" { return .Some(doctor()) }
     if args[0] == "mcp" && args.len() > 1 && red.is_project(full_path(args[1])) { return .Some(red.mcp.serve(full_path(args[1]))) }
@@ -63,7 +64,18 @@ priv fn command(args: Vec<str>) needs { std.sys.Env, std.sys.Fs, std.sys.Process
     }
     if !red.is_project(root) { fail red.Refused { why: "${root} is not a Red project. `red new` makes one." } }
     match verb {
-        "add" => {
+        "analyze" => {
+            let e = red.load(root)?.edit
+            let found = false
+            for m in e.media {
+                if args.len() > 2 && args[2] != "${m.id}" { continue }
+                found = true
+                say(std.json.encode<red.Analysis>(red.analyze(root, m)))
+            }
+            if !found && args.len() > 2 { fail red.Refused { why: "Unknown media id." } }
+        }
+        // The desktop queues analysis separately to keep the file picker available.
+        "add" | "ingest" => {
             let _ = need(args, 2, "which file")?
             // One file that cannot be used does not keep the others out.
             let bad = ""
@@ -71,6 +83,12 @@ priv fn command(args: Vec<str>) needs { std.sys.Env, std.sys.Fs, std.sys.Process
                 try {
                     let id = red.import_file(root, .You, full_path(args[i]))?
                     say("${id} ${red.file_name(args[i])}")
+                    if verb == "add" {
+                        let e = red.load(root)?.edit
+                        if e.find_media(id) is .Some(j) {
+                            for warning in red.analyze(root, e.media[j]).warnings { std.sys.Stdio.eprintln(warning) }
+                        }
+                    }
                 } catch { red.Refused { why } => bad.push(" ${why}") }
             }
             if !bad.is_empty() { fail red.Refused { why: bad.trim() } }

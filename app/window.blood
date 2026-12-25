@@ -33,6 +33,12 @@ pub enum Msg {
     Shape { choice: u64 }
     Closer { by: i64 }
     Tab { choice: u64 }
+    FindWords { text: str }
+    NextHit { back: bool }
+    WordPage { start: u64 }
+    PickWord { index: u64, revision: u64 }
+    ClearWords
+    RemoveWords { revision: u64 }
     AddFiles
     Use { media: u64 }
     /// Puts template `choice` of `Model.shelf` in at the playhead.
@@ -75,12 +81,15 @@ pub struct Model {
     hold: Option<Hold> = .None
     zoom: i64 = 1
     tab: u64 = 0
+    transcript: WordPanel = WordPanel {}
     /// How many of the newest notes are skipped, to read older ones.
     back: i64 = 0
     notice: str = ""
     /// What the agent is doing, or "" when it is not working.
     busy: str = ""
     adding: bool = false
+    analyzing: u64 = 0
+    incomplete: Vec<u64> = []
     percent: Option<i64> = .None
     exported: str = ""
     /// Where the person's templates are kept, and all there are.
@@ -102,10 +111,11 @@ pub fn Model.open(root: str, project: Project, talk: Talk, shelf_dir: str) -> Mo
 }
 
 /// Takes in what is on disk now, after a change by either side.
-pub fn Model.take(mut s: Model, move p: Project) {
+pub fn Model.take(mut s: Model, move p: Project) needs { std.sys.Fs } {
     if p.edit != s.project.edit { s.version += 1 }
     s.shown = p.edit.clone()
     s.project = move p
+    if s.tab == 3 { s.reload_words() }
     s.hold = .None
     if s.shown.find_clip(s.selected) is .None { s.selected = 0 }
     s.at = std.num.clamp<i64>(s.at, 0, std.num.max<i64>(s.shown.length() - 1, 0))
@@ -352,6 +362,24 @@ pub fn update(mut s: Model, move m: Msg, mut c: ui.Cmds<Msg>) needs { std.sys.Fs
             s.tab = choice
             s.doomed = ""
             if choice == 2 { s.reload_shelf() }
+            if choice == 3 { s.reload_words() }
+        }
+        .FindWords { text } => {
+            s.transcript.query = move text
+            s.transcript.search()
+        }
+        .NextHit { back } => s.transcript.next_hit(back)
+        .WordPage { start } => { if start < s.transcript.ws.len() { s.transcript.page = start } }
+        .PickWord { index, revision } => {
+            if revision != s.project.revision || index >= s.transcript.ws.len() { return }
+            s.playing = false
+            s.starting = false
+            s.at = s.transcript.ws[index].from
+            s.transcript.pick(index)
+        }
+        .ClearWords => s.transcript.clear_selection()
+        .RemoveWords { revision } => {
+            if revision == s.project.revision { s.remove_words() }
         }
         .AddFiles => s.wants.push(.PickFiles)
         .Use { media } => s.act("Added a clip to the end", [.Place { media }])
