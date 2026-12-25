@@ -251,6 +251,8 @@ pub struct Note {
     /// Lines drawn on the picture. Points are in ten-thousandths of its width and height.
     pub strokes: Vec<Stroke> = []
     pub done: bool = false
+    /// The stretch that was highlighted, as it was when this was written.
+    pub over: Option<Span> = .None
     /// The comment this answers, or 0.
     pub about: u64 = 0
 }

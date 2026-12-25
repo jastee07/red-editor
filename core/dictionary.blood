@@ -1,0 +1,856 @@
+/// The words of editing, in plain language. The window shows them, the agent is taught the same list,
+/// and speech recognition is told to expect them. What Red can do is said here and nowhere else.
+namespace red
+
+@derive(Copy, Eq, Show)
+pub enum Topic { Cuts, Camera, Colour, Sound, Text, Story }
+
+pub const TOPICS: [Topic; 6] = [.Cuts, .Camera, .Colour, .Sound, .Text, .Story]
+
+pub fn Topic.name(t: Topic) -> str {
+    match t {
+        .Cuts => "Cuts"
+        .Camera => "Camera"
+        .Colour => "Colour"
+        .Sound => "Sound"
+        .Text => "Text"
+        .Story => "Story"
+    }
+}
+
+/// Whether Red can do it. `Nearly` and `No` say what comes closest in [[red.Term]] `instead`.
+@derive(Copy, Eq, Show)
+pub enum Able { Yes, Nearly, No }
+
+/// One entry. Everything but `how` is read by the person.
+@derive(Eq, Show)
+pub struct Term {
+    pub word: str
+    pub topic: Topic
+    /// One sentence on what it is.
+    pub what: str
+    pub when: str
+    /// How it looks or sounds.
+    pub like: str
+    /// A request that works as it is, best with part of the timeline highlighted.
+    pub ask: str
+    /// For the agent: how it is done here.
+    pub how: str
+    /// Other names, and what people say when they do not know the word.
+    pub also: Vec<str> = []
+    /// What speech recognition writes when it does not know the word.
+    pub misheard: Vec<str> = []
+    pub able: Able = .Yes
+    pub instead: str = ""
+}
+
+/// Every word, topic by topic, the most useful first.
+pub fn dictionary() -> Vec<Term> {
+    let out: Vec<Term> = []
+    for part in [cut_words(), camera_words(), colour_words(), sound_words(), text_words(), story_words()] { for t in part { out.push(t.clone()) } }
+    out
+}
+
+priv fn cut_words() -> Vec<Term> {
+    [
+        Term {
+            word: "Jump cut", topic: .Cuts
+            what: "A piece is taken out of the middle of one shot, so the picture skips forward."
+            when: "To lose a pause, a mistake or a slow bit while someone talks."
+            like: "The person stays in the same place but jumps slightly. It feels quick and lively."
+            ask: "Add a jump cut here"
+            how: "find the pause, repeat or weak words inside the stretch (`transcript`, `filmstrip`) and `cut` that piece out, never inside a word. If nothing in it stands out, or it is under 2 seconds, cut the middle third. Keep the start and end of the stretch"
+            also: ["skip the boring bit", "skip ahead", "cut out the middle", "jump forward", "remove the slow part"]
+            misheard: ["jumpcut", "jump cat", "jump kit", "jump cart", "junk cut"]
+        }
+        Term {
+            word: "Hard cut", topic: .Cuts
+            what: "One shot ends and the next starts at once, with nothing in between."
+            when: "Almost always. It is the normal way to go from one shot to the next."
+            like: "You hardly notice it."
+            ask: "Make this a hard cut"
+            how: "set crossfade, fade_in and fade_out to 0 where the two clips meet"
+            also: ["straight cut", "plain cut", "simple cut", "no transition", "remove the transition"]
+            misheard: ["heart cut", "hardcut", "hard cart"]
+        }
+        Term {
+            word: "J-cut", topic: .Cuts
+            what: "You hear the next shot before you see it."
+            when: "To lead people into a new place or speaker without a bump."
+            like: "The next voice starts while the old picture is still up."
+            ask: "Make this a J-cut"
+            how: "`detach_sound` on the second clip, then start its sound 0.5 to 1 second before its picture. If the clip's sound begins at the start of its file there is nothing earlier to use: say so"
+            also: ["sound first", "hear the next clip early", "audio comes in early", "sound before picture"]
+            misheard: ["jay cut", "j cut", "jaycut", "jcut", "jade cut", "jake cut"]
+        }
+        Term {
+            word: "L-cut", topic: .Cuts
+            what: "The picture changes, but the sound of the last shot carries on."
+            when: "To show what someone is talking about, or a listener's face."
+            like: "You see something new while the same voice keeps talking."
+            ask: "Make this an L-cut"
+            how: "`detach_sound` on the first clip, then let its sound run 0.5 to 1 second on under the next picture"
+            also: ["keep the sound going", "voice carries on", "audio runs over", "sound continues over the next clip"]
+            misheard: ["el cut", "l cut", "elcut", "lcut", "elk cut", "ell cut", "health cut"]
+        }
+        Term {
+            word: "Cutaway", topic: .Cuts
+            what: "A short look at something else, then back to the main shot."
+            when: "To show what is being talked about, or to hide a cut."
+            like: "The voice goes on while the picture leaves and comes back."
+            ask: "Put a cutaway over this"
+            how: "`place` 2 to 4 seconds of fitting footage on the B-roll track with volume 0. Look through the files for something that fits first"
+            also: ["show something else", "hide the cut", "cover the cut", "cover this up"]
+            misheard: ["cut a way", "cutter way", "cataway"]
+        }
+        Term {
+            word: "Match cut", topic: .Cuts
+            what: "A cut between two shots where a shape or movement lines up."
+            when: "To link two places or times in a clever way."
+            like: "A round plate becomes a round clock in the same spot."
+            ask: "Find two shots for a match cut here"
+            how: "look at both files with `filmstrip`, cut where shape or movement agrees, and line them up with scale, x, y or focus. It needs shots that fit: if there are none, say so"
+            also: ["line up the shapes", "same shape in both shots", "matching movement"]
+            misheard: ["match cat", "matchcut", "mash cut", "match cart"]
+        }
+        Term {
+            word: "Cut to the beat", topic: .Cuts
+            what: "The shots change in time with the music."
+            when: "In reels, travel and product videos with a strong song."
+            like: "Every change of picture lands on a drum hit."
+            ask: "Cut these clips to the beat"
+            how: "`beats` on the song, then put the cuts on every second or fourth beat"
+            also: ["beat cut", "beat sync", "sync to music", "in time with the music", "match the music"]
+            misheard: ["cut to the beet", "cut to the bead", "to the beet>to the beat"]
+        }
+        Term {
+            word: "Crossfade", topic: .Cuts
+            what: "One shot melts into the next."
+            when: "To show that time passed or the place changed."
+            like: "For a moment you see both pictures, one through the other."
+            ask: "Add a crossfade here"
+            how: "`set` crossfade 0.3 to 1 on the clip that comes second"
+            also: ["dissolve", "cross dissolve", "blend the clips", "melt together", "smooth transition", "soft transition"]
+            misheard: ["cross fade", "cross-fade", "cross fate", "crust fade"]
+        }
+        Term {
+            word: "Fade", topic: .Cuts
+            what: "The picture and sound come up from black, or sink into it."
+            when: "At the very start or the very end."
+            like: "Like lights slowly coming on or going out."
+            ask: "Fade this out at the end"
+            how: "fade_in or fade_out in seconds on the clip, usually 0.5 to 1.5"
+            also: ["fade in", "fade out", "fade to black", "fade from black", "end softly", "slowly disappear"]
+            misheard: ["feed to black>fade to black", "fade too black>fade to black", "fate to black>fade to black", "feed out>fade out"]
+        }
+        Term {
+            word: "Dip to black", topic: .Cuts
+            what: "The screen goes black for a moment between two shots."
+            when: "To close one part of the video before the next begins."
+            like: "A slow blink."
+            ask: "Dip to black between these two clips"
+            how: "fade_out about 0.3 on the first clip and fade_in about 0.3 on the second. Other pictures under them must not show through"
+            also: ["black between clips", "blink", "chapter break", "pause between parts"]
+            misheard: ["dip the black", "deep to black", "dept to black", "dipped to black"]
+        }
+        Term {
+            word: "Split", topic: .Cuts
+            what: "One clip is cut into two, without removing anything."
+            when: "To change only one half, or to take a piece out."
+            like: "Nothing looks different until you change one of the halves."
+            ask: "Split this clip at both ends of the highlight"
+            how: "`split`, with the time"
+            also: ["blade", "razor", "cut in two", "divide the clip", "chop"]
+        }
+        Term {
+            word: "Trim", topic: .Cuts
+            what: "The start or end of a clip is made shorter or longer."
+            when: "When a shot starts too early or drags on."
+            like: "The same shot, with less of it."
+            ask: "Trim the slow start off this"
+            how: "`trim` with new edges. On the main track use ripple so no gap is left"
+            also: ["shorten", "make it shorter", "cut the start", "cut the end", "too long", "drags on"]
+        }
+        Term {
+            word: "Ripple delete", topic: .Cuts
+            what: "A piece is removed and everything after it moves up to close the gap."
+            when: "Whenever you take something out of the main video."
+            like: "No black hole is left behind."
+            ask: "Take this part out and close the gap"
+            how: "`cut` for a stretch of the whole video, or `remove` with ripple for one clip"
+            also: ["close the gap", "delete this part", "take this out", "get rid of this", "cut this out"]
+            misheard: ["ripple delite", "riple delete", "ripple the lead"]
+        }
+        Term {
+            word: "Wipe", topic: .Cuts
+            what: "The next shot slides across and pushes the old one away."
+            when: "For a playful or old film feeling."
+            like: "A line moves over the screen with the new picture behind it."
+            ask: "Add a crossfade here"
+            how: "not possible: nor are slides, spins, whip pans or white flashes. Offer a crossfade, a dip to black or a hard cut"
+            also: ["slide transition", "swipe", "whip pan", "spin transition", "fancy transition", "glitch transition"]
+            able: .No, instead: "A crossfade or a dip to black does the same job more quietly."
+        }
+    ]
+}
+
+priv fn camera_words() -> Vec<Term> {
+    [
+        Term {
+            word: "Punch in", topic: .Camera
+            what: "The picture suddenly gets closer, at a cut."
+            when: "To stress a point, or to hide a jump cut in one shot."
+            like: "The same shot, but nearer from one moment to the next."
+            ask: "Punch in here"
+            how: "`split` at both ends of the stretch and `set` scale 115 to 130 on the middle piece, with focus_x and focus_y on the face"
+            also: ["zoom in fast", "get closer", "closer crop", "snap zoom", "quick zoom", "zoom on the face"]
+            misheard: ["punch and here>punch in here", "punch and on>punch in on", "punch-in", "punch inn", "lunch in", "bunch in"]
+        }
+        Term {
+            word: "Slow zoom", topic: .Camera
+            what: "The picture creeps closer over the length of a shot."
+            when: "On photos and still shots, or when something serious is said."
+            like: "So slow you feel it more than you see it."
+            ask: "Slow zoom on this"
+            how: "`split` at the ends of the stretch if needed, then `set` zoom_from 100, zoom_to 108 to 120 and the focus. Turn the numbers round to pull out"
+            also: ["push in", "ken burns", "zoom in slowly", "pull out", "zoom out", "make the photo move", "creep in"]
+            misheard: ["can burns>Ken Burns", "ken burn>Ken Burns", "kent burns>Ken Burns", "slow zune", "slow zoo"]
+        }
+        Term {
+            word: "Pan", topic: .Camera
+            what: "The view moves sideways across the picture."
+            when: "To go from one thing to another in the same shot, or across a wide photo."
+            like: "Like slowly turning your head."
+            ask: "Pan from left to right on this"
+            how: "`set` scale 130 or more and `follow` with a point on each side. A moving crop, not a real camera"
+            also: ["move across", "move sideways", "look from left to right", "scroll across the picture"]
+            misheard: ["pen from left>pan from left", "pam from left>pan from left", "pen from right>pan from right"]
+        }
+        Term {
+            word: "Reframe", topic: .Camera
+            what: "You choose which part of the picture stays when the shape changes."
+            when: "To turn a wide video into a tall reel and keep the person in it."
+            like: "The crop follows the person around."
+            ask: "Keep me in the middle of the frame here"
+            how: "find the person with `filmstrip`, then focus_x for a still subject or `follow` with 2 or 3 points for a moving one"
+            also: ["keep me in frame", "follow me", "cut off at the side", "auto reframe", "crop to vertical", "centre me"]
+            misheard: ["re frame", "re-frame"]
+        }
+        Term {
+            word: "Establishing shot", topic: .Camera
+            what: "A wide shot at the start that shows where we are."
+            when: "At the beginning of a new place or part."
+            like: "The outside of the café before you see the table."
+            ask: "Start this part with a wide shot of the place"
+            how: "choose the widest fitting shot from the files and `place` 2 to 3 seconds of it with insert. It has to be filmed already"
+            also: ["wide shot", "show where we are", "show the place", "opening shot"]
+            misheard: ["establish shot", "establishing shop", "a stablishing shot"]
+        }
+        Term {
+            word: "Picture in picture", topic: .Camera
+            what: "A small picture sits in the corner of a big one."
+            when: "To show your face over a screen recording, or a reaction."
+            like: "A little window on top of the video."
+            ask: "Show the other clip small in the corner here"
+            how: "`place` on a track above, scale about 30, x and y near a corner such as 82 and 20"
+            also: ["pip", "small video in the corner", "face in the corner", "video on top of video", "split screen"]
+            misheard: ["picture and picture", "picture-in-picture"]
+        }
+        Term {
+            word: "Stabilise", topic: .Camera
+            what: "The shake is taken out of a shot held by hand."
+            when: "When you walked while filming."
+            like: "As if the camera was on rails. The edges are cropped a little."
+            ask: "This is shaky, make it steady"
+            how: "`steady` with the clip. The whole clip is steadied; the original file is kept"
+            also: ["shaky", "wobbly", "steady", "stabilize", "smooth the camera", "bumpy"]
+            misheard: ["stable eyes"]
+        }
+        Term {
+            word: "Slow motion", topic: .Camera
+            what: "The shot plays slower than it happened."
+            when: "For a pretty or exciting moment, such as a pour or a jump."
+            like: "Everything floats. Below half speed it can look jerky."
+            ask: "Play this in slow motion"
+            how: "`split` at the ends of the stretch and `set` speed 50 on it, sound volume 0 if it is not needed. The clip gets longer, so make room first: move later clips, or place the slow part with insert"
+            also: ["slow mo", "slow it down", "slower", "half speed", "speed up", "time lapse", "fast forward"]
+            misheard: ["slo mo", "slow mow", "slomo", "slow-mo", "slow emotion"]
+        }
+        Term {
+            word: "Speed ramp", topic: .Camera
+            what: "A shot changes speed while it plays, from fast to slow or back."
+            when: "To rush through the dull part and land on the good moment."
+            like: "Whoosh, then almost still."
+            ask: "Speed up into the best moment of this, then slow down"
+            how: "only in steps: `split` into 3 to 5 pieces and `set` speed on each, such as 200, 150, 100, 50. Say that it goes in steps"
+            also: ["fast then slow", "speed change", "ramp the speed", "velocity edit"]
+            misheard: ["speed wrap", "speed ram", "speed lamp", "speedramp"]
+            able: .Nearly, instead: "Red changes speed in a few steps, not in one smooth curve."
+        }
+        Term {
+            word: "Freeze frame", topic: .Camera
+            what: "The picture stops for a moment, like a photo."
+            when: "To introduce someone, or point at a detail."
+            like: "Everything stands still while the words go on."
+            ask: "Freeze the picture here for two seconds"
+            how: "`save_cover` at that moment, `import_media` with the path it gives, then `place` that picture with insert for the time wanted. Titles on show are frozen too, so hide them first if there are any"
+            also: ["pause the picture", "stop the picture", "hold the frame", "still frame", "freeze it"]
+            misheard: ["frees frame", "free frame", "freezeframe"]
+        }
+        Term {
+            word: "Blurred background", topic: .Camera
+            what: "Empty space beside the picture is filled with a blurry copy of it."
+            when: "When a tall video goes in a wide frame, or a wide one in a reel."
+            like: "Soft colours at the sides instead of black bars."
+            ask: "Fill the black bars here with a blurred background"
+            how: "`set` fit blur on the clip. Blurring only what is behind a person is not possible"
+            also: ["black bars", "fill the sides", "blurry sides", "empty space at the sides", "letterbox"]
+            misheard: ["blurred back ground", "blood background"]
+        }
+    ]
+}
+
+priv fn colour_words() -> Vec<Term> {
+    [
+        Term {
+            word: "Exposure", topic: .Colour
+            what: "How bright or dark the whole picture is."
+            when: "When a shot is too dark or too bright."
+            like: "Turned up, a gloomy room looks like daytime."
+            ask: "This is too dark, fix the exposure"
+            how: "`set` brightness; 100 is as shot, and steps of 5 to 20 are enough. `fix_color` finds a good value by measuring"
+            also: ["brightness", "too dark", "too bright", "brighter", "darker", "gloomy", "cannot see anything"]
+            misheard: ["exposer", "expose sure"]
+        }
+        Term {
+            word: "Contrast", topic: .Colour
+            what: "How far apart the light and dark parts are."
+            when: "When a picture looks flat and grey, or too harsh."
+            like: "More is punchy. Less is soft."
+            ask: "Give this a bit more contrast"
+            how: "`set` contrast; 100 is as shot, 110 to 120 is clearly more"
+            also: ["flat", "washed out", "more punch", "make it pop", "dull", "grey", "harsh", "hazy"]
+            misheard: ["con trust"]
+        }
+        Term {
+            word: "White balance", topic: .Colour
+            what: "Making white things look white, whatever the light was."
+            when: "When everything looks orange indoors or blue in the shade."
+            like: "A white cup turns from yellow to white."
+            ask: "Fix the white balance here"
+            how: "`fix_color` measures and sets it; by hand it is warmth and tint together"
+            also: ["too orange", "too yellow", "too blue", "too green", "colours look wrong", "colour cast", "skin looks orange"]
+            misheard: ["wide balance", "white ballots", "wipe balance"]
+        }
+        Term {
+            word: "Warmth", topic: .Colour
+            what: "How orange or how blue the picture is."
+            when: "Warmer feels cosy and sunny. Cooler feels calm or cold."
+            like: "Warm is candle light. Cool is a cloudy day."
+            ask: "Make this warmer"
+            how: "`set` warmth, over 0 to orange and under 0 to blue; 10 to 25 is enough"
+            also: ["temperature", "warmer", "cooler", "cosy", "sunny", "cold", "golden", "too orange", "too blue"]
+            misheard: ["warm earth", "worm earth"]
+        }
+        Term {
+            word: "Tint", topic: .Colour
+            what: "How green or how pink the picture is."
+            when: "When skin looks sick and green under office lights."
+            like: "A small push to pink makes faces look healthy."
+            ask: "Take the green tint out of this"
+            how: "`set` tint, over 0 to pink and under 0 to green; 5 to 15 is enough"
+            also: ["too green", "too pink", "greenish", "magenta", "face looks green", "sick looking"]
+            misheard: ["green tent>green tint", "pink tent>pink tint"]
+        }
+        Term {
+            word: "Saturation", topic: .Colour
+            what: "How strong the colours are."
+            when: "To make food and landscapes richer, or calm loud colours."
+            like: "Up is a bowl of sweets. Down is an old photo."
+            ask: "Make the colours stronger here"
+            how: "`set` saturation; 100 is as shot, 110 to 125 is richer, 0 has no colour"
+            also: ["vivid", "vibrance", "vibrant", "colourful", "stronger colours", "too colourful", "faded", "pale"]
+            misheard: ["satur ation"]
+        }
+        Term {
+            word: "Highlights", topic: .Colour
+            what: "The brightest parts of the picture."
+            when: "When a window or the sky is glaring white."
+            like: "Turned down, the clouds come back."
+            ask: "Calm the bright window in this"
+            how: "`set` highlights, under 0 to calm them. What was filmed pure white stays white"
+            also: ["bright window", "sky is white", "blown out", "glare", "bright parts", "too shiny"]
+            misheard: ["high lights"]
+        }
+        Term {
+            word: "Shadows", topic: .Colour
+            what: "The darkest parts of the picture."
+            when: "When a face or a corner is lost in the dark."
+            like: "Turned up, you can see into the dark parts."
+            ask: "Brighten the shadows here"
+            how: "`set` shadows, over 0 to open them up; 15 to 40"
+            also: ["dark parts", "face in the dark", "backlit", "cannot see my face", "dark corners"]
+        }
+        Term {
+            word: "Colour correction", topic: .Colour
+            what: "Repairing a shot so it looks natural."
+            when: "First, before you choose a mood."
+            like: "It looks the way your eyes saw it."
+            ask: "Correct the colours here"
+            how: "`fix_color` on the clips. A file is best corrected as a whole, unless they pointed at one part"
+            also: ["fix the colour", "fix the colors", "looks bad", "look natural", "color correction", "colour fix"]
+            misheard: ["collar correction", "colour connection", "color connection"]
+        }
+        Term {
+            word: "Grade", topic: .Colour
+            what: "Giving the whole video one mood with colour."
+            when: "Last, when the shots already look natural."
+            like: "Warm and bright, or dark and moody."
+            ask: "Give this a warm, bright grade"
+            how: "correct first, then `set` the same few colour values on every clip meant. Warm and bright, moody, black and white are in the finishing notes"
+            also: ["colour grade", "color grading", "mood", "cinematic", "film look", "filter", "moody", "aesthetic"]
+            misheard: ["grayed", "color great", "colour great", "color grate", "color greeting"]
+        }
+        Term {
+            word: "Match the shots", topic: .Colour
+            what: "Making two shots look as if they were filmed together."
+            when: "When clips from two cameras or two rooms sit side by side."
+            like: "You stop noticing the cut between them."
+            ask: "Make this look like the clip before it"
+            how: "`fix_color` with `like` set to the good clip"
+            also: ["shot matching", "colour match", "look the same", "different cameras", "clips look different"]
+            misheard: ["match the shorts"]
+        }
+        Term {
+            word: "Black and white", topic: .Colour
+            what: "All the colour is taken out."
+            when: "For memories, serious moments or a joke."
+            like: "An old photo."
+            ask: "Make this black and white"
+            how: "`set` saturation 0 and contrast about 110"
+            also: ["no colour", "monochrome", "greyscale", "old photo", "old film", "flashback"]
+        }
+        Term {
+            word: "LUT", topic: .Colour
+            what: "A ready-made colour look, saved in a file."
+            when: "People share them to copy the look of a film."
+            like: "A filter on your phone."
+            ask: "Give this a warm, bright grade"
+            how: "not possible: a .cube file cannot be loaded. Offer a grade made with the colour settings"
+            also: ["lookup table", "colour preset", "cube file", "film preset"]
+            misheard: ["lutz", "l u t"]
+            able: .No, instead: "Red cannot load these files. Describe the look you like and your editor sets the colours."
+        }
+    ]
+}
+
+priv fn sound_words() -> Vec<Term> {
+    [
+        Term {
+            word: "Ducking", topic: .Sound
+            what: "The music gets quieter while someone talks."
+            when: "Whenever there is music under a voice."
+            like: "The song steps back for the voice, then comes up again."
+            ask: "The music is too loud under my voice here"
+            how: "clips on a music track duck by themselves. Check with `look` that the song is on one (`set_track` music true). Lower its volume if it is still too loud; for one stretch only, split the song there"
+            also: ["music too loud", "cannot hear the voice", "lower the music when I talk", "music under the voice", "background music"]
+            misheard: ["docking", "duckling", "ducting", "ducing"]
+        }
+        Term {
+            word: "Noise reduction", topic: .Sound
+            what: "Steady background noise is taken out."
+            when: "When you hear a fan, a fridge, traffic or hiss."
+            like: "The hum behind the voice is gone."
+            ask: "Take the background noise out of this"
+            how: "`fix_sound` on the clips, or `clean` by hand; over 60 can make a voice sound hollow. It takes out steady noise, not a dog or a door"
+            also: ["denoise", "hiss", "hum", "background noise", "fan noise", "wind", "buzzing", "noisy"]
+            misheard: ["noise production", "nose reduction", "noise deduction"]
+        }
+        Term {
+            word: "Room tone", topic: .Sound
+            what: "The quiet sound of a room when nobody speaks."
+            when: "To fill a gap, so the sound does not drop to nothing."
+            like: "Silence that still sounds like a place."
+            ask: "Fill the silent gap here with room tone"
+            how: "find a quiet second of the same recording between words and `place` it on a sound track under the gap. It needs at least a second of quiet in the footage"
+            also: ["silence sounds odd", "sound drops out", "dead silence", "fill the gap", "ambience", "atmosphere"]
+            misheard: ["room town", "rome tone", "room zone", "rum tone", "room tome"]
+        }
+        Term {
+            word: "Levels", topic: .Sound
+            what: "How loud each sound is."
+            when: "When one person is quiet and the next one shouts."
+            like: "Every voice is easy to hear without touching the volume."
+            ask: "Make this as loud as the rest"
+            how: "`fix_sound` brings voices to one level; `set` volume for taste. Exports are set to the loudness of YouTube and Instagram by themselves"
+            also: ["volume", "too quiet", "too loud", "louder", "quieter", "loudness", "normalise", "mute"]
+        }
+        Term {
+            word: "EQ", topic: .Sound
+            what: "Turning the low or high parts of a sound up or down."
+            when: "When a voice is boomy, thin or muffled."
+            like: "Less bass clears the boom. More treble makes words crisp."
+            ask: "My voice sounds muffled here, make it clearer"
+            how: "`set` bass and treble in decibels, or `voice` for speech. Only these; there is no full equaliser"
+            also: ["equaliser", "equalizer", "bass", "treble", "muffled", "boomy", "thin voice", "tinny", "clearer voice"]
+            misheard: ["e q", "eek you", "ee cue", "e queue"]
+        }
+        Term {
+            word: "Compression", topic: .Sound
+            what: "Loud and quiet words are brought closer together."
+            when: "When you have to turn the volume up and down to follow someone."
+            like: "An even voice, like on the radio."
+            ask: "Even out my voice here"
+            how: "`set` voice 40 to 70, or `fix_sound`. This is about sound, not file size"
+            also: ["even out the voice", "some words too quiet", "radio voice", "even volume", "podcast voice"]
+            misheard: ["compressions", "come pression"]
+        }
+        Term {
+            word: "Sound effect", topic: .Sound
+            what: "A short sound that goes with something on screen."
+            when: "A whoosh on a title, a pop on a cut, a laugh."
+            like: "It makes a small moment feel bigger."
+            ask: "Put the sound effect I added here"
+            how: "`place` a sound file from the project on a sound track at the exact moment. Red has no sounds of its own: without a file, ask them to add one"
+            also: ["sfx", "whoosh", "pop sound", "ding", "swoosh", "sound fx"]
+            misheard: ["sound affect", "sound defect"]
+            able: .Nearly, instead: "Red has no sounds of its own. Add a sound file first, then say where it goes."
+        }
+        Term {
+            word: "Voice-over", topic: .Sound
+            what: "Someone talks over the pictures without being seen."
+            when: "To explain what we see, or tell the story after filming."
+            like: "A narrator."
+            ask: "Put my recording under these shots as a voice-over"
+            how: "`place` the recording on a sound track that is not music, turn the shots' own sound down, and cut the pictures to what is said"
+            also: ["narration", "narrator", "talk over it", "voice on top", "commentary"]
+            misheard: ["voice over", "voiceover", "boys over"]
+        }
+    ]
+}
+
+priv fn text_words() -> Vec<Term> {
+    [
+        Term {
+            word: "Title", topic: .Text
+            what: "Large words on the screen."
+            when: "To name the video or a new part of it."
+            like: "A few big words in the middle."
+            ask: "Put a title here that says what this part is about"
+            how: "`text` with look title, seven words at most, long enough to read twice"
+            also: ["heading", "big text", "words on screen", "add text", "chapter title", "headline"]
+        }
+        Term {
+            word: "Lower third", topic: .Text
+            what: "A small name or fact near the bottom of the screen."
+            when: "When someone speaks for the first time, or to name a place."
+            like: "\"Ana, baker\" in a dark box, low on the screen."
+            ask: "Add a lower third with my name here"
+            how: "`text` with look label, 3 to 5 seconds. Use the name they gave; ask if you do not know it"
+            also: ["name tag", "name on screen", "who is talking", "label", "show my name", "name at the bottom"]
+            misheard: ["lower 3rd", "lower bird", "lower thirst"]
+        }
+        Term {
+            word: "Captions", topic: .Text
+            what: "The spoken words, written on the screen as they are said."
+            when: "Always in reels: many people watch without sound."
+            like: "A few words at a time, in step with the voice."
+            ask: "Add captions to this"
+            how: "`captions` writes them for the whole video. For one stretch only, read `transcript` with words and add each as `text` with look caption"
+            also: ["subtitles", "subs", "write what I say", "words as I talk", "closed captions"]
+            misheard: ["captains", "cap shuns"]
+        }
+        Term {
+            word: "Safe zone", topic: .Text
+            what: "The part of a reel that the app's buttons do not cover."
+            when: "Whenever you put words on a reel, Short or TikTok."
+            like: "Words sit above the like button and the description."
+            ask: "Move this text into the safe zone"
+            how: "in `vertical`, keep words between 12 and 78 percent of the height (`set` y) and off the right edge"
+            also: ["text is covered", "behind the buttons", "text cut off", "safe area", "safe margins"]
+            misheard: ["save zone", "say zone"]
+        }
+        Term {
+            word: "Animated text", topic: .Text
+            what: "Words that move, bounce or type themselves."
+            when: "For energy in reels."
+            like: "Each word pops up as it is said."
+            ask: "Show the words here one at a time as I say them"
+            how: "words can fade and change one by one, not move or bounce. Captions with words_per_caption 1 or 2 come closest"
+            also: ["kinetic text", "kinetic typography", "bouncing words", "typewriter", "pop up text", "karaoke captions", "moving text"]
+            misheard: ["kinetic tax>kinetic text"]
+            able: .Nearly, instead: "In Red words can fade or change one by one, but not move or bounce."
+        }
+    ]
+}
+
+priv fn story_words() -> Vec<Term> {
+    [
+        Term {
+            word: "Hook", topic: .Story
+            what: "The first three seconds, which make people stay."
+            when: "At the start of every video, most of all in reels."
+            like: "The best moment, a promise or a surprising line, right away."
+            ask: "Make a stronger hook for the start"
+            how: "open on the best moment or a clear promise and cut the greeting. `text` with look hook adds the promise in words"
+            also: ["grab attention", "strong start", "first three seconds", "people click away", "boring start", "start is slow"]
+        }
+        Term {
+            word: "Pacing", topic: .Story
+            what: "How fast or slow the video feels."
+            when: "When people get bored, or cannot keep up."
+            like: "Short shots feel fast. Long shots feel calm."
+            ask: "Speed up the pacing here"
+            how: "shorten shots and pauses, or give them room. In a reel change something every 2 to 4 seconds, in a YouTube video every 5 to 15"
+            also: ["rhythm", "too slow", "drags", "boring", "faster", "keep it moving", "slow the pace down", "tempo"]
+            misheard: ["paysing", "pay sing"]
+        }
+        Term {
+            word: "B-roll", topic: .Story
+            what: "Extra shots that go over the main one."
+            when: "While someone talks about a thing you can show."
+            like: "Hands kneading dough while the baker explains."
+            ask: "Put b-roll over this"
+            how: "`place` fitting footage on the B-roll track above the talking, volume 0, 2 to 5 seconds a shot. Look through the files first"
+            also: ["extra footage", "other shots", "show what I am talking about", "detail shots", "cover footage"]
+            misheard: ["be roll", "bee roll", "b roll", "b-rol", "beer roll", "b rule", "be role", "b role", "bee role", "broll"]
+        }
+        Term {
+            word: "A-roll", topic: .Story
+            what: "The main footage that carries the story, usually someone talking."
+            when: "Cut this first. Everything else goes on top."
+            like: "You, talking to the camera."
+            ask: "Make a first cut from the talking parts"
+            how: "the clips on the main track"
+            also: ["main footage", "talking head", "main camera", "talking to camera"]
+            misheard: ["ay roll", "eh roll", "hey roll", "a-role"]
+        }
+        Term {
+            word: "Montage", topic: .Story
+            what: "Many short shots in a row, usually with music."
+            when: "To show a lot of time or work in a few seconds."
+            like: "Mix, knead, wait, bake, done, in ten seconds."
+            ask: "Turn this into a quick montage with music"
+            how: "1 to 2 second shots back to back, sound off, over a song. Use `beats` when there is one"
+            also: ["quick shots", "highlights reel", "best bits", "compilation", "sum it up quickly"]
+            misheard: ["mon tash", "montauge", "mont age", "montaj", "mount age"]
+        }
+        Term {
+            word: "Filler words", topic: .Story
+            what: "Ums, uhs and other sounds people make while they think."
+            when: "Take most of them out. Leave a few so it sounds real."
+            like: "The same person, just surer of what they say."
+            ask: "Take the ums out of this"
+            how: "`tighten` with fillers, and `from` and `to` when it is about one stretch"
+            also: ["ums", "uhs", "um and uh", "stuttering", "hesitation", "like and you know"]
+            misheard: ["feeler words", "filla words"]
+        }
+        Term {
+            word: "Dead air", topic: .Story
+            what: "A pause where nothing happens."
+            when: "Cut it, unless the pause is there on purpose."
+            like: "You start to wonder if the video stopped."
+            ask: "Take the pauses out of this"
+            how: "`tighten`, with `from` and `to` when it is about one stretch"
+            also: ["pauses", "silence", "gaps", "awkward silence", "nothing happens", "long pause", "waiting"]
+            misheard: ["dead hair", "debt air", "dead heir"]
+        }
+        Term {
+            word: "Cold open", topic: .Story
+            what: "The video starts in the middle of the action, before any title."
+            when: "When your best moment comes late."
+            like: "The cake falls. Then the title. Then how it began."
+            ask: "Start the video with this moment as a cold open"
+            how: "`place` a copy of the moment at the start with insert, 3 to 8 seconds, then the title"
+            also: ["start with the best part", "teaser", "start in the middle", "preview at the start"]
+            misheard: ["called open", "code open", "gold open"]
+        }
+        Term {
+            word: "Call to action", topic: .Story
+            what: "You tell people what to do next."
+            when: "Near the end, or right after something useful."
+            like: "\"Follow for part two.\""
+            ask: "Add a call to action here"
+            how: "`text` with look hook or label, one short request. A button that can be clicked is made on YouTube, not here"
+            also: ["cta", "subscribe", "ask them to follow", "end screen", "like and subscribe"]
+            misheard: ["call the action", "cold action", "called to action"]
+        }
+    ]
+}
+
+/// Lower case letters and digits, with one space around every word: " jump cut here ".
+pub fn plain_words(text: str) -> str {
+    let out = " "
+    for c in std.text.lower(text).chars() {
+        // An apostrophe is part of its word.
+        if c == '\'' || c == '’' { continue }
+        let keep = c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c > 127
+        if keep { out.push_char(c) } else if !out.ends_with(" ") { out.push(" ") }
+    }
+    if !out.ends_with(" ") { out.push(" ") }
+    out
+}
+
+const EMPTY_WORDS: str = " a an the it this that these those to too my me i im is are be make add put here there on in of and or do dont want please some can could you your for with at so more bit part thing things video clip how what "
+
+/// The words of a question that say something.
+priv fn telling(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for w in plain_words(text).split(" ") { if !w.is_empty() && !EMPTY_WORDS.contains(" ${w} ") { out.push(w.clone()) } }
+    out
+}
+
+/// The same word, or one that starts with the other: "warm" and "warmer".
+priv fn akin(a: str, b: str) -> bool {
+    a == b || a.len > 3 && b.starts_with(a) || b.len > 3 && a.starts_with(b)
+}
+
+/// How well `t` answers a question, from 0.
+priv fn Term.fits(t: Term, question: str) -> i64 {
+    let whole = plain_words(question)
+    if whole.trim().is_empty() { return 0 }
+    let own = plain_words(t.word)
+    let close = own.replace(" ", "")
+    let asked = whole.replace(" ", "")
+    if close == asked { return 1000 }
+    let best: i64 = 0
+    if whole.contains(own) { best = 400 } else if asked.len > 1 && close.starts_with(asked) { best = 350 }
+    let want = telling(question)
+    for heard in t.misheard { if plain_words(wrong_and_right(t, heard).0) == whole { best = std.num.max<i64>(best, 380) } }
+    let names = t.also.clone()
+    names.push(t.word.clone())
+    for name in names {
+        if plain_words(name) == whole { best = std.num.max<i64>(best, 500); continue }
+        let has = telling(name)
+        if has.is_empty() || want.is_empty() { continue }
+        let met: i64 = 0
+        for w in want { if has.find_index({ h => akin(w, h) }) is .Some(_) { met += 1 } }
+        // A phrase counts by how much of it was said, and how much of what was said is in it.
+        let more = std.num.max<i64>(want.len().to_i64(), 1) + std.num.max<i64>(has.len().to_i64(), 1)
+        best = std.num.max<i64>(best, met * 2 * 200 / more)
+    }
+    let about = plain_words("${t.what} ${t.when} ${t.like}")
+    for w in want { if about.contains(" ${w}") { best += 12 } }
+    best
+}
+
+/// The entries that answer `question`, best first. An empty question gives every word.
+pub fn look_up(all: Vec<Term>, question: str) -> Vec<Term> {
+    if question.trim().is_empty() { return all.clone() }
+    let found: Vec<(i64, u64)> = []
+    let top: i64 = 0
+    for i in 0..all.len() {
+        let n = all[i].fits(question)
+        top = std.num.max<i64>(top, n)
+        if n > 0 { found.push((n, i)) }
+    }
+    // Weak matches are only worth showing when there is nothing better.
+    found.sort_by({ a, b => if a.0 == b.0 { a.1.cmp(b.1) } else { b.0.cmp(a.0) } })
+    let out: Vec<Term> = []
+    for (n, i) in found { if n * 4 >= top && out.len() < 12 { out.push(all[i].clone()) } }
+    out
+}
+
+pub fn find_term(all: Vec<Term>, word: str) -> Option<u64> {
+    let want = plain_words(word)
+    all.find_index({ t => plain_words(t.word) == want })
+}
+
+/// The entries whose word is used in `text`, in the order they come, at most `most`.
+pub fn terms_in(all: Vec<Term>, text: str, most: u64) -> Vec<u64> {
+    let said = plain_words(text)
+    let at: Vec<(u64, u64)> = []
+    for i in 0..all.len() {
+        let own = plain_words(all[i].word)
+        if (try said.find(own)) is .Ok(k) { at.push((k, i)) }
+    }
+    at.sort_by({ a, b => a.0.cmp(b.0) })
+    let out: Vec<u64> = []
+    for (_, i) in at { if out.len() < most { out.push(i) } }
+    out
+}
+
+/// The dictionary as the agent learns it: how each word is done here, and how people ask for it.
+pub fn dictionary_guide() -> str {
+    let out = """
+        Words
+        - The person is learning the words of editing. When you do something that has a name below, use the name once with a few plain words beside it: "I added a jump cut, a small skip in the same shot." Not twice in a conversation, and no lessons.
+        - They may describe a thing loosely, or speech recognition may have misheard the word. Work out which of these they mean. `dictionary` gives the full entry in the person's words, when they ask what something is.
+        - When Red cannot do it, say so plainly and offer the closest thing. Do not pretend.
+
+        """
+    for t in dictionary() {
+        out.push("${t.word}")
+        let names = ""
+        for i in 0..std.num.min<u64>(t.also.len(), 4) { names.push(if i == 0 { "" } else { ", " }); names.push(t.also[i]) }
+        out.push(" (${names}): ${t.how}.\n")
+    }
+    out
+}
+
+/// One entry as text, for an agent that asks.
+pub fn Term.entry(t: Term) -> str {
+    let out = "${t.word}: ${t.what} ${t.when} ${t.like}\n  In Red: ${t.how}.\n"
+    if t.able != .Yes { out.push("  Say to the person: ${t.instead}\n") }
+    out.push("  They could ask: ${t.ask}\n")
+    out
+}
+
+/// What the recogniser is shown first, so that it expects these words. Whisper reads about 200 words of it.
+pub fn speech_prompt() -> str {
+    let out = "Editing a video. "
+    let first = true
+    for t in dictionary() {
+        out.push(if first { "" } else { ", " })
+        out.push(t.inside())
+        first = false
+    }
+    out.push(". Add a jump cut here.")
+    out
+}
+
+/// Puts right the editing words that speech recognition got wrong. Everything else stays as it is.
+pub fn put_right(text: str) -> str {
+    let out = text.clone()
+    for t in dictionary() {
+        for bad in t.misheard {
+            let (from, to) = wrong_and_right(t, bad)
+            out = swap_words(out, from, to)
+        }
+    }
+    out
+}
+
+/// `t`'s word as it is written inside a sentence.
+priv fn Term.inside(t: Term) -> str { if t.word == "LUT" || t.word == "EQ" || t.word.byte(1) == 45u8 { t.word.clone() } else { std.text.lower(t.word) } }
+
+/// What was written by mistake, and what was said: the word itself unless `bad` names another after ">".
+priv fn wrong_and_right(t: Term, bad: str) -> (str, str) {
+    if (try bad.find(">")) is .Ok(k) { (bad[..k].clone(), bad[k + 1..].clone()) } else { (bad.clone(), t.inside()) }
+}
+
+/// `text` with every whole `from` turned into `to`, whatever its capitals. A plural stays one.
+priv fn swap_words(text: str, from: str, to: str) -> str {
+    let low = std.text.lower(text)
+    // Lowering a letter outside English can change its length, and then the places would not agree.
+    if low.len != text.len || !low.contains(from) { return text.clone() }
+    let out = ""
+    let done: u64 = 0
+    let look: u64 = 0
+    while look < low.len {
+        let at = low.find_from(from, look) ?? low.len
+        if at >= low.len { break }
+        let end = at + from.len
+        let after = if end < low.len && low.byte(end) == 115u8 { end + 1 } else { end }
+        if (at == 0 || !lettered(low.byte(at - 1))) && (after == low.len || !lettered(low.byte(after))) {
+            out.push(text[done..at])
+            out.push(to)
+            done = end
+        }
+        look = end
+    }
+    out.push(text[done..])
+    out
+}
+
+priv fn lettered(b: u8) -> bool { b >= 97u8 && b <= 122u8 || b >= 48u8 && b <= 57u8 || b == 45u8 || b > 127u8 }

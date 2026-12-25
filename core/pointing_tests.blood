@@ -1,0 +1,153 @@
+/// Highlighting: what is under it, what the agent hears, what changed, and one undo for one request.
+namespace red.pointing_tests
+
+/// Ten seconds of talking, then four of another file, with words and a song.
+priv fn film() -> red.Edit {
+    let e = red.action_tests.sample()
+    red.action_tests.done(mut e, [
+        .Place { media: 10, to: .Some(10.0) }, .Place { media: 11, to: .Some(4.0) }
+        .Text { text: "Hello", start: 1.0, duration: 2.0 }, .Place { media: 13, track: .Some(4) }
+    ])
+    e
+}
+
+priv fn after(e: red.Edit, actions: Vec<red.Action>) -> red.Edit {
+    let next = e.clone()
+    red.action_tests.done(mut next, actions)
+    next
+}
+
+test "a highlight sticks to edges and stays inside the video" {
+    let e = film()
+    assert red.span_between(e, 200, 100, 0, 5) == red.Span { from: 100, to: 200 }
+    assert red.span_between(e, 100, 297, 0, 5) == red.Span { from: 100, to: 300 }
+    assert red.span_between(e, 148, 250, 150, 5) == red.Span { from: 150, to: 250 }
+    assert red.span_between(e, 0 - 50, 9000, 0, 5) == red.Span { from: 0, to: 420 }
+    let dot = red.span_between(e, 50, 50, 0, 0)
+    assert dot.to > dot.from
+}
+
+test "a highlight covers the layers it was drawn over" {
+    let e = film()
+    let all = red.lanes(e, 200.0)
+    assert red.tracks_between(e, all, 0.0 - 9.0, 900.0).len() == e.tracks.len()
+    // Words are the top row, and the song the bottom one.
+    assert red.tracks_between(e, all, 2.0, 1.0) == [3u64]
+    let last = all[all.len() - 1]
+    assert red.tracks_between(e, all, last.y + 1.0, last.y + 2.0) == [4u64]
+    let p = red.Pointed { span: red.Span { from: 250, to: 350 }, tracks: [1] }
+    assert e.under_highlight(p).len() == 2
+    assert e.under_highlight(red.Pointed { span: red.Span { from: 40, to: 60 } }).len() == 3
+}
+
+test "the agent is told the stretch, its clips and to leave the rest alone" {
+    let e = film()
+    let clip = e.tracks[0].clips[0].id
+    let p = red.Pointed { span: red.Span { from: 90, to: 210 }, tracks: [1] }
+    let said = red.agent_message(e, "add a jump cut here", 0, clip, 0, .Some(p.clone()))
+    assert said.starts_with("add a jump cut here\n")
+    for part in ["highlighted 3 to 7 seconds", "track 1 \"Main\"", "clip ${clip} 0-10 talk.mp4", "change only that part", "not the playhead"] { assert said.contains(part) }
+    // A clip that is only selected is not brought up as well.
+    assert !said.contains("is selected")
+    assert p.about(e) == "0:03 to 0:07, talk.mp4"
+    assert e.point_at(999) is .None
+    if e.point_at(clip) is .Some(one) {
+        assert one.span == red.Span { from: 0, to: 300 } && one.told(e).contains("clicked clip ${clip}")
+        assert e.under_highlight(one).len() == 1
+    } else { assert false }
+    assert red.agent_message(e, "hi", 30, clip, 0, .None).contains("clip ${clip} is selected")
+}
+
+test "changes show where the video is different and not what only moved" {
+    let e = film()
+    let first = e.tracks[0].clips[0].id
+    let second = e.tracks[0].clips[1].id
+    assert red.changes(e, e).is_empty()
+    // A jump cut leaves one mark, though everything after it moved.
+    let cut = after(e, [.Cut { from: 4.0, to: 5.0 }])
+    let seen = red.changes(e, cut)
+    assert seen == [red.Touched { track: 1, from: 120, to: 120 }]
+    let now = red.Span { from: 90, to: 210 }.after(e, cut)
+    assert now == red.Span { from: 90, to: 180 }
+    assert red.strayed(seen, now) is .None
+    // A split changes nothing that can be seen.
+    assert red.changes(e, after(e, [.Split { clip: first, at: 3.0 }])).is_empty()
+    // A closer middle piece is one stretch.
+    let close = after(e, [.Split { clip: first, at: 3.0 }])
+    let mid = close.tracks[0].clips[1].id
+    red.action_tests.done(mut close, [.Split { clip: mid, at: 7.0 }, .Set { clip: mid, style: red.Style { scale: .Some(120) } }])
+    assert red.changes(e, close) == [red.Touched { track: 1, from: 90, to: 210 }]
+    // Colour on the other clip is outside.
+    let warm = after(e, [.Set { clip: second, style: red.Style { warmth: .Some(20) } }])
+    assert red.strayed(red.changes(e, warm), red.Span { from: 90, to: 210 }) == .Some(red.Touched { track: 1, from: 300, to: 420 })
+    // New words, and a crossfade, are marked where they are.
+    assert red.changes(e, after(e, [.Text { text: "New", start: 5.0, duration: 1.0 }])) == [red.Touched { track: 3, from: 150, to: 180 }]
+    assert red.changes(e, after(e, [.Set { clip: second, style: red.Style { crossfade: .Some(0.5) } }])) == [red.Touched { track: 1, from: 300, to: 315 }]
+    // A trimmed end is a mark at the new end.
+    assert red.changes(e, after(e, [.Trim { clip: second, end: .Some(13.0) }])) == [red.Touched { track: 1, from: 390, to: 390 }]
+}
+
+test "one request is one undo, unless the person changed something meanwhile" {
+    provide { std.sys.MemFs } {
+        try {
+            red.open_project("/v", .Youtube)?
+            let start = red.load("/v")?
+            let since = start.steps[start.at - 1].id
+            let add: Vec<(str, f64)> = [("One", 0.0), ("Two", 2.0), ("Three", 4.0)]
+            for (text, at) in add { let _ = red.change("/v", .Editor, "Added ${text}", { mut e => try e.apply(.Text { text: text.clone(), start: at, duration: 1.0 }) })? }
+            assert red.as_one_step("/v", since)?
+            let p = red.load("/v")?
+            assert p.steps.len() == 2 && p.steps[1].what == "Added One" && p.at == 2
+            assert red.travel("/v", true)? == "Added One"
+            assert red.load("/v")?.edit.length() == 0
+            assert red.travel("/v", false)? == "Added One"
+            assert red.load("/v")?.edit.tracks[2].clips.len() == 3
+            // One step is left as it is, and so are steps with the person's own among them.
+            assert !red.as_one_step("/v", since)?
+            let _ = red.change("/v", .You, "Mine", { mut e => try e.apply(.Text { text: "Four", start: 6.0, duration: 1.0 }) })?
+            let _ = red.change("/v", .Editor, "Theirs", { mut e => try e.apply(.Text { text: "Five", start: 8.0, duration: 1.0 }) })?
+            assert !red.as_one_step("/v", since)?
+            assert red.load("/v")?.steps.len() == 4
+        } catch { red.Refused { why } => { assert why == "" } }
+    }
+}
+
+test "old talk files are still read, and a highlight is kept with its message" {
+    provide { std.sys.MemFs } {
+        try {
+            red.open_project("/v", .Youtube)?
+            red.write_file("/v/.red/talk.json", r#"{"revision":1,"notes":[{"id":1,"who":"you","text":"hi","at":null,"media":0,"src":0,"strokes":[],"done":false,"about":0}],"next_id":2,"session":""}"#)?
+            assert red.load_talk("/v")?.notes[0].over is .None
+            let n = red.Note { id: 0, who: .You, text: "warmer", over: .Some(red.Span { from: 90, to: 210 }) }
+            let _ = red.say("/v", film(), move n)?
+            assert red.load_talk("/v")?.notes[1].over == .Some(red.Span { from: 90, to: 210 })
+        } catch { red.Refused { why } => { assert why == "" } }
+    }
+}
+
+test "ideas fit what is highlighted" {
+    let e = film()
+    let all = red.dictionary()
+    let picture = red.ideas_for(e, red.Pointed { span: red.Span { from: 0, to: 300 }, tracks: [1] })
+    assert picture.contains("Jump cut") && !picture.contains("Ducking")
+    assert red.ideas_for(e, red.Pointed { span: red.Span { from: 0, to: 300 }, tracks: [4] }) == ["Ducking", "Cut to the beat"]
+    for t in e.tracks { for w in red.ideas_for(e, red.Pointed { span: red.Span { from: 0, to: 420 }, tracks: [t.id] }) { assert red.find_term(all, w) is .Some(_) } }
+}
+
+test "pauses are taken out only where they were pointed at" {
+    let e = film()
+    let quiet = Map.new<u64, Vec<(i64, i64)>>()
+    quiet.insert(10, [(30, 60), (150, 180), (240, 270)])
+    let (cuts, saved) = e.tighten_in(quiet, 3, [], red.Span { from: 120, to: 200 })
+    assert cuts == 1 && saved == 24
+}
+
+test "speech becomes a tidy request, and a recording a sound file" {
+    assert red.request_from(" [BLANK_AUDIO]\n Add a jay cut here.\n (wind blowing) Please.") == "Add a J-cut here. Please."
+    assert red.request_from("[MUSIC]") == ""
+    let pcm: Vec<u8> = [0u8, 0u8, 0u8, 128u8, 255u8, 127u8, 9u8]
+    assert red.loudest(pcm.view_of(), 0) == 32768 && red.loudest(pcm.view_of(), 4) == 32767 && red.loudest([], 0) == 0
+    let wav = red.wav_of(pcm.view_of())
+    assert wav.len() == 50 && wav[40] == 6u8 && wav[24].to_u64() + wav[25].to_u64() * 256 == 16000
+    assert red.heard_seconds(64_000) == 2
+}

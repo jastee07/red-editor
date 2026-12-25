@@ -291,6 +291,11 @@ pub fn fillers(words: Vec<Spoken>) -> Vec<(i64, i64)> {
 /// frames; `keep` frames of quiet stay on each side of a cut so speech can breathe. `also`
 /// holds other stretches to cut, such as ums. Returns the number of cuts and how much time they saved.
 pub fn Edit.tighten(mut e: Edit, quiet: Map<u64, Vec<(i64, i64)>>, keep: i64, also: Vec<(i64, i64)>) -> (u64, i64) {
+    e.tighten_in(quiet, keep, also, Span { from: 0, to: e.length() })
+}
+
+/// [[red.Edit.tighten]], in the stretch `only`.
+pub fn Edit.tighten_in(mut e: Edit, quiet: Map<u64, Vec<(i64, i64)>>, keep: i64, also: Vec<(i64, i64)>, only: Span) -> (u64, i64) {
     let holes = also.clone()
     let .Some(ti) = e.tracks.find_index({ t => t.kind == .Video }) else { return (0, 0) }
     for c in e.tracks[ti].clips {
@@ -306,7 +311,9 @@ pub fn Edit.tighten(mut e: Edit, quiet: Map<u64, Vec<(i64, i64)>>, keep: i64, al
     holes.sort_by({ a, b => a.0.cmp(b.0) })
     // Cuts that nearly touch become one: what is left between them would only flash by.
     let whole: Vec<(i64, i64)> = []
-    for (from, to) in holes {
+    for (start, end) in holes {
+        let (from, to) = (std.num.max<i64>(start, only.from), std.num.min<i64>(end, only.to))
+        if to - from < 1 { continue }
         let last = whole.try_pop()
         if last is .Some((a, b)) {
             if from - b < 6 { whole.push((a, std.num.max<i64>(b, to))); continue }
