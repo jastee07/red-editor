@@ -15,9 +15,9 @@ def smoke(red, folder):
     subprocess.run([red, "new", project], check=True)
     subprocess.run([red, "add", project, video], check=True)
 
-    def call(name, error=False, **args):
+    def call(tool, error=False, **args):
         request = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-                   "params": {"name": name, "arguments": args}}
+                   "params": {"name": tool, "arguments": args}}
         raw = subprocess.check_output([red, "mcp", project], text=True,
                                       input=json.dumps(request) + "\n", timeout=15)
         result = json.loads(raw)["result"]
@@ -42,6 +42,31 @@ def smoke(red, folder):
     assert any(f["code"] == "picture_gap" for f in report["findings"])
     assert call("look") == manual
     call("undo", expected_revision=report["revision"])
+    empty = json.loads(call("validate_edit"))
+    assert empty["findings"][0]["code"] == "empty_timeline"
+
+    call("save_transcript", media=media, words=[
+        {"text": "This is my first", "from": 0, "to": 0.4},
+        {"text": "This is my first video.", "from": 1, "to": 1.9}])
+    plan = json.loads(call("plan_first_cut", media=media))
+    assert plan["expected_revision"] == empty["revision"]
+    assert len(plan["restarts"]) == 1
+    assert set(plan["actions"][0]) == {"do", "media", "from", "to"}
+    assert json.loads(call("validate_edit")) == empty
+    call("edit", actions=plan["actions"], summary="Keep finished take",
+         expected_revision=plan["expected_revision"])
+    draft = json.loads(call("validate_edit"))
+    assert draft["total"] == 0
+    call("plan_first_cut", media=media, error=True)
+    call("save_version", name="First cut", expected_revision=draft["revision"])
+    assert "First cut" in call("list_versions")
+    call("undo", expected_revision=draft["revision"])
+    cleared = json.loads(call("validate_edit"))
+    assert cleared["findings"][0]["code"] == "empty_timeline"
+    call("restore_version", name="First cut", expected_revision=cleared["revision"])
+    restored = json.loads(call("validate_edit"))
+    assert restored["total"] == 0
+    call("undo", expected_revision=restored["revision"])
     assert json.loads(call("validate_edit"))["findings"][0]["code"] == "empty_timeline"
 
 

@@ -1,0 +1,34 @@
+namespace red.first_cut_tests
+
+priv fn preview(lines: Vec<str>) -> red.FirstCut {
+    let p = red.Project { edit: red.action_tests.sample(), revision: 8 }
+    let t = red.Transcript {}
+    let start = 1.0
+    for line in lines {
+        t.words.push(red.Word { text: line.clone(), from: start, to: start + 1.0 })
+        start += 2.0
+    }
+    try { red.plan_first_cut(p, p.edit.media[0], t)? } catch {
+        red.Refused { why } => { assert why == ""; red.FirstCut { expected_revision: 0, duration: 0.0 } }
+    }
+}
+
+test "adjacent restarts keep the finished take, opening footage and tail" {
+    let plan = preview(["Here is my first", "here is my first try", "Here is my first try at this."])
+    assert plan.expected_revision == 8 && plan.restarts.len() == 2
+    assert plan.duration == 96.0 && plan.actions.len() == 2
+    let e = red.action_tests.sample()
+    let encoded = std.json.encode<Vec<red.AssemblyAction>>(plan.actions)
+    let actions = try { std.json.decode<Vec<red.Action>>(encoded)? } catch {
+        std.json.Bad { .. } => { assert false; return }
+    }
+    red.action_tests.done(mut e, actions)
+    assert e.length() == 96 * red.FPS
+    assert e.tracks[0].clips[0].len == red.FPS - 4
+    assert e.tracks[0].clips[1].src_in == 5 * red.FPS - 4
+}
+
+test "keep short repetitions and similar lines with different endings" {
+    let plan = preview(["go go", "go go again", "the price is ten dollars", "the price is twenty dollars"])
+    assert plan.restarts.is_empty() && plan.actions.len() == 1 && plan.duration == 100.0
+}

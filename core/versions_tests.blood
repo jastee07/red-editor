@@ -1,0 +1,51 @@
+namespace red.versions_tests
+
+test "saved cuts survive branching, retain later imports, and restore as one undo step" {
+    provide { std.sys.MemFs } {
+        try {
+            red.open_project("/v", .Youtube)?
+            assert red.list_versions("/v")? == "No saved versions."
+            let first = red.change("/v", .Editor, "Opening", { mut e => try e.apply(.Text { text: "Hello", start: 0.0, duration: 2.0 }) })?
+            let args = red.VersionArgs { name: " Opening / A ", expected_revision: first.revision }
+            let _ = red.save_version("/v", args)?
+            assert red.load("/v")? == first
+            assert red.list_versions("/v")?.contains("Opening / A")
+            let _ = red.travel("/v", true)?
+            let other = red.change("/v", .You, "New cut", { mut e =>
+                let id = e.new_id()
+                e.media.push(red.Media { id, name: "photo.jpg", path: "photo.jpg", kind: .Image, w: 1600, h: 900 })
+                try e.apply(.Text { text: "Other", start: 0.0, duration: 4.0 })
+            })?
+            assert !other.can_redo()
+            assert (try red.restore_version("/v", args)) is .Err(_)
+            assert (try red.save_version("/v", red.VersionArgs { name: "Stale", expected_revision: first.revision })) is .Err(_)
+            let fresh = red.VersionArgs { name: "Opening / A", expected_revision: other.revision }
+            assert (try red.save_version("/v", fresh)) is .Err(_)
+            assert red.load("/v")? == other
+            let _ = red.restore_version("/v", fresh)?
+            let back = red.load("/v")?
+            assert back.edit.tracks == first.edit.tracks && back.edit.media == other.edit.media
+            assert back.edit.next_id == other.edit.next_id && back.revision == other.revision + 1
+            let _ = red.travel("/v", true)?
+            assert red.load("/v")?.edit == other.edit
+        } catch { red.Refused { why } => { assert why == "" } }
+    }
+}
+
+test "invalid, missing and damaged versions leave the project unchanged" {
+    provide { std.sys.MemFs } {
+        try {
+            red.open_project("/v", .Square)?
+            let p = red.load("/v")?
+            let args = red.VersionArgs { name: "Cut", expected_revision: p.revision }
+            assert (try red.save_version("/v", red.VersionArgs { name: "  ", expected_revision: p.revision })) is .Err(_)
+            assert (try red.restore_version("/v", args)) is .Err(_)
+            let _ = red.save_version("/v", args)?
+            let key = red.name_of("Cut")
+            red.write_file("/v/.red/versions/${key}.json", "{")?
+            assert (try red.restore_version("/v", args)) is .Err(_)
+            assert (try red.save_version("/v", args)) is .Err(_)
+            assert red.load("/v")? == p
+        } catch { red.Refused { why } => { assert why == "" } }
+    }
+}

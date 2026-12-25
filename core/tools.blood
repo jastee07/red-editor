@@ -8,7 +8,9 @@ pub const GUIDE: str = """
 
     How to work
     - Start with `look`. It lists the files, every clip with its id and times, and the comments waiting for you.
+    - When asked to keep a cut, use `save_version` with a name and expected_revision. Use `list_versions` to find it. Only `restore_version` when asked, using the current expected_revision.
     - Pass the latest revision as expected_revision to `edit`, `captions`, `tighten` and `undo`. Refresh with `look` after a conflict or when unsure. Reconsider the change before retrying.
+    - For a first cut of one talking-head video on an empty timeline, use `plan_first_cut`. Inspect each restart in context. Keep intentional repetition. Pass the reviewed actions, expected_revision and a summary to `edit` together.
     - Use `find_moments` to locate a quote in transcribed files, even in unused takes.
     - Look before you cut: `filmstrip` for a file or a stretch of the video, `see` for one frame, `transcript` for what is said. Judge from what you saw and heard, not from file names.
     - A comment with a drawing marks a spot on the picture. Call `see` with that comment's id: the drawing is painted on in red.
@@ -108,6 +110,10 @@ pub fn tool_list() -> Vec<(str, str, str)> {
         ("validate_edit", "Read-only timeline warnings in JSON, 50 per page. Times are frames [from,to) at fps. Clip 0 means no specific clip. Checks for an empty timeline, gaps across visible video tracks, empty text, captions under half a second and estimated text bounds outside the frame or vertical safe area (12–78%). Inspect warnings with see. No audio or pixel analysis.", schema(r#""offset":{"type":"integer","minimum":0,"description":"Number of findings to skip. Default 0. Restart if revision changes."}"#, "")),
         ("see", "One finished frame of the video as a picture. With `comment`, the moment that comment is about, with the person's drawing on it.", schema(r#""at":{"type":"number","description":"Seconds"},"comment":{"type":"integer"}"#, "")),
         ("filmstrip", "Frames spread evenly over a stretch, in one picture, read left to right then down. With `media`, frames of that file; without, frames of the finished video.", schema(r#""media":{"type":"integer"},"from":{"type":"number"},"to":{"type":"number"},"count":{"type":"integer","minimum":2,"maximum":16,"description":"Default 9"}"#, "")),
+        ("save_version", "Save a named cut without changing history. Existing names cannot be overwritten.", revision_schema(r#""name":{"type":"string"}"#, r#""name","expected_revision""#)),
+        ("list_versions", "List saved cuts with source revisions and durations.", schema("", "")),
+        ("restore_version", "Restore a saved cut as one undoable edit. Keeps files imported since.", revision_schema(r#""name":{"type":"string"}"#, r#""name","expected_revision""#)),
+        ("plan_first_cut", "Preview one video on an empty timeline. Transcribes locally if needed. Returns proposed place actions, duration and possible restarts in source seconds. Review before applying. No timeline changes.", schema(r#""media":{"type":"integer"}"#, r#""media""#)),
         ("find_moments", "Find a whole word or phrase in cached source transcripts, including unused footage. Optional media id. Returns up to 20 matches in source seconds. Use transcript on missing files first.", schema(r#""query":{"type":"string"},"media":{"type":"integer"}"#, r#""query""#)),
         ("transcript", "What is said, as phrases with start and end times. With `media`, times are in that file and every word can be asked for; without, times are in the video.", schema(r#""media":{"type":"integer"},"words":{"type":"boolean","description":"Give each word its own time, for exact cuts"}"#, "")),
         ("save_transcript", "Store a transcript of a file that was made with another service, with a time for each word in seconds of the file.", schema(r#""media":{"type":"integer"},"words":{"type":"array","items":{"type":"object","required":["text","from","to"],"properties":{"text":{"type":"string"},"from":{"type":"number"},"to":{"type":"number"}}}}"#, r#""media","words""#)),
@@ -139,6 +145,9 @@ pub enum Reply { Text { text: str }, Picture { text: str, jpeg: Vec<u8> } }
 
 @derive(std.Json) @std.Json(deny_unknown_fields)
 priv struct NoArgs {}
+
+@derive(std.Json) @std.Json(deny_unknown_fields)
+priv struct PlanArgs { media: u64 }
 
 @derive(std.Json) @std.Json(deny_unknown_fields)
 priv struct ValidateArgs { offset: u64 = 0 }
@@ -206,6 +215,21 @@ pub fn call_tool(root: str, name: str, args: str) -> Reply
         }
         "see" => see(root, read_args<SeeArgs>(args)?)?
         "filmstrip" => filmstrip(root, read_args<StripArgs>(args)?)?
+        "save_version" => .Text(save_version(root, read_args<VersionArgs>(args)?)?)
+        "restore_version" => .Text(restore_version(root, read_args<VersionArgs>(args)?)?)
+        "list_versions" => {
+            let _ = read_args<NoArgs>(args)?
+            .Text(list_versions(root)?)
+        }
+        "plan_first_cut" => {
+            let a = read_args<PlanArgs>(args)?
+            let p = load(root)?
+            let m = media_named(p.edit, a.media)?
+            if p.edit.length() != 0 || m.kind != .Video {
+                fail Refused { why: "Choose one video on an empty timeline." }
+            }
+            .Text(std.json.encode<FirstCut>(plan_first_cut(p, m, transcribe(root, m)?)?))
+        }
         "find_moments" => .Text(find_moments(root, read_args<SearchArgs>(args)?)?)
         "transcript" => {
             let a = read_args<TranscriptArgs>(args)?

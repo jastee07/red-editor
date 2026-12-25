@@ -1,0 +1,73 @@
+/// Named cuts outlive the undo stack. Saving a version does not change the active edit.
+namespace red
+
+@derive(std.Json) @std.Json(deny_unknown_fields)
+pub struct VersionArgs { pub name: str, pub expected_revision: u64 }
+
+@derive(std.Json)
+priv struct SavedCut { name: str, revision: u64, edit: Edit }
+
+priv fn versions_dir(root: str) -> str { std.path.join(red_dir(root), "versions") }
+
+/// The display name is never a path component. Check the stored name again on restore.
+priv fn version_path(root: str, name: str) -> str fails { Refused } {
+    if name.is_empty() || name.len > 160 {
+        fail Refused { why: "Give the cut a name of 1 to 160 bytes." }
+    }
+    for c in name.chars() {
+        if c < 32 || c == 127 { fail Refused { why: "Use a single line for the cut's name." } }
+    }
+    std.path.join(versions_dir(root), "${name_of(name)}.json")
+}
+
+priv fn version_exists(path: str) -> bool needs { std.sys.Fs } fails { Refused } {
+    try { std.sys.Fs.exists(path)? } catch { e => fail trouble("Could not check saved cuts", e) }
+}
+
+pub fn save_version(root: str, a: VersionArgs) -> str needs { std.sys.Fs } fails { Refused } {
+    let name = a.name.trim()
+    let path = version_path(root, name)?
+    let turn = take_turn(root)?
+    defer std.sys.Fs.close_quiet(move turn)
+    let p = load(root)?
+    check_revision(p, .Some(a.expected_revision))?
+    try { std.sys.Fs.make_dir_all(versions_dir(root))? } catch { e => fail trouble("Could not prepare saved cuts", e) }
+    if version_exists(path)? { fail Refused { why: "That name is already taken. Choose another name." } }
+    let cut = SavedCut { name: name.clone(), revision: p.revision, edit: p.edit.clone() }
+    write_file(path, std.json.encode<SavedCut>(cut))?
+    "Saved ${std.json.encode<str>(name)} at revision ${p.revision}."
+}
+
+pub fn list_versions(root: str) -> str needs { std.sys.Fs } fails { Refused } {
+    let dir = versions_dir(root)
+    let lines: Vec<str> = []
+    if !version_exists(dir)? { return "No saved versions." }
+    let entries = try { std.sys.Fs.list(dir)? } catch { e => fail trouble("Could not list saved cuts", e) }
+    for f in entries {
+        if !f.name.ends_with(".json") || f.name.starts_with(".") { continue }
+        let path = std.path.join(dir, f.name)
+        let cut = try { read_file<SavedCut>(path)? } catch {
+            Refused { .. } => { lines.push("Unreadable saved cut: ${f.name}"); continue }
+        }
+        lines.push("${std.json.encode<str>(cut.name)} — revision ${cut.revision}, ${decimal(seconds(cut.edit.length()), 2)} seconds")
+    }
+    if lines.is_empty() { return "No saved versions." }
+    lines.sort()
+    std.text.join(lines, "\n")
+}
+
+pub fn restore_version(root: str, a: VersionArgs) -> str needs { std.sys.Fs } fails { Refused } {
+    let name = a.name.trim()
+    let path = version_path(root, name)?
+    if !version_exists(path)? { fail Refused { why: "No cut with that name. Check list_versions." } }
+    // Atomic writes and no replacement mean this cut cannot change while waiting on change_at.
+    let cut = read_file<SavedCut>(path)?
+    if cut.name != name || cut.edit.fault() is .Some(_) {
+        fail Refused { why: "This saved cut is damaged or has a different name." }
+    }
+    let p = change_at(root, .Some(a.expected_revision), .Editor, "Restored ${name}", { mut e =>
+        e.restore_cut(cut.edit.clone())
+        .Ok(())
+    })?
+    "Restored ${std.json.encode<str>(name)}. Current revision: ${p.revision}."
+}
