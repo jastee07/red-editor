@@ -125,7 +125,23 @@ priv fn one_note(s: Model, n: Note, mut v: ui.View<Msg>) {
                 }
             }
         }
-        if !n.text.is_empty() { v.text("t", n.text, words(mut v, 13.5, ui.FACE_REGULAR, if n.done { c_soft() } else { c_ink() })) }
+        let prose: Vec<str> = []
+        let links: Vec<ReviewLink> = []
+        for line in n.text.split("\n") {
+            if !mine && review_link(line) is .Some(link) { links.push(link.clone()) }
+            else { prose.push(line.clone()) }
+        }
+        let text = std.text.join(prose, "\n").trim()
+        if !text.is_empty() { v.text("t", text, words(mut v, 13.5, ui.FACE_REGULAR, if n.done { c_soft() } else { c_ink() })) }
+        for i in 0..links.len() {
+            let link = links[i]
+            if link.playable(s.project.revision, s.shown.length()) {
+                let label = "${clock(link.at)} · ${link.label}"
+                press(mut v, "review${i}", "Play ${label}", .Plain, .PlayReview { revision: link.revision, at: link.at })
+            } else {
+                v.text("review${i}", "${link.label} (review point unavailable)", words(mut v, 12.5, ui.FACE_REGULAR, c_soft()))
+            }
+        }
     }
 }
 

@@ -15,6 +15,7 @@ pub enum Msg {
     Stop
     Play
     Seek { at: i64 }
+    PlayReview { revision: u64, at: i64 }
     Pen
     Wipe
     PenDown { x: f64, y: f64 }
@@ -302,6 +303,16 @@ pub fn update(mut s: Model, move m: Msg, mut c: ui.Cmds<Msg>) needs { std.sys.Fs
             s.playing = false
             s.starting = false
             s.at = std.num.clamp<i64>(at, 0, std.num.max<i64>(s.shown.length() - 1, 0))
+        }
+        .PlayReview { revision, at } => {
+            if revision != s.project.revision || at < 0 || at >= s.shown.length() {
+                s.notice = "The timeline changed. Ask for updated review points."
+                return
+            }
+            s.at = at
+            s.playing = false
+            s.starting = true
+            s.pen = false
         }
         .Pen => {
             s.pen = !s.pen
