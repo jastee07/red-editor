@@ -48,3 +48,261 @@ test "reports page findings and distinguish an empty edit from a clean one" {
     assert last.findings.len() == 1 && last.findings[0].from == 100
     assert red.validate_edit(p, 60).findings.is_empty()
 }
+
+/// Findings short enough to compare: code, frames and both clips.
+priv fn told(r: red.EditReport) -> Vec<str> {
+    assert r.total == r.findings.len()
+    [if f.other == 0 { "${f.code} ${f.from}-${f.to} ${f.clip}" } else { "${f.code} ${f.from}-${f.to} ${f.clip}+${f.other}" } for f in r.findings]
+}
+
+priv fn checked(e: red.Edit) -> Vec<str> { told(red.validate_edit(red.Project { edit: e.clone() }, 0)) }
+
+/// Ten words, each nine frames long with three frames between them, in file 10.
+priv fn heard() -> Map<u64, red.Transcript> {
+    let t = red.Transcript {}
+    let i = 0.0
+    for w in ["So", "here", "is", "the", "thing.", "Bread", "needs", "time,", "and", "salt"] {
+        t.words.push(red.Word { text: w.clone(), from: i * 0.4, to: i * 0.4 + 0.3 })
+        i += 1.0
+    }
+    let out = Map.new<u64, red.Transcript>()
+    out.insert(10, move t)
+    out
+}
+
+priv fn listened(e: red.Edit, words: Map<u64, red.Transcript>) -> Vec<str> { told(red.validate_sources(red.Project { edit: e.clone() }, Set.new<u64>(), words, 0)) }
+
+/// File 10 from frame `from` to frame `to`, alone on the timeline as clip 20.
+priv fn cut_of(from: i64, to: i64, speed: i64) -> red.Edit {
+    let e = red.action_tests.sample()
+    red.action_tests.done(mut e, [.Place { media: 10, from: .Some(red.seconds(from)), to: .Some(red.seconds(to)), style: red.Style { speed: .Some(speed) } }])
+    e
+}
+
+test "captions on two tracks at once are found, and hidden ones, titles and neighbours are not" {
+    let e = red.Edit.start(.Youtube)
+    e.tracks[0].clips.push(red.Clip { id: 5, start: 0, len: 120 })
+    e.tracks[2].clips = [
+        red.Clip { id: 6, start: 0, len: 40, look: .Caption, text: "First", y: 76 },
+        red.Clip { id: 7, start: 40, len: 40, look: .Caption, text: "Second", y: 76 },
+    ]
+    assert checked(e) == []
+    e.tracks.push(red.Track { id: 10, name: "Captions", kind: .Text, clips: [
+        red.Clip { id: 11, start: 30, len: 20, look: .Caption, text: "Again", y: 76 },
+        red.Clip { id: 12, start: 80, len: 20, look: .Caption, text: "After", y: 76 },
+        red.Clip { id: 13, start: 100, len: 20, text: "Title" },
+    ] })
+    assert checked(e) == ["overlapping_captions 30-40 6+11", "overlapping_captions 40-50 7+11"]
+    e.tracks[4].clips[0].look = .Label
+    assert checked(e) == []
+    e.tracks[4].clips[0].look = .Caption
+    e.tracks[4].hidden = true
+    assert checked(e) == []
+}
+
+test "a clip that starts or stops inside a word is found to the frame" {
+    assert listened(cut_of(15, 75, 100), heard()) == ["cut_word 0-6 20", "cut_word 57-60 20"]
+    // Between words, and within a frame of one, nothing is lost.
+    for (from, to) in [(12i64, 81i64), (10, 83), (13, 80), (11, 73), (0, 300)] { assert listened(cut_of(from, to, 100), heard()) == [] }
+    assert listened(cut_of(0, 14, 100), heard()) == ["cut_word 12-14 20"]
+    assert listened(cut_of(19, 60, 100), heard()) == ["cut_word 0-2 20"]
+    // At double speed a frame of the video is two of the file.
+    assert listened(cut_of(24, 120, 200), heard()) == []
+    assert listened(cut_of(24, 110, 200), heard()) == []
+    assert listened(cut_of(24, 114, 200), heard()) == ["cut_word 42-45 20"]
+    // Both edges in one word are one finding.
+    assert listened(cut_of(14, 18, 100), heard()) == ["cut_word 0-4 20"]
+    // Without a transcript nothing is known.
+    assert listened(cut_of(15, 75, 100), Map.new<u64, red.Transcript>()) == []
+}
+
+test "a split loses nothing until its sides come apart" {
+    for speed in [100i64, 150, 200, 400] {
+        let e = cut_of(0, 117, speed)
+        for at in [5i64, 9, 14, 17, 22] { red.action_tests.done(mut e, [.Split { clip: e.tracks[0].clips[e.tracks[0].clips.len() - 1].id, at: red.seconds(at) }]) }
+        assert e.tracks[0].clips.len() == 6 && listened(e, heard()) == []
+    }
+    let e = cut_of(0, 117, 100)
+    red.action_tests.done(mut e, [.Split { clip: 20, at: red.seconds(17) }])
+    // The other side can also carry on from another track.
+    red.action_tests.done(mut e, [.Move { clip: 21, start: red.seconds(17), track: .Some(2) }])
+    assert listened(e, heard()) == []
+    // Moved away, and one side made silent.
+    let apart = e.clone()
+    red.action_tests.done(mut apart, [.Move { clip: 21, start: 2.0 }])
+    assert listened(apart, heard()).contains("cut_word 12-17 20") && listened(apart, heard()).contains("cut_word 60-64 21")
+    e.tracks[1].muted = true
+    assert listened(e, heard()) == ["cut_word 12-17 20"]
+    // A cut from inside one word to inside another.
+    let jump = cut_of(0, 117, 100)
+    red.action_tests.done(mut jump, [.Cut { from: red.seconds(17), to: red.seconds(40) }])
+    assert listened(jump, heard()) == ["cut_word 12-17 20", "cut_word 17-22 21"]
+}
+
+test "nobody hears a word cut by music, silence or a file without sound" {
+    let e = cut_of(15, 75, 100)
+    e.tracks[0].clips[0].volume = 0
+    assert listened(e, heard()) == []
+    e.tracks[0].clips[0].volume = 100
+    e.tracks[0].muted = true
+    assert listened(e, heard()) == []
+    e.tracks[0].muted = false
+    e.media[0].sound = false
+    assert listened(e, heard()) == []
+    e.media[0].sound = true
+    // Hiding a track hides its picture only.
+    e.tracks[0].hidden = true
+    assert listened(e, heard()) == ["cut_word 0-6 20", "picture_gap 0-60 0", "cut_word 57-60 20"]
+    let song = red.action_tests.sample()
+    red.action_tests.done(mut song, [.Place { media: 13, from: .Some(0.5), to: .Some(2.5), track: .Some(4) }])
+    let words = Map.new<u64, red.Transcript>()
+    words.insert(13, red.Transcript { words: [red.Word { text: "la", from: 0.0, to: 5.0 }] })
+    assert listened(song, words) == ["picture_gap 0-60 0"]
+}
+
+test "a phrase with one time, a mark, and a pause timed with its word are not cut words" {
+    let words = Map.new<u64, red.Transcript>()
+    words.insert(10, red.Transcript { words: [
+        red.Word { text: "So here is", from: 0.0, to: 1.0 }, red.Word { text: "…", from: 1.0, to: 2.0 },
+        red.Word { text: "bread", from: 2.0, to: 4.0 }, red.Word { text: "rises.", from: 4.0, to: 4.5 },
+    ] })
+    assert listened(cut_of(15, 45, 100), words) == []
+    // "bread" is said by frame 72, and the file is quiet up to "rises."
+    let e = cut_of(60, 135, 100)
+    let quiet = Map.new<u64, Vec<(i64, i64)>>()
+    quiet.insert(10, [(72i64, 120i64)])
+    let (cuts, _) = e.tighten(quiet, 4)
+    assert cuts == 1 && e.tracks[0].clips[0].len == 16 && e.tracks[0].clips[1].src_in == 116
+    assert listened(e, words) == []
+    // Going on to something else there is still worth a look.
+    assert listened(cut_of(60, 76, 100), words) == ["cut_word 0-16 20"]
+    // The last word cannot run on past the end of its file.
+    let end = cut_of(60, 125, 100)
+    end.media[0].frames = 125
+    assert listened(end, words) == []
+}
+
+priv fn without(e: red.Edit, gone: Set<u64>) -> Vec<str> { told(red.validate_sources(red.Project { edit: e.clone() }, gone, Map.new<u64, red.Transcript>(), 0)) }
+
+test "files that are gone are found where they would be used" {
+    let e = red.action_tests.sample()
+    red.action_tests.done(mut e, [
+        .Place { media: 10, to: .Some(2.0) }, .Place { media: 11, to: .Some(1.0) }, .Place { media: 12, track: .Some(2), start: .Some(0.5), to: .Some(1.0) }
+        .Place { media: 13, track: .Some(4), to: .Some(5.0) }, .Place { media: 13, track: .Some(4), start: .Some(6.0), to: .Some(1.0) }
+    ])
+    let gone = Set.new<u64>()
+    assert without(e, gone) == []
+    for id in [11u64, 12, 13] { let _ = gone.insert(id) }
+    // The second song starts after the video has ended.
+    assert without(e, gone) == ["missing_media 0-150 23", "missing_media 15-45 22", "missing_media 60-90 21"]
+    e.tracks[1].hidden = true
+    e.tracks[3].muted = true
+    assert without(e, gone) == ["missing_media 60-90 21"]
+}
+
+test "the checks read what is on disk, listen to nothing and change nothing" {
+    provide { std.sys.MemFs } {
+        try {
+            red.open_project("/v", .Youtube)?
+            let p = red.change("/v", .You, "Cut", { mut e => e = cut_of(15, 75, 100); .Ok(()) })?
+            assert told(red.validate_project("/v", p, 0)) == ["missing_media 0-60 20"]
+            std.sys.Fs.make_dir_all("/v/footage")?
+            std.sys.write_text("/v/footage/talk.mp4", "x")?
+            assert told(red.validate_project("/v", p, 0)) == []
+            red.save_transcript("/v", p.edit.media[0], heard().get(10)?)?
+            let r = red.validate_project("/v", p, 0)
+            assert told(r) == ["cut_word 0-6 20", "cut_word 57-60 20"] && r == red.validate_project("/v", p, 0)
+            assert red.load("/v")? == p
+        } catch { red.Refused { why } => { assert why == "" }, _ => { assert false } }
+    }
+}
+
+/// A graphic on screen for five seconds as clip 50, over five seconds of footage.
+priv fn shown(g: red.Graphic, format: red.Format, x: i64, y: i64) -> red.Edit {
+    let e = red.Edit.start(format)
+    e.tracks[0].clips.push(red.Clip { id: 5, start: 0, len: 150 })
+    e.tracks.insert(2, red.Track { id: 40, name: "Graphics", kind: .Text, clips: [red.Clip { id: 50, start: 0, len: 150, x, y, graphic: .Some(g.clone()) }] }) ?? ()
+    e
+}
+
+priv fn design(layers: Vec<red.Layer>) -> red.Graphic { red.Graphic { name: "G", layers: layers.clone() } }
+
+test "every graphic Red comes with passes where it is meant to go" {
+    for src in red.starters() {
+        let t = try { std.json.decode<red.Template>(src)? } catch { std.json.Bad { .. } => { assert false; continue } }
+        for format in [red.Format.Youtube, .Square, .Portrait] {
+            let e = shown(t.graphic, format, t.x, t.y)
+            e.tracks[0].clips[0].len = 300
+            e.tracks[2].clips[0].len = 300
+            assert checked(e) == []
+        }
+    }
+}
+
+priv fn word() -> red.Layer { red.Layer { kind: .Text, name: "a", text: "Ada", size: 8.0 } }
+
+priv fn card(pad_x: f64, pad_y: f64) -> red.Layer { red.Layer { kind: .Box, around: "a", pad_x, pad_y } }
+
+test "words of a graphic keep to the safe area of a reel, and its card may reach past it" {
+    // At rest from half a second in until 0.3 s before the end.
+    assert checked(shown(design([word()]), .Vertical, 50, 50)) == []
+    assert checked(shown(design([word()]), .Vertical, 50, 85)) == ["unsafe_graphic 15-141 50"]
+    assert checked(shown(design([word()]), .Vertical, 50, 8)) == ["unsafe_graphic 15-141 50"]
+    assert checked(shown(design([word()]), .Youtube, 50, 85)) == []
+    assert checked(shown(design([card(5.0, 5.0), word()]), .Vertical, 50, 75)) == []
+    // Shapes by themselves are what there is to see.
+    let box = red.Layer { kind: .Box, w: 30.0, h: 10.0 }
+    assert checked(shown(design([box]), .Vertical, 50, 90)) == ["unsafe_graphic 15-141 50"]
+    let bar = red.Layer { kind: .Box, w: 100.0, h: 2.0 }
+    assert checked(shown(design([bar]), .Vertical, 50, 99)) == []
+    let e = shown(design([word()]), .Vertical, 50, 85)
+    e.tracks[2].hidden = true
+    assert checked(e) == []
+}
+
+priv fn away(x: f64) -> red.Layer { red.Layer { kind: .Box, w: 30.0, h: 10.0, enter: .None, keys: [red.Key { at: 1.0, x }] } }
+
+test "a graphic moved partly off the frame is found, unless it may bleed or has left" {
+    assert checked(shown(design([away(70.0)]), .Youtube, 50, 50)) == []
+    assert checked(shown(design([away(80.0)]), .Youtube, 50, 50)) == ["unsafe_graphic 30-141 50"]
+    assert checked(shown(design([away(200.0)]), .Youtube, 50, 50)) == []
+    let loose = away(80.0)
+    loose.bleed = true
+    assert checked(shown(design([loose]), .Youtube, 50, 50)) == []
+    // Seventy wide turned upright is taller than what is left under it.
+    let turned = red.Layer { kind: .Box, w: 70.0, h: 10.0, turn: 90.0 }
+    assert checked(shown(design([turned.clone()]), .Youtube, 50, 80)) == ["unsafe_graphic 15-141 50"]
+    turned.turn = 0.0
+    assert checked(shown(design([turned]), .Youtube, 50, 80)) == []
+    assert checked(shown(design([red.Layer { kind: .Fill }]), .Vertical, 50, 50)) == []
+}
+
+priv fn say(y: i64, start: i64, len: i64) -> red.Clip { red.Clip { id: 60, start, len, look: .Caption, text: "Bread", y } }
+
+test "text that runs into a graphic is found for the time both are there" {
+    let e = shown(design([word()]), .Youtube, 50, 50)
+    e.tracks[3].clips = [say(50, 100, 50)]
+    assert checked(e) == ["graphic_over_text 100-141 50+60"]
+    // Gone before the graphic has arrived, or somewhere else on the frame.
+    e.tracks[3].clips = [say(50, 0, 15)]
+    assert checked(e) == []
+    e.tracks[3].clips = [say(76, 0, 150)]
+    assert checked(e) == []
+    // Inside a card and clear of its words is a place to put text. Across its edge is not.
+    let boxed = shown(design([card(40.0, 20.0), word()]), .Youtube, 50, 50)
+    boxed.tracks[3].clips = [say(64, 0, 150)]
+    assert checked(boxed) == []
+    boxed.tracks[3].clips = [say(74, 0, 150)]
+    assert checked(boxed) == ["graphic_over_text 15-141 50+60"]
+    // On top, the card hides the text.
+    boxed.tracks[3].clips = [say(64, 0, 150)]
+    let top = boxed.tracks.remove(2) ?? red.Track { id: 40, name: "", kind: .Text }
+    boxed.tracks.push(move top)
+    assert checked(boxed) == ["graphic_over_text 15-141 50+60"]
+    // A plain panel, a highlight or a full-frame fill behind text is on purpose.
+    for l in [red.Layer { kind: .Box, w: 90.0, h: 20.0 }, red.Layer { kind: .Box, w: 5.0, h: 12.0 }, red.Layer { kind: .Fill }] {
+        let under = shown(design([l.clone()]), .Youtube, 50, 50)
+        under.tracks[3].clips = [say(50, 0, 150)]
+        assert checked(under) == []
+    }
+}

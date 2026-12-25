@@ -137,9 +137,9 @@ priv fn come(mut p: Pose, m: Motion, e: f64, s: f64, age: f64) {
 
 /// Turns the graphic's lengths into pixels, with a layer's pose applied around its middle.
 @derive(Copy)
-priv struct Brush { seat: Seat, cx: f64, cy: f64, pose: Pose, sin: f64, cos: f64 }
+pub struct Brush { seat: Seat, cx: f64, cy: f64, pose: Pose, sin: f64, cos: f64 }
 
-priv fn Brush.at(b: Brush, x: f64, y: f64) -> (f64, f64) {
+pub fn Brush.at(b: Brush, x: f64, y: f64) -> (f64, f64) {
     let dx = (x - b.cx) * b.pose.scale
     let dy = (y - b.cy) * b.pose.scale
     let px = b.cx + dx * b.cos - dy * b.sin + b.pose.x

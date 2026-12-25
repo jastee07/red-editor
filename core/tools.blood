@@ -19,7 +19,7 @@ pub const GUIDE: str = """
     - Look before you cut: `filmstrip` for a file or a stretch of the video, `see` for one frame, `transcript` for what is said. Judge from what you saw and heard, not from file names.
     - A comment with a drawing marks a spot on the picture. Call `see` with that comment's id: the drawing is painted on in red.
     - Make changes with `edit`, several at once when they belong together. The person sees them at once and can undo each `edit` as one step, so `summary` should name the change in their words ("Cut the slow start").
-    - After cutting or adding text, run `validate_edit` and inspect warnings. A gap may be intentional, such as a title over black.
+    - After cutting or adding text, run `validate_edit` and inspect warnings. A gap may be intentional, such as a title over black. So may a graphic near text: `see` it before you change it.
     - Afterwards check your work with `see` or `filmstrip`: is text readable, inside the frame, and not over a face? Fix it before you reply.
     - When a comment is dealt with, call `answer_comment` for it.
     - Pick a sensible option and say what you picked. Ask only when a wrong guess would waste their time, such as which take to use.
@@ -111,7 +111,7 @@ pub fn tool_list() -> Vec<(str, str, str)> {
     ]}}"#.replace("\n", "").replace("CLIP", clip).replace("STYLE", STYLE_SCHEMA).replace("DESIGN", DESIGN_SCHEMA.replace("\n", "").replace("    ", "")).replace("FIELDS", FIELDS_SCHEMA)
     [
         ("look", "The whole project as text: files, tracks, every clip with its id and times, and the person's open comments.", schema("", "")),
-        ("validate_edit", "Read-only timeline warnings in JSON, 50 per page. Times are frames [from,to) at fps. Clip 0 means no specific clip. Checks for an empty timeline, gaps across visible video tracks, empty text, captions under half a second and estimated text bounds outside the frame or vertical safe area (12–78%). Inspect warnings with see. No audio or pixel analysis.", schema(r#""offset":{"type":"integer","minimum":0,"description":"Number of findings to skip. Default 0. Restart if revision changes."}"#, "")),
+        ("validate_edit", "Read-only timeline warnings in JSON, 50 per page. Times are frames [from,to) at fps. Clip 0 means no specific clip. Checks for an empty timeline, gaps across visible video tracks, empty text, captions under half a second, captions shown at the same time, and text or graphics at rest outside the frame or vertical safe area (12–78%). Also for graphics that run into text, files missing from disk, and clips that start or stop inside a spoken word, in files that already have a transcript. `other` is the second clip when two are involved, else 0. Inspect warnings with see. No audio or pixel analysis.", schema(r#""offset":{"type":"integer","minimum":0,"description":"Number of findings to skip. Default 0. Restart if revision changes."}"#, "")),
         ("see", "One finished frame of the video as a picture. With `comment`, the moment that comment is about, with the person's drawing on it.", schema(r#""at":{"type":"number","description":"Seconds"},"comment":{"type":"integer"}"#, "")),
         ("filmstrip", "Frames spread evenly over a stretch, in one picture, read left to right then down. With `media`, frames of that file; without, frames of the finished video.", schema(r#""media":{"type":"integer"},"from":{"type":"number"},"to":{"type":"number"},"count":{"type":"integer","minimum":2,"maximum":16,"description":"Default 9"}"#, "")),
         ("save_version", "Save a named cut without changing history. Existing names cannot be overwritten.", revision_schema(r#""name":{"type":"string"}"#, r#""name","expected_revision""#)),
@@ -218,7 +218,7 @@ pub fn call_tool(root: str, name: str, args: str) -> Reply
         }
         "validate_edit" => {
             let a = read_args<ValidateArgs>(args)?
-            .Text(std.json.encode<EditReport>(validate_edit(load(root)?, a.offset)))
+            .Text(std.json.encode<EditReport>(validate_project(root, load(root)?, a.offset)))
         }
         "see" => see(root, read_args<SeeArgs>(args)?)?
         "filmstrip" => filmstrip(root, read_args<StripArgs>(args)?)?
