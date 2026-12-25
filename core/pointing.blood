@@ -156,6 +156,17 @@ pub fn Span.after(s: Span, before: Edit, after: Edit) -> Span {
     Span { from, to: std.num.clamp<i64>(s.to + after.length() - before.length(), from + 1, end) }
 }
 
+/// The highlight `p` in an edit that has changed: kept inside the video and on tracks that are still
+/// there, or `None` when nothing is left of it.
+pub fn still_there(p: Option<Pointed>, e: Edit) -> Option<Pointed> {
+    let .Some(old) = p else { return .None }
+    let tracks: Vec<u64> = []
+    for t in old.tracks { if e.find_track(t) is .Some(_) { tracks.push(t) } }
+    let gone = !old.tracks.is_empty() && tracks.is_empty()
+    if gone || old.span.from >= e.length() { return .None }
+    .Some(Pointed { span: Span { from: old.span.from, to: std.num.min<i64>(old.span.to, e.length()) }, tracks: move tracks, clip: old.clip })
+}
+
 /// The first change that lies wholly outside `s`, which is where the stretch is now.
 pub fn strayed(all: Vec<Touched>, s: Span) -> Option<Touched> {
     // An edge may be a few frames off: cuts are moved off words.

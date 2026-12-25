@@ -39,7 +39,7 @@ struct Crew {
     look_at: u64
     footage_at: u64
     me: str
-    hearer: Hearer
+    listener: Listener
     tutor: Tutor
     /// The edit last looked at, and when it will have been left alone long enough to mix.
     version: i64
@@ -56,12 +56,12 @@ fn crew(me: str) -> Crew {
         player: Player.new(), agent: Kid.empty(), heard: std.bytes.Bytes.new(), grumble: "", asked: "", export: Kid.empty(), export_said: std.bytes.Bytes.new()
         helper: Kid.empty(), helper_said: std.bytes.Bytes.new(), picking: false, pick_for: "", poster: Kid.empty(), poster_bytes: std.bytes.Bytes.new(), poster_for: 0
         fixer: Kid.empty(), fixer_said: std.bytes.Bytes.new(), ear: Kid.empty(), ear_said: std.bytes.Bytes.new(), ear_for: 0
-        studio: Studio.new(), seen: [], failed: [], stamp: (0, 0), look_at: 0, footage_at: 0, me: me.clone(), hearer: Hearer.new(), tutor: Tutor.new(), version: 0, calm_at: 0
+        studio: Studio.new(), seen: [], failed: [], stamp: (0, 0), look_at: 0, footage_at: 0, me: me.clone(), listener: Listener.new(), tutor: Tutor.new(), version: 0, calm_at: 0
     }
 }
 
 fn Crew.end(move c: Crew) needs { std.sys.Process } {
-    let Crew { player, agent, export, helper, poster, fixer, ear, studio, hearer, tutor, .. } = move c
+    let Crew { player, agent, export, helper, poster, fixer, ear, studio, listener, tutor, .. } = move c
     player.end()
     agent.end()
     export.end()
@@ -70,7 +70,7 @@ fn Crew.end(move c: Crew) needs { std.sys.Process } {
     fixer.end()
     ear.end()
     studio.end()
-    hearer.end()
+    listener.end()
     tutor.end()
 }
 
@@ -149,7 +149,7 @@ fn tend(mut s: Model, mut c: Crew, now: u64) -> Found needs { std.sys.Clock, std
     if c.agent.busy() && hear_agent(mut s, mut c)? { found.changed = true }
     // The agent has finished, one way or another.
     if s.point.asked is .Some(_) && s.busy.is_empty() { s.look_back()?; found.changed = true }
-    if c.hearer.tend(mut s, c.me, now) { found.changed = true }
+    if c.listener.tend(mut s, c.me, now) { found.changed = true }
     if move c.tutor.tend(mut s, now) is .Some(p) { found.pictures.push((s.lesson.picture, EXAMPLE, move p)) }
     if c.export.busy() && hear_export(mut s, mut c) { found.changed = true }
     if c.helper.busy() && hear_helper(mut s, mut c)? { found.changed = true }

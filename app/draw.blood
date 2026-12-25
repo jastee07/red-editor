@@ -137,7 +137,7 @@ priv fn one_note(s: Model, n: Note, mut v: ui.View<Msg>) {
                         color: .Some(ink), hover_color: .Some(c_ink()), bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), pressed_bg: .Some(ui.Color.clear())
                         pad: ui.Insets.zero(), font: ui.Font.sized(12.5, ui.FACE_SEMIBOLD)
                     })
-                    v.button_styled("jump", if n.strokes.is_empty() { "At ${clock(at)}" } else { "Drawing at ${clock(at)}" }, st, .Seek { at })
+                    v.button_styled("jump", if n.over is .Some(o) && n.strokes.is_empty() { "At ${clock(at)} to ${clock(at + o.to - o.from)}" } else if n.strokes.is_empty() { "At ${clock(at)}" } else { "Drawing at ${clock(at)}" }, st, .Seek { at })
                 } else { v.text("gone", "This moment was cut", words(mut v, 12.5, ui.FACE_MEDIUM, c_soft())) }
                 v.space()
                 if mine {
@@ -149,7 +149,7 @@ priv fn one_note(s: Model, n: Note, mut v: ui.View<Msg>) {
                 }
             }
         }
-        if n.over is .Some(o) { v.text("over", "On ${o.words()}", words(mut v, 12.0, ui.FACE_MEDIUM, if n.done { c_soft() } else { c_grease() })) }
+        if n.at is .None && n.over is .Some(o) { v.text("over", "On ${o.words()}", words(mut v, 12.0, ui.FACE_MEDIUM, if n.done { c_soft() } else { c_grease() })) }
         if !n.text.is_empty() { v.text("t", if mine { n.text.clone() } else { n.text.replace("**", "") }, words(mut v, 13.5, ui.FACE_REGULAR, if n.done { c_soft() } else { c_ink() })) }
         if !mine { words_used(s, n.text, mut v) }
     }
@@ -170,10 +170,12 @@ priv fn composer(s: Model, mut v: ui.View<Msg>) {
         v.field("say", "Tell your editor what you want", s.draft, ui.FieldSpec { w: .Fill, h: .Fixed(38.0), style: field }, |move text| .Draft { text: move text })
         v.on_key(.Enter, ui.Mods {}, .Send)
         v.row("send", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-            press(mut v, "pin", if s.point.mark is .Some(_) { "Comment here" } else { "Comment at ${clock(s.at)}" }, .Plain, .Comment)
+            let open = s.open_notes()
+            // The other buttons need the room when comments are waiting to be sent.
+            let tight = s.busy.is_empty() && open > 0 && s.draft.trim().is_empty() && s.strokes.is_empty()
+            press(mut v, "pin", if tight { "Comment" } else if s.point.mark is .Some(_) { "Comment here" } else { "Comment at ${clock(s.at)}" }, .Plain, .Comment)
             v.space()
             speak_button(s, mut v)
-            let open = s.open_notes()
             if !s.busy.is_empty() { press(mut v, "stop", "Stop", .Plain, .Stop) } else if s.draft.trim().is_empty() && s.strokes.is_empty() && open > 0 {
                 press(mut v, "go", if open == 1 { "Send 1 comment" } else { "Send ${open} comments" }, .Main, .Send)
             } else { press(mut v, "go", "Send", .Main, .Send) }

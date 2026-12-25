@@ -51,7 +51,7 @@ const COUNT: u64 = 3_000_000_000
 pub fn voice_update(mut s: Model, what: VoiceMsg) needs { std.sys.Fs } {
     match what {
         .Open => {
-            s.point.voice = .Off
+            s.point.hearing = .Off
             s.playing = false
             s.starting = false
             s.pen = false
@@ -70,7 +70,7 @@ pub fn voice_update(mut s: Model, what: VoiceMsg) needs { std.sys.Fs } {
         .Record { spot } => {
             if s.booth.live() { return }
             if !s.busy.is_empty() { s.booth.note = "Your editor is changing the video. Wait until it is done, or press Stop."; return }
-            s.point.voice = .Off
+            s.point.hearing = .Off
             s.playing = false
             s.starting = false
             s.notice = ""

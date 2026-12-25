@@ -87,6 +87,18 @@ test "changes show where the video is different and not what only moved" {
     assert red.changes(e, after(e, [.Trim { clip: second, end: .Some(13.0) }])) == [red.Touched { track: 1, from: 390, to: 390 }]
 }
 
+test "a highlight goes when what it was on goes" {
+    let e = film()
+    let p = red.Pointed { span: red.Span { from: 350, to: 420 }, tracks: [3, 1] }
+    let short = after(e, [.Cut { from: 0.0, to: 2.0 }])
+    assert red.still_there(.Some(p.clone()), short) == .Some(red.Pointed { span: red.Span { from: 350, to: 360 }, tracks: [3, 1] })
+    assert red.still_there(.Some(p.clone()), after(e, [.Cut { from: 0.0, to: 3.0 }])) is .None
+    let bare = after(e, [.RemoveTrack { track: 3 }])
+    assert red.still_there(.Some(red.Pointed { span: red.Span { from: 0, to: 60 }, tracks: [3] }), bare) is .None
+    if red.still_there(.Some(p.clone()), bare) is .Some(now) { assert now.tracks == [1u64] } else { assert false }
+    assert red.still_there(.None, e) is .None
+}
+
 test "one request is one undo, unless the person changed something meanwhile" {
     provide { std.sys.MemFs } {
         try {
