@@ -1,0 +1,469 @@
+/// How two cuts of the same video differ, told as what happened to each clip. Plain data in and
+/// out, so the agent can put it into words and the window can draw it.
+///
+/// Clips are matched in this order, and each clip is matched once:
+///
+/// 1. By id. Ids are never reused, so the same id is the same clip.
+/// 2. The same material in the same place on the same track: captions that were made again.
+/// 3. The same material elsewhere, nearest in time first: a clip taken out and put back. The same
+///    material is the same part of a file at the same speed, the same picture, the same words in
+///    the same look, or the same graphic.
+/// 4. One part of a file inside the other: a clip put back shorter or longer.
+/// 5. Words, or a graphic of the same name, with exactly the same time and track: new wording.
+///
+/// A clip left over is `split` when it shows a later part of a matched clip, `joined` when that
+/// clip took it back in, and otherwise `added` or `removed`. A match with nothing but a new id is
+/// no difference.
+namespace red
+
+/// One value that changed, as JSON. Fades are in seconds, everything else as the clip stores it.
+@derive(Eq, Show, std.Json)
+pub struct Property {
+    pub name: str
+    @std.Json(raw: true)
+    pub before: str
+    @std.Json(raw: true)
+    pub after: str
+}
+
+/// Where a clip sits, in seconds. `source_from` and `source_to` are times in its file.
+@derive(Eq, Show, std.Json)
+pub struct Spell {
+    @std.Json(omit_empty: true)
+    pub track: Option<u64> = .None
+    pub from: f64
+    pub to: f64
+    @std.Json(omit_empty: true)
+    pub source_from: Option<f64> = .None
+    @std.Json(omit_empty: true)
+    pub source_to: Option<f64> = .None
+}
+
+@derive(Eq, Show, std.Json)
+pub struct CutChange {
+    pub kind: str
+    /// The id in the later cut, or in the earlier one when the clip is gone.
+    @std.Json(omit_empty: true)
+    pub clip: Option<u64> = .None
+    /// The other clip this one was matched with, when its id is not the same.
+    @std.Json(omit_empty: true)
+    pub was_clip: Option<u64> = .None
+    @std.Json(omit_empty: true)
+    pub track: Option<u64> = .None
+    @std.Json(omit_empty: true)
+    pub media: Option<u64> = .None
+    /// The file, words, graphic or track it is about.
+    @std.Json(omit_empty: true)
+    pub what: str = ""
+    @std.Json(omit_empty: true)
+    pub before: Option<Spell> = .None
+    @std.Json(omit_empty: true)
+    pub after: Option<Spell> = .None
+    /// How many clips: on a track, or in a shift.
+    @std.Json(omit_empty: true)
+    pub count: Option<u64> = .None
+    /// Seconds later, or earlier when negative.
+    @std.Json(omit_empty: true)
+    pub by: Option<f64> = .None
+    /// The first clips of a shift.
+    @std.Json(omit_empty: true)
+    pub clips: Vec<u64> = []
+    @std.Json(omit_empty: true)
+    pub changed: Vec<Property> = []
+}
+
+pub const COMPARE_PAGE: u64 = 50
+
+/// A clip with what is needed to recognise it.
+priv struct Held { track: u64, clip: Clip, still: bool, what: str }
+
+/// Which clip of the other cut each clip is, by place in the list.
+priv struct Pairs { old: Vec<Option<u64>>, new: Vec<Option<u64>> }
+
+/// Clips that are parts of a matched clip in the other cut. `last` marks the final one, `whole`
+/// the matched clips whose parts together still show all of it.
+priv struct Parts { of: Vec<Option<u64>>, last: Vec<bool>, some: Vec<bool>, whole: Vec<bool> }
+
+priv struct Dated { at: i64, n: u64, change: CutChange }
+
+/// Everything that differs, in a fixed order: tracks, files, clips by time, then shifts. Clips
+/// that only moved together because the time before them changed are one `shifted` entry, last, so
+/// one early cut does not hide the real change behind every later clip.
+pub fn compare_cuts(before: Edit, after: Edit) -> Vec<CutChange> {
+    let out = compare_tracks(before, after)
+    compare_media(before, after, mut out)
+    let olds = held_clips(before)
+    let news = held_clips(after)
+    let pairs = match_clips(olds, news)
+    let split = find_parts(olds, news, pairs.new, pairs.old)
+    let joined = find_parts(news, olds, pairs.old, pairs.new)
+
+    // A trimmed clip has two edges that moved; the clips around it say which move was the shift.
+    let shifts: Map<i64, Vec<u64>> = Map.new()
+    let by: Vec<i64> = [0 for _ in news]
+    for ni in 0..news.len() {
+        if pairs.old[ni] is .Some(oi) && olds[oi].track == news[ni].track && olds[oi].clip.len == news[ni].clip.len {
+            by[ni] = news[ni].clip.start - olds[oi].clip.start
+            if by[ni] != 0 { shifts.push_entry(by[ni], ni) }
+        }
+    }
+    for ni in 0..news.len() {
+        if pairs.old[ni] is .Some(oi) && olds[oi].track == news[ni].track && olds[oi].clip.len != news[ni].clip.len {
+            by[ni] = slide(olds[oi], news[ni], shifts)
+            if by[ni] != 0 { shifts.push_entry(by[ni], ni) }
+        }
+    }
+
+    let dated: Vec<Dated> = []
+    for ni in 0..news.len() {
+        let s = news[ni]
+        let base = CutChange { kind: "", clip: .Some(s.clip.id), what: s.what.clone(), after: .Some(spell(s)) }
+        if pairs.old[ni] is .Some(oi) {
+            let was = olds[oi]
+            if was.clip.id != s.clip.id { base.was_clip = .Some(was.clip.id) }
+            base.before = .Some(spell(was))
+            let together = if shifts.get_view(by[ni]) is .Some(all) { all.len() > 1 } else { false }
+            if was.track != s.track || (by[ni] != 0 && !together) {
+                date(mut dated, s.clip.start, CutChange { kind: "moved", ..base.clone() })
+            }
+            if was_trimmed(was, s) && !split.whole[oi] && !joined.whole[ni] {
+                date(mut dated, s.clip.start, CutChange { kind: "trimmed", ..base.clone() })
+            }
+            // The fade out went with the last part.
+            let changed = clip_changes(was.clip, s.clip, false, split.some[oi] || joined.some[ni])
+            if !changed.is_empty() { date(mut dated, s.clip.start, CutChange { kind: "changed", changed, ..base.clone() }) }
+        } else if split.of[ni] is .Some(oi) {
+            let whole = olds[oi]
+            let changed = clip_changes(whole.clip, s.clip, true, !split.last[ni])
+            date(mut dated, s.clip.start, CutChange {
+                kind: "split", was_clip: .Some(whole.clip.id), before: .Some(spell(part_in(whole, s))), changed, ..base.clone()
+            })
+        } else {
+            date(mut dated, s.clip.start, CutChange { kind: "added", ..base.clone() })
+        }
+    }
+    for oi in 0..olds.len() {
+        if pairs.new[oi] is .Some(_) { continue }
+        let s = olds[oi]
+        let gone = CutChange { kind: "removed", clip: .Some(s.clip.id), what: s.what.clone(), before: .Some(spell(s)) }
+        if joined.of[oi] is .Some(ni) {
+            let whole = news[ni]
+            gone.kind = "joined"
+            gone.clip = .Some(whole.clip.id)
+            gone.was_clip = .Some(s.clip.id)
+            gone.after = .Some(spell(part_in(whole, s)))
+            gone.changed = clip_changes(s.clip, whole.clip, true, !joined.last[oi])
+        }
+        date(mut dated, s.clip.start, move gone)
+    }
+    in_order(mut dated, mut out)
+
+    let moved: Vec<Dated> = []
+    for step in shifts.keys_view() {
+        let .Some(all) = shifts.get_view(step) else { continue }
+        if all.len() < 2 { continue }
+        let c = CutChange { kind: "shifted", count: .Some(all.len()), by: .Some(exact_seconds(step)) }
+        let was: Option<(i64, i64)> = .None
+        let now: Option<(i64, i64)> = .None
+        for ni in all.view_of() {
+            if c.clips.len() < COMPARE_PAGE { c.clips.push(news[ni].clip.id) }
+            now = .Some(widen(now, news[ni].clip))
+            if pairs.old[ni] is .Some(oi) { was = .Some(widen(was, olds[oi].clip)) }
+        }
+        let first: i64 = 0
+        if was is .Some((from, to)) { first = from; c.before = .Some(Spell { from: exact_seconds(from), to: exact_seconds(to) }) }
+        if now is .Some((from, to)) { c.after = .Some(Spell { from: exact_seconds(from), to: exact_seconds(to) }) }
+        date(mut moved, first, move c)
+    }
+    in_order(mut moved, mut out)
+    out
+}
+
+priv fn date(mut list: Vec<Dated>, at: i64, move change: CutChange) {
+    let n = list.len()
+    list.push(Dated { at, n, change })
+}
+
+priv fn in_order(mut list: Vec<Dated>, mut out: Vec<CutChange>) {
+    list.sort_by({ a, b => if a.at == b.at { a.n.cmp(b.n) } else { a.at.cmp(b.at) } })
+    for d in list { out.push(d.change.clone()) }
+}
+
+priv fn widen(span: Option<(i64, i64)>, c: Clip) -> (i64, i64) {
+    if span is .Some((from, to)) { (std.num.min<i64>(from, c.start), std.num.max<i64>(to, c.end())) } else { (c.start, c.end()) }
+}
+
+/// Seconds to the millisecond, enough to name every frame.
+priv fn exact_seconds(at: i64) -> f64 { std.f64.round(seconds(at) * 1000.0) / 1000.0 }
+
+priv fn compare_tracks(before: Edit, after: Edit) -> Vec<CutChange> {
+    let out: Vec<CutChange> = []
+    for t in before.tracks {
+        if after.find_track(t.id) is .None { out.push(CutChange { kind: "track_removed", track: .Some(t.id), what: t.name.clone(), count: .Some(t.clips.len()) }) }
+    }
+    let now: Vec<u64> = []
+    for t in after.tracks {
+        let .Some(i) = before.find_track(t.id) else {
+            out.push(CutChange { kind: "track_added", track: .Some(t.id), what: t.name.clone(), count: .Some(t.clips.len()) })
+            continue
+        }
+        now.push(t.id)
+        let changed = json_changes(bare(before.tracks[i]), bare(t), ["clips"])
+        if !changed.is_empty() { out.push(CutChange { kind: "track_changed", track: .Some(t.id), what: t.name.clone(), changed }) }
+    }
+    let was: Vec<u64> = []
+    for t in before.tracks { if now.contains(t.id) { was.push(t.id) } }
+    if was != now {
+        let order = Property { name: "order", before: std.json.encode<Vec<u64>>(was), after: std.json.encode<Vec<u64>>(now) }
+        out.push(CutChange { kind: "tracks_reordered", changed: [move order] })
+    }
+    out
+}
+
+/// A track's own settings as JSON.
+priv fn bare(t: Track) -> str {
+    let own = Track { id: t.id, name: t.name.clone(), kind: t.kind, hidden: t.hidden, muted: t.muted, music: t.music }
+    std.json.encode<Track>(own)
+}
+
+priv fn compare_media(before: Edit, after: Edit, mut out: Vec<CutChange>) {
+    for m in before.media {
+        if after.find_media(m.id) is .None { out.push(CutChange { kind: "media_removed", media: .Some(m.id), what: m.name.clone() }) }
+    }
+    for m in after.media {
+        let .Some(i) = before.find_media(m.id) else {
+            out.push(CutChange { kind: "media_added", media: .Some(m.id), what: m.name.clone() })
+            continue
+        }
+        let changed = json_changes(std.json.encode<Media>(before.media[i]), std.json.encode<Media>(m), [])
+        if !changed.is_empty() { out.push(CutChange { kind: "media_changed", media: .Some(m.id), what: m.name.clone(), changed }) }
+    }
+}
+
+/// Every clip in time order, lower tracks first.
+priv fn held_clips(e: Edit) -> Vec<Held> {
+    let out: Vec<(u64, Held)> = []
+    for t in e.tracks {
+        for c in t.clips {
+            let what = if c.graphic is .Some(g) { g.name.clone() }
+                else if c.media == 0 { c.text.clone() }
+                else if e.find_media(c.media) is .Some(i) { e.media[i].name.clone() }
+                else { "" }
+            out.push((out.len(), Held { track: t.id, clip: c.clone(), still: is_still(e, c), what }))
+        }
+    }
+    out.sort_by({ a, b => if a.1.clip.start == b.1.clip.start { a.0.cmp(b.0) } else { a.1.clip.start.cmp(b.1.clip.start) } })
+    [s.1.clone() for s in out]
+}
+
+priv fn spell(s: Held) -> Spell {
+    let c = s.clip
+    let out = Spell { track: .Some(s.track), from: exact_seconds(c.start), to: exact_seconds(c.end()) }
+    if !s.still {
+        out.source_from = .Some(exact_seconds(c.src_in))
+        out.source_to = .Some(exact_seconds(c.src_in + c.source_len(c.len)))
+    }
+    out
+}
+
+/// What a clip shows, whatever its id, place and style.
+priv fn material(s: Held) -> str {
+    let c = s.clip
+    if c.graphic is .Some(g) { return "graphic ${std.json.encode<Graphic>(g)}" }
+    if c.media == 0 { return "words ${std.json.encode<Look>(c.look)} ${c.text}" }
+    if s.still { "file ${c.media}" } else { "file ${c.media} ${c.src_in} ${c.len} ${c.speed}" }
+}
+
+priv fn Pairs.link(mut p: Pairs, oi: u64, ni: u64) {
+    p.old[ni] = .Some(oi)
+    p.new[oi] = .Some(ni)
+}
+
+/// See the rules at the top of this file.
+priv fn match_clips(olds: Vec<Held>, news: Vec<Held>) -> Pairs {
+    let p = Pairs { old: [Option<u64>.None for _ in news], new: [Option<u64>.None for _ in olds] }
+    let ids: Map<u64, u64> = Map.new()
+    for oi in 0..olds.len() { ids.insert(olds[oi].clip.id, oi) }
+    for ni in 0..news.len() { if ids.lookup(news[ni].clip.id) is .Some(oi) { p.link(oi, ni) } }
+
+    let alike: Map<str, Vec<u64>> = Map.new()
+    for oi in 0..olds.len() { if p.new[oi] is .None { alike.push_entry(material(olds[oi]), oi) } }
+    for exact in [true, false] {
+        for ni in 0..news.len() {
+            if p.old[ni] is .Some(_) { continue }
+            let .Some(some) = alike.get_view(material(news[ni])) else { continue }
+            let best: Option<u64> = .None
+            let near: i64 = 0
+            for oi in some.view_of() {
+                if p.new[oi] is .Some(_) || (exact && !same_slot(olds[oi], news[ni])) { continue }
+                let far = (olds[oi].clip.start - news[ni].clip.start).abs()
+                if best is .None || far < near { best = .Some(oi); near = far }
+            }
+            if best is .Some(oi) { p.link(oi, ni) }
+        }
+    }
+    for oi in 0..olds.len() {
+        if p.new[oi] is .Some(_) || olds[oi].still { continue }
+        let best: Option<u64> = .None
+        for ni in 0..news.len() {
+            if p.old[ni] is .Some(_) || news[ni].still { continue }
+            if !part_of(olds[oi].clip, news[ni].clip) && !part_of(news[ni].clip, olds[oi].clip) { continue }
+            let sooner = if best is .Some(b) { news[ni].clip.src_in < news[b].clip.src_in } else { true }
+            if sooner { best = .Some(ni) }
+        }
+        if best is .Some(ni) { p.link(oi, ni) }
+    }
+    for oi in 0..olds.len() {
+        if p.new[oi] is .Some(_) || olds[oi].clip.media != 0 { continue }
+        let slot = news.find_index({ s => s.clip.media == 0 && same_slot(s, olds[oi]) && same_sort(s.clip, olds[oi].clip) })
+        if slot is .Some(ni) && p.old[ni] is .None { p.link(oi, ni) }
+    }
+    p
+}
+
+priv fn same_slot(a: Held, b: Held) -> bool { a.track == b.track && a.clip.start == b.clip.start && a.clip.len == b.clip.len }
+
+priv fn same_sort(a: Clip, b: Clip) -> bool {
+    if a.graphic is .Some(x) && b.graphic is .Some(y) { return x.name == y.name }
+    a.graphic is .None && b.graphic is .None
+}
+
+/// Whether `part` shows nothing of its file that `whole` does not.
+priv fn part_of(part: Clip, whole: Clip) -> bool {
+    part.media == whole.media && part.src_in >= whole.src_in && source_end(part) <= source_end(whole)
+}
+
+priv fn source_end(c: Clip) -> i64 { c.src_in + c.source_len(c.len) }
+
+/// Source frames that rounding to whole frames can lose at these speeds.
+priv fn slack(a: Clip, b: Clip) -> i64 {
+    if a.speed == b.speed && a.speed % 100 == 0 { 0 } else { 1 + std.num.max<i64>(a.speed, b.speed) / 100 }
+}
+
+/// The unmatched clips of `cut` that carry on where the match of a clip in `wholes` stops. A split
+/// keeps the id on the left part and moves `src_in` on for the right one, words included.
+priv fn find_parts(wholes: Vec<Held>, cut: Vec<Held>, left: Vec<Option<u64>>, matched: Vec<Option<u64>>) -> Parts {
+    let out = Parts {
+        of: [Option<u64>.None for _ in cut], last: [false for _ in cut]
+        some: [false for _ in wholes], whole: [false for _ in wholes]
+    }
+    let free: Vec<u64> = []
+    for i in 0..cut.len() { if matched[i] is .None { free.push(i) } }
+    free.sort_by({ a, b => if cut[a].clip.src_in == cut[b].clip.src_in { a.cmp(b) } else { cut[a].clip.src_in.cmp(cut[b].clip.src_in) } })
+    for wi in 0..wholes.len() {
+        let .Some(li) = left[wi] else { continue }
+        let whole = wholes[wi].clip
+        let shown = source_end(cut[li].clip)
+        let gap = cut[li].clip.src_in != whole.src_in
+        let last: Option<u64> = .None
+        for i in free {
+            let c = cut[i].clip
+            if out.of[i] is .Some(_) || c.src_in < shown || !part_of(c, whole) { continue }
+            if c.text != whole.text || c.graphic != whole.graphic { continue }
+            if c.src_in - shown > slack(c, whole) { gap = true }
+            shown = source_end(c)
+            out.of[i] = .Some(wi)
+            last = .Some(i)
+        }
+        if last is .Some(i) {
+            out.last[i] = true
+            out.some[wi] = true
+            out.whole[wi] = !gap && source_end(whole) - shown <= slack(cut[i].clip, whole)
+        }
+    }
+    out
+}
+
+/// Where the material of `part` sits in `whole`.
+priv fn part_in(whole: Held, part: Held) -> Held {
+    let own = part.clip.clone()
+    own.start = whole.clip.start + (own.src_in - whole.clip.src_in) * 100 / whole.clip.speed
+    own.len = std.num.max<i64>(own.source_len(own.len) * 100 / whole.clip.speed, 1)
+    own.speed = whole.clip.speed
+    Held { track: whole.track, clip: own, still: part.still, what: part.what.clone() }
+}
+
+/// How far a clip with a new length moved. 0 when one edge, or the moment it shows, stayed put.
+priv fn slide(was: Held, now: Held, shifts: Map<i64, Vec<u64>>) -> i64 {
+    let left = now.clip.start - was.clip.start
+    let right = now.clip.end() - was.clip.end()
+    if left == 0 || right == 0 { return 0 }
+    let inside = left
+    if was.still {
+        if (left > 0) != (right > 0) { return 0 }
+    } else {
+        inside = left - (now.clip.src_in - was.clip.src_in) * 100 / now.clip.speed
+        if inside.abs() <= slack(was.clip, now.clip) { return 0 }
+    }
+    for by in [left, inside, right] { if shifts.contains(by) { return by } }
+    left
+}
+
+/// Whether other footage, or more or less of it, is shown. A new speed alone also changes the
+/// length, but not what is shown.
+priv fn was_trimmed(was: Held, now: Held) -> bool {
+    let a = was.clip
+    let b = now.clip
+    if !was.still && a.src_in != b.src_in { return true }
+    // A part of a graphic also depends on how long the whole is.
+    if a.graphic is .Some(_) && (a.src_in != b.src_in || a.whole() != b.whole()) { return true }
+    if a.speed == b.speed { a.len != b.len } else { (a.source_len(a.len) - b.source_len(b.len)).abs() > slack(a, b) }
+}
+
+/// Values that differ, apart from time and place. Reading them from the clip's JSON means a new
+/// property is compared without being listed here. At an edge made by a split, `cut_in` and
+/// `cut_out`, a fade that is gone is part of the split.
+priv fn clip_changes(was: Clip, now: Clip, cut_in: bool, cut_out: bool) -> Vec<Property> {
+    let out = json_changes(clip_json(was), clip_json(now), ["id", "start", "len", "src_in", "run", "graphic"])
+    if cut_in && (was.fade_in == 0 || now.fade_in == 0) { out.retain({ p => p.name != "fade_in" }) }
+    if cut_out && (was.fade_out == 0 || now.fade_out == 0) { out.retain({ p => p.name != "fade_out" }) }
+    for p in mut out {
+        if p.name == "fade_in" { p.before = std.json.encode<f64>(exact_seconds(was.fade_in)); p.after = std.json.encode<f64>(exact_seconds(now.fade_in)) }
+        if p.name == "fade_out" { p.before = std.json.encode<f64>(exact_seconds(was.fade_out)); p.after = std.json.encode<f64>(exact_seconds(now.fade_out)) }
+    }
+    if was.graphic is .Some(a) && now.graphic is .Some(b) && a != b {
+        let old = a.clone()
+        let new = b.clone()
+        for f in a.fields {
+            let i = b.fields.find_index({ o => o.name == f.name })
+            let value = if i is .Some(at) { std.json.encode<str>(b.fields[at].value) } else { "null" }
+            let before = std.json.encode<str>(f.value)
+            if before != value { out.push(Property { name: "field ${f.name}", before, after: value }) }
+        }
+        for f in b.fields {
+            if a.fields.find_index({ o => o.name == f.name }) is .None {
+                out.push(Property { name: "field ${f.name}", before: "null", after: std.json.encode<str>(f.value) })
+            }
+        }
+        old.fields = []
+        new.fields = []
+        // A design is too long to repeat; its name and the fact that it changed are enough.
+        if old != new { out.push(Property { name: "design", before: std.json.encode<str>(a.name), after: std.json.encode<str>(b.name) }) }
+    }
+    out
+}
+
+/// A clip as JSON, without the design of its graphic.
+priv fn clip_json(c: Clip) -> str {
+    let own = c.clone()
+    own.graphic = .None
+    std.json.encode<Clip>(own)
+}
+
+/// The keys of two JSON objects of one type whose values are not the same, but for `skip`.
+priv fn json_changes(before: str, after: str, skip: Vec<str>) -> Vec<Property> {
+    let out: Vec<Property> = []
+    if before == after { return out }
+    let a = std.json.Value.parse(before) catch { std.json.Bad { .. } => .Null }
+    let b = std.json.Value.parse(after) catch { std.json.Bad { .. } => .Null }
+    if b is .Object { keys, .. } {
+        for i in 0..keys.len() {
+            let key = keys[i]
+            if skip.contains(key) { continue }
+            let old = if a.get_view(key) is .Some(v) { v.encode() } else { "null" }
+            let new = if b.get_view(key) is .Some(v) { v.encode() } else { "null" }
+            if old != new { out.push(Property { name: key.clone(), before: old, after: new }) }
+        }
+    }
+    out
+}
