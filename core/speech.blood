@@ -60,6 +60,8 @@ pub fn whisper_model() -> Option<str> needs { std.sys.Env, std.sys.Fs } {
 pub fn transcribe(root: str, m: Media) -> Transcript needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Refused } {
     if has_transcript(root, m.id) { return read_transcript(root, m.id)? }
     if !m.sound { fail Refused { why: "\"${m.name}\" has no sound." } }
+    // Whisper makes up words for wind and traffic, so footage without talking is not given to it.
+    if no_talking(judge(levels(root, m)?)) { return keep_silent(root, m)? }
     if std.sys.which("whisper-cli", .AllowScripts) is .None {
         fail Refused { why: "Red cannot listen to speech yet: `whisper-cli` is not installed. `red doctor` says how to add it." }
     }
@@ -89,10 +91,21 @@ pub fn transcribe(root: str, m: Media) -> Transcript needs { std.sys.Env, std.sy
     }
     let (words, marks) = parse_whisper(said)
     let heard = Transcript { words: place_words(words, marks, levels(root, m)?) }
+    // It can also go on after the end of the file.
+    heard.words.retain({ w => frames(w.from) < m.frames })
     // Footage where nobody talks is remembered as that, so it does not keep the rest from being heard.
-    if heard.words.is_empty() { write_file(words_file(root, m.id), std.json.encode<Transcript>(heard))?; return heard }
+    if heard.words.is_empty() { return keep_silent(root, m)? }
     save_transcript(root, m, heard.clone())?
     heard
+}
+
+/// Whether a file is too quiet or too even to hold talking: words always stand out from the pauses
+/// between them.
+pub fn no_talking(l: Loudness) -> bool { l.top < -62.0 || l.speech - l.noise < 5.0 }
+
+priv fn keep_silent(root: str, m: Media) -> Transcript needs { std.sys.Fs } fails { Refused } {
+    write_file(words_file(root, m.id), std.json.encode<Transcript>(Transcript {}))?
+    Transcript {}
 }
 
 /// What whisper.cpp calls the model in `file`, which it must know to time words well. `None` for a

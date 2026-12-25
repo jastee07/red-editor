@@ -189,6 +189,7 @@ priv fn doctor() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys
     let mics = red.microphones()
     if mics.is_empty() {
         say("Optional A microphone, to record your voice over the video. None was found.")
+        say("         Plug one in, or switch it on in your computer's sound settings")
     } else {
         say("OK       Microphone: ${mics[0].name}${if mics.len() > 1 { " and ${mics.len() - 1} more" } else { "" }}")
         if mac { say("         If Red cannot hear you: ${red.MAC_PERMISSION}") }

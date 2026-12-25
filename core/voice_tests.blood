@@ -137,7 +137,7 @@ test "the quiet around the words is found, and silence is not a recording" {
     let l: Vec<u8> = []
     // The countdown, a second of nothing, two seconds of talking, two of nothing and a click.
     for (long, level) in [(90i64, 60u8), (30i64, 62u8), (60i64, 140u8), (57i64, 60u8), (3i64, 150u8)] { for _ in 0..long { l.push(level) } }
-    assert red.spoken_part(l, 90, 150) == .Some((24, 105))
+    assert red.spoken_part(l, 90, 150) == .Some((24, 105, 90))
     let none: Vec<u8> = Vec.filled(200, 0u8)
     assert red.spoken_part(none, 90, 100) == .None
 }
@@ -184,4 +184,14 @@ test "a recording is numbered after the ones that are there" {
 test "the agent has no way to start a recording" {
     for (name, _, _) in red.tool_list() { assert !name.contains("record") }
     assert red.GUIDE.contains("Only they can start it")
+}
+
+test "footage with only wind in it has no talking, and a voice over a loud room does" {
+    let wind: Vec<u8> = []
+    let talk: Vec<u8> = []
+    for i in 0..300u64 {
+        wind.push(if i % 3 == 0 { 122u8 } else { 118u8 })
+        talk.push(if i % 30 < 20 { 150u8 } else { 124u8 })
+    }
+    assert red.no_talking(red.judge(wind)) && !red.no_talking(red.judge(talk))
 }

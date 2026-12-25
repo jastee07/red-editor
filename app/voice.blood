@@ -24,7 +24,9 @@ pub struct Booth {
     heard: bool = false
     /// The microphone is open but sends no sound at all.
     dead: bool = false
+    /// Why the microphone cannot be used, and anything else to tell the person.
     trouble: str = ""
+    note: str = ""
     go: bool = false
     halt: bool = false
     /// The place this is another try at, or 0.
@@ -55,6 +57,7 @@ pub fn voice_update(mut s: Model, what: VoiceMsg) needs { std.sys.Fs } {
             s.booth.open = true
             s.booth.looked = false
             s.booth.trouble = ""
+            s.booth.note = ""
             let chosen = s.selected
             let own = if s.shown.find_clip(chosen) is .Some((ti, ci)) { s.shown.take_of(s.shown.tracks[ti].clips[ci].media) is .Some(_) } else { false }
             s.booth.clip = if own { chosen } else { 0 }
@@ -65,12 +68,13 @@ pub fn voice_update(mut s: Model, what: VoiceMsg) needs { std.sys.Fs } {
         .Aloud => s.booth.aloud = !s.booth.aloud
         .Record { spot } => {
             if s.booth.live() { return }
-            if !s.busy.is_empty() { s.booth.trouble = "Your editor is changing the video. Wait until it is done, or press Stop."; return }
+            if !s.busy.is_empty() { s.booth.note = "Your editor is changing the video. Wait until it is done, or press Stop."; return }
             s.playing = false
             s.starting = false
             s.notice = ""
             s.booth.open = true
             s.booth.trouble = ""
+            s.booth.note = ""
             s.booth.spot = spot
             if spot != 0 && s.shown.spot_start(spot) is .Some(at) { s.at = at }
             s.at = record_from(s)
@@ -144,6 +148,8 @@ pub struct Studio {
     priv since: u64
     priv rolled: u64
     priv spoke_at: u64
+    /// When sound last came in.
+    priv fed_at: u64
     priv lost: bool
     /// Recordings a crash left behind, with their size at the last look.
     priv found: Vec<(str, u64)>
@@ -157,7 +163,7 @@ pub fn Studio.new() -> Studio {
     Studio {
         mic: Kid.empty(), pcm: std.bytes.Bytes.new(), errors: std.bytes.Bytes.new(), open_mic: "", opened_at: 0, samples: 0, began: 0, any: false
         lister: Kid.empty(), listed: std.bytes.Bytes.new(), guide: Kid.empty(), guide_said: std.bytes.Bytes.new(), guided: false
-        lander: Kid.empty(), landed: std.bytes.Bytes.new(), name: "", slip: Slip { file: "", at: 0, from: 0 }, since: 0, rolled: 0, spoke_at: 0, lost: false
+        lander: Kid.empty(), landed: std.bytes.Bytes.new(), name: "", slip: Slip { file: "", at: 0, from: 0 }, since: 0, rolled: 0, spoke_at: 0, fed_at: 0, lost: false
         found: [], check_at: 0, tried: [], rescue: false, liked: false
     }
 }
@@ -255,7 +261,9 @@ pub fn Studio.tend(mut t: Studio, mut s: Model, mut p: Player, me: str) -> (bool
                 }
                 // Someone who has said the last word and leaves it at that is done.
                 let over = s.booth.past && s.shown.length() > 0 && now - t.spoke_at > 4_000_000_000
-                if halt || over || !t.mic.busy() {
+                // A microphone that was unplugged can also just go quiet, without an end.
+                if t.mic.busy() && now > t.fed_at + 3_000_000_000 { t.lost = true }
+                if halt || over || t.lost || !t.mic.busy() {
                     t.slip.long = std.num.max<i64>(frame_of(now, t.began) - t.slip.from, 1)
                     write_slip(s.root, t.name, t.slip)?
                     t.mic.tell("q")
@@ -345,6 +353,7 @@ priv fn Studio.hear_mic(mut t: Studio, mut s: Model) -> bool needs { std.sys.Clo
     let changed = false
     if new > 0 {
         t.samples += new
+        t.fed_at = now
         let long = t.samples * 1_000_000_000 / 12_000
         if now > long { t.began = std.num.min<u64>(t.began, now - long) }
     }
@@ -445,7 +454,7 @@ priv fn Studio.hear_lander(mut t: Studio, mut s: Model) -> bool needs { std.sys.
     if !saved { s.booth.phase = .Off }
     if clip == 0 {
         if saved { s.notice = told.clone() } else {
-            s.booth.trouble = if told.is_empty() { "The recording could not be put in the video. It is safe in the recordings folder." } else { told.clone() }
+            s.booth.note = if told.is_empty() { "The recording could not be put in the video. It is safe in the recordings folder." } else { told.clone() }
             s.at = s.booth.from
         }
         return true
@@ -460,7 +469,7 @@ priv fn Studio.hear_lander(mut t: Studio, mut s: Model) -> bool needs { std.sys.
     t.lost = false
     s.choose(clip)
     s.booth.clip = clip
-    s.booth.trouble = told.clone()
+    s.booth.note = told.clone()
     s.at = s.booth.from
     true
 }
@@ -536,13 +545,14 @@ pub fn voice_panel(s: Model, mut v: ui.View<Msg>) {
             v.space()
             if !b.live() { press(mut v, "close", "Close", .Quiet, .Voice { what: .Close }) }
         }
-        if !b.trouble.is_empty() {
+        let told = if b.trouble.is_empty() { b.note.clone() } else { b.trouble.clone() }
+        if !told.is_empty() {
             let box = v.style(ui.Style { bg: .Some(c_raised()), radius: 6.0, pad: ui.Insets.xy(10.0, 8.0) })
-            v.col("trouble", ui.Box { w: .Fill, style: box }) { mut v => v.text("t", b.trouble, words(mut v, 12.5, ui.FACE_REGULAR, c_words())) }
+            v.col("trouble", ui.Box { w: .Fill, style: box }) { mut v => v.text("t", told, words(mut v, 12.5, ui.FACE_REGULAR, c_words())) }
         }
         if !b.looked && !b.live() { v.text("looking", "Looking for your microphone", body); return }
         if b.mic.is_empty() { press(mut v, "again", "Look again", .Plain, .Voice { what: .Look }); return }
-        meter(s, mut v)
+        if b.trouble.is_empty() { meter(s, mut v) }
         match b.phase {
             .Rolling => {
                 v.text("rec", "Recording ${clock(b.long)}", words(mut v, 17.0, ui.FACE_SEMIBOLD, c_grease()))
@@ -558,7 +568,7 @@ pub fn voice_panel(s: Model, mut v: ui.View<Msg>) {
             }
             .Off => ()
         }
-        if !b.trouble.is_empty() && b.clip == 0 { press(mut v, "again", "Look again", .Plain, .Voice { what: .Look }) }
+        if !b.trouble.is_empty() { press(mut v, "again", "Look again", .Plain, .Voice { what: .Look }) }
         let mine = if s.shown.find_clip(b.clip) is .Some((ti, ci)) { s.shown.tracks[ti].clips[ci].clone() } else { Clip { id: 0, start: 0, len: 1 } }
         if s.shown.take_of(mine.media) is .Some(k) {
             v.row("mine", ui.Box { gap: 6.0 }) { mut v =>

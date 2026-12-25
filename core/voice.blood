@@ -336,9 +336,9 @@ pub fn left_over(root: str) -> Vec<(str, u64)> needs { std.sys.Fs } {
 /// Under this nothing was said into the microphone, in decibels.
 const SILENT: f64 = -62.0
 
-/// The part of a recording that is worth keeping: frames of quiet before the first word, and the
-/// length up to a breath after the last one. `None` when nothing is heard.
-pub fn spoken_part(levels: Vec<u8>, from: i64, long: i64) -> Option<(i64, i64)> {
+/// The part of a recording that is worth keeping: frames of quiet before the first word, the length
+/// up to a breath after the last one, and the length up to the last word itself. `None` when nothing is heard.
+pub fn spoken_part(levels: Vec<u8>, from: i64, long: i64) -> Option<(i64, i64, i64)> {
     let was = judge(levels)
     if was.top < SILENT { return .None }
     // Halfway between the room and the talking, and never more than 25 dB under the talking.
@@ -354,7 +354,7 @@ pub fn spoken_part(levels: Vec<u8>, from: i64, long: i64) -> Option<(i64, i64)> 
         last = i
     }
     let .Some(lead) = first else { return .None }
-    .Some((std.num.max<i64>(lead - 6, 0), std.num.min<i64>(last + 1 + FPS / 2, std.num.max<i64>(long - 4, last + 1))))
+    .Some((std.num.max<i64>(lead - 6, 0), std.num.min<i64>(last + 1 + FPS / 2, std.num.max<i64>(long - 4, last + 1)), last + 1))
 }
 
 /// Puts recording `name` on the timeline as one undo step, with its sound repaired. Returns the new
@@ -374,7 +374,7 @@ pub fn land(root: str, name: str) -> (u64, str) needs { std.sys.Fs, std.sys.Proc
     let from = std.num.clamp<i64>(s.from, 0, m.frames)
     let long = if s.long == 0 { m.frames - from } else { std.num.min<i64>(s.long, m.frames - from) }
     let levels = levels_of(mono(root, m, 0, m.frames)?)
-    let .Some((lead, len)) = spoken_part(levels, from, long) else {
+    let .Some((lead, len, said)) = spoken_part(levels, from, long) else {
         // Nothing to place, but the file stays.
         let _ = try std.sys.Fs.remove(slip_file(root, name))
         fail Refused { why: "I could not hear you in that recording, so I left it off the video. The file is still in the recordings folder. Check that the right microphone is chosen and switched on, then try again." }
@@ -385,7 +385,10 @@ pub fn land(root: str, name: str) -> (u64, str) needs { std.sys.Fs, std.sys.Proc
     let ends: i64 = 0
     let p = change(root, .You, "Recorded your voice", { mut e =>
         ends = e.length()
-        match try e.add_take(m, take, s.at, lead) {
+        // Only words may make the video longer, not the breath after them.
+        let own = take
+        if ends > s.at { own.len = std.num.min<i64>(len, std.num.max<i64>(said, ends - s.at)) }
+        match try e.add_take(m, own, s.at, lead) {
             .Ok(new) => { id = new; .Ok(()) }
             .Err(bad) => .Err(bad)
         }
