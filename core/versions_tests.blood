@@ -85,3 +85,22 @@ test "saved cuts compare with each other and the timeline without changing eithe
         } catch { red.Refused { why } => { assert why == "" } }
     }
 }
+
+test "a cut saved by a newer Red is refused, and one from before the stamp still opens" {
+    provide { std.sys.MemFs } {
+        try {
+            red.open_project("/v", .Youtube)?
+            let p = red.change("/v", .Editor, "Opening", { mut e => try e.apply(.Text { text: "Hello", start: 0.0, duration: 2.0 }) })?
+            let _ = red.save_version("/v", red.VersionArgs { name: "One", expected_revision: p.revision })?
+            let path = "/v/.red/versions/${red.name_of("One")}.json"
+            let text = try { std.sys.Fs.read_text(path)? } catch { _ => "" }
+            assert text.starts_with("{\"schema\":1,")
+            red.write_file(path, text.replace("{\"schema\":1,", "{"))?
+            assert compared(red.CompareArgs { from: "One" })?.total == 0
+            red.write_file(path, text.replace("{\"schema\":1,", "{\"schema\":2,"))?
+            assert (try red.compare_versions("/v", red.CompareArgs { from: "One" })) is .Err(bad) && bad.why.contains("newer Red")
+            assert (try red.restore_version("/v", red.VersionArgs { name: "One", expected_revision: p.revision })) is .Err(old) && old.why.contains("newer Red")
+            assert red.load("/v")? == p
+        } catch { red.Refused { why } => { assert why == "" } }
+    }
+}

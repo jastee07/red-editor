@@ -30,7 +30,7 @@ pub struct CutReport {
 }
 
 @derive(std.Json)
-priv struct SavedCut { name: str, revision: u64, edit: Edit }
+priv struct SavedCut { schema: u64 = 0, name: str, revision: u64, edit: Edit }
 
 priv fn versions_dir(root: str) -> str { std.path.join(red_dir(root), "versions") }
 
@@ -58,7 +58,7 @@ pub fn save_version(root: str, a: VersionArgs) -> str needs { std.sys.Fs } fails
     check_revision(p, .Some(a.expected_revision))?
     try { std.sys.Fs.make_dir_all(versions_dir(root))? } catch { e => fail trouble("Could not prepare saved cuts", e) }
     if version_exists(path)? { fail Refused { why: "That name is already taken. Choose another name." } }
-    let cut = SavedCut { name: name.clone(), revision: p.revision, edit: p.edit.clone() }
+    let cut = SavedCut { schema: SCHEMA, name: name.clone(), revision: p.revision, edit: p.edit.clone() }
     write_file(path, std.json.encode<SavedCut>(cut))?
     "Saved ${std.json.encode<str>(name)} at revision ${p.revision}."
 }
@@ -85,9 +85,9 @@ pub fn list_versions(root: str) -> str needs { std.sys.Fs } fails { Refused } {
 priv fn read_version(root: str, name: str) -> SavedCut needs { std.sys.Fs } fails { Refused } {
     let path = version_path(root, name)?
     if !version_exists(path)? { fail Refused { why: "No cut named ${std.json.encode<str>(name)}. Check list_versions." } }
-    let cut = try { read_file<SavedCut>(path)? } catch {
-        Refused { .. } => fail Refused { why: "The saved cut ${std.json.encode<str>(name)} is damaged and could not be read." }
-    }
+    // Says whether the file is damaged or from a newer Red.
+    let cut = read_file<SavedCut>(path)?
+    cut.edit.upgrade(cut.schema)
     if cut.name != name || cut.edit.fault() is .Some(_) {
         fail Refused { why: "The saved cut ${std.json.encode<str>(name)} is damaged or has a different name." }
     }

@@ -24,7 +24,7 @@ const SCHEMA: u64 = 1
 /// Brings an edit written at `schema` up to [[red.SCHEMA]], in memory only: a file is rewritten when
 /// the person next changes something. The project and each undo step are upgraded on their own,
 /// because old steps stay in `history/` as they were. Nothing has needed a change yet.
-priv fn Edit.upgrade(mut _e: Edit, _schema: u64) {}
+pub fn Edit.upgrade(mut _e: Edit, _schema: u64) {}
 
 /// One undo step. `file` is the edit after it.
 @derive(Eq, Show, std.Json)
