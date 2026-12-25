@@ -4,6 +4,31 @@ namespace red
 @derive(std.Json) @std.Json(deny_unknown_fields)
 pub struct VersionArgs { pub name: str, pub expected_revision: u64 }
 
+/// `to` left out means the timeline as it is now.
+@derive(std.Json) @std.Json(deny_unknown_fields)
+pub struct CompareArgs { pub from: str, pub to: Option<str> = .None, pub offset: u64 = 0 }
+
+/// `cut` is left out for the current timeline.
+@derive(Eq, Show, std.Json)
+pub struct CutSide {
+    @std.Json(omit_empty: true)
+    pub cut: Option<str> = .None
+    pub seconds: f64
+    pub format: Format
+}
+
+@derive(Eq, Show, std.Json)
+pub struct CutReport {
+    /// Of the current timeline, when it is one of the two.
+    @std.Json(omit_empty: true)
+    pub revision: Option<u64> = .None
+    pub from: CutSide
+    pub to: CutSide
+    pub format_changed: bool
+    pub total: u64
+    pub changes: Vec<CutChange> = []
+}
+
 @derive(std.Json)
 priv struct SavedCut { name: str, revision: u64, edit: Edit }
 
@@ -56,18 +81,54 @@ pub fn list_versions(root: str) -> str needs { std.sys.Fs } fails { Refused } {
     std.text.join(lines, "\n")
 }
 
+/// The cut saved as `name`, checked before anyone relies on it.
+priv fn read_version(root: str, name: str) -> SavedCut needs { std.sys.Fs } fails { Refused } {
+    let path = version_path(root, name)?
+    if !version_exists(path)? { fail Refused { why: "No cut named ${std.json.encode<str>(name)}. Check list_versions." } }
+    let cut = try { read_file<SavedCut>(path)? } catch {
+        Refused { .. } => fail Refused { why: "The saved cut ${std.json.encode<str>(name)} is damaged and could not be read." }
+    }
+    if cut.name != name || cut.edit.fault() is .Some(_) {
+        fail Refused { why: "The saved cut ${std.json.encode<str>(name)} is damaged or has a different name." }
+    }
+    cut
+}
+
 pub fn restore_version(root: str, a: VersionArgs) -> str needs { std.sys.Fs } fails { Refused } {
     let name = a.name.trim()
-    let path = version_path(root, name)?
-    if !version_exists(path)? { fail Refused { why: "No cut with that name. Check list_versions." } }
     // Atomic writes and no replacement mean this cut cannot change while waiting on change_at.
-    let cut = read_file<SavedCut>(path)?
-    if cut.name != name || cut.edit.fault() is .Some(_) {
-        fail Refused { why: "This saved cut is damaged or has a different name." }
-    }
+    let cut = read_version(root, name)?
     let p = change_at(root, .Some(a.expected_revision), .Editor, "Restored ${name}", { mut e =>
         e.restore_cut(cut.edit.clone())
         .Ok(())
     })?
     "Restored ${std.json.encode<str>(name)}. Current revision: ${p.revision}."
 }
+
+/// How a saved cut differs from another one, or from the timeline, as JSON. Files are written
+/// whole, so reading takes no lock and an edit in progress is never held up.
+pub fn compare_versions(root: str, a: CompareArgs) -> str needs { std.sys.Fs } fails { Refused } {
+    let name = a.from.trim()
+    let from = read_version(root, name)?.edit
+    let revision: Option<u64> = .None
+    let other: Option<str> = .None
+    let to = if a.to is .Some(n) {
+        other = .Some(n.trim())
+        read_version(root, n.trim())?.edit
+    } else {
+        let p = load(root)?
+        revision = .Some(p.revision)
+        p.edit
+    }
+    let all = compare_cuts(from, to)
+    let report = CutReport {
+        revision, from: side(.Some(name), from), to: side(other, to), format_changed: from.format != to.format, total: all.len()
+    }
+    for i in a.offset..all.len() {
+        if report.changes.len() == COMPARE_PAGE { break }
+        report.changes.push(all[i].clone())
+    }
+    std.json.encode<CutReport>(report)
+}
+
+priv fn side(cut: Option<str>, e: Edit) -> CutSide { CutSide { cut: cut.clone(), seconds: exact_seconds(e.length()), format: e.format } }
