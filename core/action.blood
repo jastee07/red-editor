@@ -1,0 +1,392 @@
+/// Every change to an edit. The window and the agent both go through [[red.Edit.apply]], so a drag
+/// on the timeline and a request in chat follow the same rules.
+namespace red
+
+/// One change. Times are seconds on the timeline unless a field says "in the file".
+@derive(Eq, Show, std.Json)
+@std.Json(tag: "do", rename_all: "snake_case", deny_unknown_fields)
+pub enum Action {
+    Format { format: Format },
+    AddTrack { name: str, kind: TrackKind, music: bool = false },
+    SetTrack {
+        track: u64
+        name: Option<str> = .None
+        hidden: Option<bool> = .None
+        muted: Option<bool> = .None
+        music: Option<bool> = .None
+    },
+    RemoveTrack { track: u64 },
+    /// Puts a file on the timeline. `from` and `to` pick a part of it, in the file. Without
+    /// `start` it goes at the end of the track. `insert` pushes everything after `start` later
+    /// instead of refusing when the space is taken.
+    Place {
+        media: u64
+        track: Option<u64> = .None
+        start: Option<f64> = .None
+        from: Option<f64> = .None
+        to: Option<f64> = .None
+        insert: bool = false
+        style: Style = Style {}
+    },
+    Text {
+        text: str
+        start: f64
+        duration: f64
+        track: Option<u64> = .None
+        look: Look = .Title
+        style: Style = Style {}
+    },
+    Split { clip: u64, at: f64 },
+    /// New edges for a clip. `ripple` moves later clips on every track to close or open the gap.
+    Trim { clip: u64, start: Option<f64> = .None, end: Option<f64> = .None, ripple: bool = false },
+    Move { clip: u64, start: f64, track: Option<u64> = .None },
+    Remove { clip: u64, ripple: bool = false },
+    /// Takes a stretch of time out of the whole video and closes the gap.
+    Cut { from: f64, to: f64 },
+    Set { clip: u64, text: Option<str> = .None, look: Option<Look> = .None, style: Style = Style {} },
+}
+
+/// What can be set on a clip. A field left out keeps its value.
+@derive(Eq, Show, std.Json)
+@std.Json(deny_unknown_fields)
+pub struct Style {
+    pub volume: Option<i64> = .None
+    pub speed: Option<i64> = .None
+    pub fade_in: Option<f64> = .None
+    pub fade_out: Option<f64> = .None
+    pub fit: Option<Fit> = .None
+    pub x: Option<i64> = .None
+    pub y: Option<i64> = .None
+    pub scale: Option<i64> = .None
+    pub focus_x: Option<i64> = .None
+    pub focus_y: Option<i64> = .None
+    pub brightness: Option<i64> = .None
+    pub contrast: Option<i64> = .None
+    pub saturation: Option<i64> = .None
+}
+
+/// Where words sit before anyone moves them, as percent of the frame.
+priv fn look_y(look: Look) -> i64 {
+    match look { .Title => 50, .Caption => 76, .Label => 84, .Hook => 20 }
+}
+
+/// Applies `actions` in order. All of them happen or none do: on a refusal `e` is unchanged.
+pub fn Edit.apply_all(mut e: Edit, actions: Vec<Action>) fails { Refused } {
+    let next = e.clone()
+    for i in 0..actions.len() {
+        try { step(mut next, actions[i])? } catch {
+            Refused { why } => {
+                fail Refused { why: if actions.len() == 1 { why } else { "Change ${i + 1} of ${actions.len()}: ${why}" } }
+            }
+        }
+    }
+    e = move next
+}
+
+/// Applies one change. On a refusal `e` is unchanged.
+pub fn Edit.apply(mut e: Edit, a: Action) fails { Refused } { e.apply_all([a.clone()])? }
+
+/// Applies one change where it stands. A refusal can leave `e` half changed, so only
+/// [[red.Edit.apply_all]] calls this, on a copy.
+priv fn step(mut e: Edit, a: Action) fails { Refused } {
+    match a {
+        .Format { format } => { e.format = format }
+        .AddTrack { name, kind, music } => add_track(mut e, name, kind, music)
+        .SetTrack { track, name, hidden, muted, music } => {
+            let ti = track_at(e, track)?
+            if name is .Some(n) { e.tracks[ti].name = n.clone() }
+            if hidden is .Some(v) { e.tracks[ti].hidden = v }
+            if muted is .Some(v) { e.tracks[ti].muted = v }
+            if music is .Some(v) { e.tracks[ti].music = v }
+        }
+        .RemoveTrack { track } => {
+            let ti = track_at(e, track)?
+            let _ = e.tracks.try_remove(ti)
+        }
+        .Place { media, track, start, from, to, insert, style } => place(mut e, media, track, start, from, to, insert, style)?
+        .Text { text, start, duration, track, look, style } => {
+            let words = text.trim()
+            if words.is_empty() { fail Refused { why: "The text is empty." } }
+            let ti = match track {
+                .Some(id) => track_at(e, id)?
+                .None => first_track(mut e, .Text, "Text")
+            }
+            if e.tracks[ti].kind != .Text { fail Refused { why: "\"${e.tracks[ti].name}\" is not a text track." } }
+            let c = Clip { id: e.new_id(), start: frames(start), len: frames(duration), text: words, look, y: look_y(look) }
+            restyle(mut c, style)?
+            settle(mut e, ti, move c)?
+        }
+        .Split { clip, at } => {
+            let _ = split(mut e, clip, frames(at))?
+        }
+        .Trim { clip, start, end, ripple } => trim(mut e, clip, start, end, ripple)?
+        .Move { clip, start, track } => {
+            let (ti, ci) = clip_at(e, clip)?
+            let to = match track { .Some(id) => track_at(e, id)?, .None => ti }
+            if e.tracks[to].kind != e.tracks[ti].kind {
+                fail Refused { why: "\"${e.tracks[to].name}\" holds another kind of clip than \"${e.tracks[ti].name}\"." }
+            }
+            let c = lift(mut e, ti, ci)
+            c.start = frames(start)
+            settle(mut e, to, move c)?
+        }
+        .Remove { clip, ripple } => {
+            let (ti, ci) = clip_at(e, clip)?
+            let c = lift(mut e, ti, ci)
+            if ripple { cut(mut e, c.start, c.end()) }
+        }
+        .Cut { from, to } => {
+            let a = std.num.max<i64>(frames(from), 0)
+            let b = std.num.min<i64>(frames(to), e.length())
+            if b <= a { fail Refused { why: "Nothing to cut between ${clock(frames(from))} and ${clock(frames(to))}." } }
+            cut(mut e, a, b)
+        }
+        .Set { clip, text, look, style } => {
+            let (ti, ci) = clip_at(e, clip)?
+            let c = e.tracks[ti].clips[ci].clone()
+            if text is .Some(t) {
+                if c.media != 0 { fail Refused { why: "Clip ${clip} is not text." } }
+                if t.trim().is_empty() { fail Refused { why: "The text is empty." } }
+                c.text = t.trim()
+            }
+            if look is .Some(l) {
+                if c.y == look_y(c.look) { c.y = look_y(l) }
+                c.look = l
+            }
+            restyle(mut c, style)?
+            let _ = lift(mut e, ti, ci)
+            settle(mut e, ti, move c)?
+        }
+    }
+}
+
+priv fn track_at(e: Edit, id: u64) -> u64 fails { Refused } {
+    if e.find_track(id) is .Some(ti) { ti } else { fail Refused { why: "There is no track ${id}." } }
+}
+
+priv fn clip_at(e: Edit, id: u64) -> (u64, u64) fails { Refused } {
+    if e.find_clip(id) is .Some(at) { at } else { fail Refused { why: "There is no clip ${id}." } }
+}
+
+priv fn add_track(mut e: Edit, name: str, kind: TrackKind, music: bool) {
+    let id = e.new_id()
+    let t = Track { id, name: name.clone(), kind, music: music && kind == .Audio }
+    // Pictures go under words so a new layer of footage never hides the titles.
+    let at = if kind == .Video { e.tracks.find_index({ t => t.kind != .Video }) ?? e.tracks.len() } else { e.tracks.len() }
+    let _ = try e.tracks.insert(at, move t)
+}
+
+/// The lowest track of `kind`, made if there is none.
+priv fn first_track(mut e: Edit, kind: TrackKind, name: str) -> u64 {
+    if e.tracks.find_index({ t => t.kind == kind }) is .Some(ti) { return ti }
+    add_track(mut e, name, kind, false)
+    e.tracks.find_index({ t => t.kind == kind }) ?? 0
+}
+
+priv fn lift(mut e: Edit, ti: u64, ci: u64) -> Clip {
+    e.tracks[ti].clips.try_remove(ci) ?? Clip { id: 0, start: 0, len: 1 }
+}
+
+/// Puts `c` on track `ti` in time order, or says what is in the way.
+priv fn settle(mut e: Edit, ti: u64, move c: Clip) fails { Refused } {
+    check_clip(e, c)?
+    for other in e.tracks[ti].clips {
+        if c.start < other.end() && other.start < c.end() {
+            fail Refused {
+                why: "Clip ${other.id} is already on \"${e.tracks[ti].name}\" from ${clock(other.start)} to ${clock(other.end())}."
+            }
+        }
+    }
+    let at = e.tracks[ti].clips.find_index({ o => o.start > c.start }) ?? e.tracks[ti].clips.len()
+    let _ = try e.tracks[ti].clips.insert(at, move c)
+}
+
+priv fn check_clip(e: Edit, c: Clip) fails { Refused } {
+    if c.start < 0 { fail Refused { why: "A clip cannot start before the video does." } }
+    if c.len < 1 { fail Refused { why: "That would leave clip ${c.id} with no length." } }
+    if c.media == 0 { return }
+    let .Some(mi) = e.find_media(c.media) else { fail Refused { why: "There is no file ${c.media}." } }
+    let m = e.media[mi]
+    if m.kind == .Image { return }
+    // One frame of slack: rounding a file's last moment to a whole frame may land just past it.
+    if c.src_in < 0 || c.src_in + c.source_len(c.len) > m.frames + 1 {
+        fail Refused {
+            why: "\"${m.name}\" is ${clock(m.frames)} long; clip ${c.id} would need it from ${clock(c.src_in)} to ${clock(c.src_in + c.source_len(c.len))}."
+        }
+    }
+}
+
+priv fn in_range(name: str, v: i64, lo: i64, hi: i64) -> i64 fails { Refused } {
+    if v < lo || v > hi { fail Refused { why: "${name} must be between ${lo} and ${hi}, not ${v}." } }
+    v
+}
+
+priv fn restyle(mut c: Clip, s: Style) fails { Refused } {
+    if s.volume is .Some(v) { c.volume = in_range("volume", v, 0, 400)? }
+    if s.speed is .Some(v) {
+        let new = in_range("speed", v, 25, 400)?
+        // The same part of the file plays, so the clip gets shorter or longer.
+        c.len = std.num.max<i64>(c.source_len(c.len) * 100 / new, 1)
+        c.speed = new
+    }
+    if s.fade_in is .Some(v) { c.fade_in = in_range("fade_in", frames(v), 0, 300)? }
+    if s.fade_out is .Some(v) { c.fade_out = in_range("fade_out", frames(v), 0, 300)? }
+    if s.fit is .Some(v) { c.fit = v }
+    if s.x is .Some(v) { c.x = in_range("x", v, -100, 200)? }
+    if s.y is .Some(v) { c.y = in_range("y", v, -100, 200)? }
+    if s.scale is .Some(v) { c.scale = in_range("scale", v, 5, 400)? }
+    if s.focus_x is .Some(v) { c.focus_x = in_range("focus_x", v, 0, 100)? }
+    if s.focus_y is .Some(v) { c.focus_y = in_range("focus_y", v, 0, 100)? }
+    if s.brightness is .Some(v) { c.brightness = in_range("brightness", v, 0, 200)? }
+    if s.contrast is .Some(v) { c.contrast = in_range("contrast", v, 0, 200)? }
+    if s.saturation is .Some(v) { c.saturation = in_range("saturation", v, 0, 300)? }
+}
+
+priv fn place(
+    mut e: Edit, media: u64, track: Option<u64>, start: Option<f64>, from: Option<f64>, to: Option<f64>, insert: bool, style: Style,
+) fails { Refused } {
+    let .Some(mi) = e.find_media(media) else { fail Refused { why: "There is no file ${media}." } }
+    let kind = e.media[mi].kind
+    let total = if kind == .Image { 5 * FPS } else { e.media[mi].frames }
+    let a = if from is .Some(s) { frames(s) } else { 0 }
+    let b = if to is .Some(s) { frames(s) } else { std.num.max<i64>(total, a + 1) }
+    let ti = match track {
+        .Some(id) => track_at(e, id)?
+        .None => if kind == .Audio { first_track(mut e, .Audio, "Sound") } else { first_track(mut e, .Video, "Main") }
+    }
+    let fits = if kind == .Audio { e.tracks[ti].kind == .Audio } else { e.tracks[ti].kind == .Video }
+    if !fits { fail Refused { why: "\"${e.media[mi].name}\" cannot go on the track \"${e.tracks[ti].name}\"." } }
+    let at = if start is .Some(s) { frames(s) } else { e.tracks[ti].end() }
+    let c = Clip { id: e.new_id(), media, start: at, len: b - a, src_in: a }
+    // Music sits under speech unless someone asks for it louder.
+    if e.tracks[ti].music { c.volume = 40 }
+    if c.len < 1 { fail Refused { why: "\"to\" must come after \"from\"." } }
+    restyle(mut c, style)?
+    if insert { make_room(mut e, at, c.len) }
+    settle(mut e, ti, move c)?
+}
+
+/// Splits clip `id` at `at` and returns the id of the right half.
+priv fn split(mut e: Edit, id: u64, at: i64) -> u64 fails { Refused } {
+    let (ti, ci) = clip_at(e, id)?
+    let new = e.new_id()
+    let c = e.tracks[ti].clips[ci]
+    if at <= c.start || at >= c.end() {
+        fail Refused { why: "Clip ${id} runs from ${clock(c.start)} to ${clock(c.end())}; ${clock(at)} is not inside it." }
+    }
+    split_at(mut e.tracks[ti], ci, at, new)
+    new
+}
+
+priv fn split_at(mut t: Track, ci: u64, at: i64, new: u64) {
+    let right = t.clips[ci].clone()
+    let left_len = at - right.start
+    right.id = new
+    right.src_in += right.source_len(left_len)
+    right.start = at
+    right.len -= left_len
+    right.fade_in = 0
+    t.clips[ci].len = left_len
+    t.clips[ci].fade_out = 0
+    let _ = try t.clips.insert(ci + 1, move right)
+}
+
+priv fn trim(mut e: Edit, id: u64, start: Option<f64>, end: Option<f64>, ripple: bool) fails { Refused } {
+    let (ti, ci) = clip_at(e, id)?
+    let old_start = e.tracks[ti].clips[ci].start
+    let old_end = e.tracks[ti].clips[ci].end()
+    let a = if start is .Some(s) { frames(s) } else { old_start }
+    let b = if end is .Some(s) { frames(s) } else { old_end }
+    if b <= a { fail Refused { why: "That would leave clip ${id} with no length." } }
+    if ripple {
+        // Shorter: take the time out of the whole video. Longer at the end: make room first.
+        if b < old_end { cut(mut e, std.num.max<i64>(b, old_start), old_end) }
+        if a > old_start { cut(mut e, old_start, std.num.min<i64>(a, old_end)) }
+        if a < old_start { fail Refused { why: "To bring back the beginning of clip ${id}, trim it without ripple or place that part again." } }
+        if b <= old_end { return }
+        let (_, at) = clip_at(e, id)?
+        let edge = e.tracks[ti].clips[at].end()
+        make_room(mut e, edge, b - old_end)
+    }
+    let (_, now) = clip_at(e, id)?
+    let c = lift(mut e, ti, now)
+    let from = if ripple { c.start } else { a }
+    let isImage = if e.find_media(c.media) is .Some(mi) { e.media[mi].kind == .Image } else { true }
+    if !isImage {
+        let moved = from - c.start
+        c.src_in += if moved >= 0 { c.source_len(moved) } else { 0 - c.source_len(0 - moved) }
+    }
+    c.start = from
+    c.len = if ripple { c.len + (b - old_end) } else { b - a }
+    settle(mut e, ti, move c)?
+}
+
+/// Pushes everything from `at` on `by` frames later, splitting clips that cross `at`. Music stays.
+priv fn make_room(mut e: Edit, at: i64, by: i64) {
+    for ti in 0..e.tracks.len() {
+        if e.tracks[ti].music { continue }
+        if e.tracks[ti].clips.find_index({ c => c.start < at && at < c.end() }) is .Some(ci) {
+            let new = e.new_id()
+            split_at(mut e.tracks[ti], ci, at, new)
+        }
+        for c in mut e.tracks[ti].clips { if c.start >= at { c.start += by } }
+    }
+}
+
+/// Removes the frames `from..to` from every track and closes the gap. Music is left whole.
+pub fn cut(mut e: Edit, from: i64, to: i64) {
+    let by = to - from
+    if by <= 0 { return }
+    for ti in 0..e.tracks.len() {
+        if e.tracks[ti].music { continue }
+        if e.tracks[ti].clips.find_index({ c => c.start < from && from < c.end() }) is .Some(ci) {
+            let c = e.tracks[ti].clips[ci]
+            if c.end() > to && is_still(e, c) {
+                // Words and photos have no moments of their own, so they stay whole and get shorter.
+                e.tracks[ti].clips[ci].len -= by
+                for c in mut e.tracks[ti].clips { if c.start >= to { c.start -= by } }
+                continue
+            }
+            let new = e.new_id()
+            split_at(mut e.tracks[ti], ci, from, new)
+        }
+        // A clip that loses only its beginning keeps its id, so a comment or a later change that
+        // names it still finds it.
+        for c in mut e.tracks[ti].clips {
+            if c.start >= from && c.start < to && c.end() > to {
+                let lost = to - c.start
+                c.src_in += c.source_len(lost)
+                c.len -= lost
+                c.start = to
+                c.fade_in = 0
+            }
+        }
+        e.tracks[ti].clips.retain({ c => c.end() <= from || c.start >= to })
+        for c in mut e.tracks[ti].clips { if c.start >= to { c.start -= by } }
+    }
+}
+
+/// Whether every moment of `c` looks the same.
+priv fn is_still(e: Edit, c: Clip) -> bool {
+    if c.media == 0 { return true }
+    if e.find_media(c.media) is .Some(mi) { e.media[mi].kind == .Image } else { false }
+}
+
+/// What is wrong with `e`, if anything. Tests hold every action to this, and a project read from
+/// disk is checked with it.
+pub fn Edit.fault(e: Edit) -> Option<str> {
+    let seen: Set<u64> = Set.new<u64>()
+    for t in e.tracks {
+        if !seen.insert(t.id) || t.id >= e.next_id { return .Some("track ${t.id} is listed twice") }
+        let last: i64 = 0
+        for c in t.clips {
+            if !seen.insert(c.id) || c.id >= e.next_id { return .Some("clip ${c.id} is listed twice") }
+            if c.start < last { return .Some("clip ${c.id} overlaps the one before it") }
+            if c.speed < 25 || c.speed > 400 { return .Some("clip ${c.id} has speed ${c.speed}") }
+            if (try check_clip(e, c)) is .Err(bad) { return .Some(bad.why) }
+            if (t.kind == .Text) != (c.media == 0) { return .Some("clip ${c.id} is on the wrong kind of track") }
+            last = c.end()
+        }
+    }
+    .None
+}

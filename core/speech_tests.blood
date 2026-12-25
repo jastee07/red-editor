@@ -1,0 +1,49 @@
+namespace red.speech_tests
+
+priv fn heard() -> Map<u64, red.Transcript> {
+    let t = red.Transcript {}
+    let i = 0.0
+    for w in ["So", "here", "is", "the", "thing.", "Bread", "needs", "time,", "and", "salt"] {
+        t.words.push(red.Word { text: w.clone(), from: i * 0.4, to: i * 0.4 + 0.3 })
+        i += 1.0
+    }
+    let out = Map.new<u64, red.Transcript>()
+    out.insert(10, move t)
+    out
+}
+
+test "words follow their clips through cuts and speed" {
+    let e = red.action_tests.sample()
+    red.action_tests.done(mut e, [.Place { media: 10, from: .Some(0.8), to: .Some(4.0), style: red.Style { speed: .Some(200) } }])
+    let words = red.spoken(e, heard())
+    assert words.len() == 8
+    assert words[0].text == "is" && words[0].from == 0
+    assert words[3].text == "Bread" && words[3].from == 18
+    assert red.phrases(words) == "[0-1.53] is the thing. Bread needs time, and salt\n"
+}
+
+test "captions break at punctuation, never overlap, and keep their place when made again" {
+    let e = red.action_tests.sample()
+    red.action_tests.done(mut e, [.Place { media: 10, to: .Some(10.0) }])
+    let words = red.spoken(e, heard())
+    let made = try { e.caption(words, 3, red.Style {})? } catch { red.Refused { .. } => 0 }
+    assert made == 4
+    let ti = e.tracks.find_index({ t => t.name == "Captions" }) ?? 0
+    assert e.tracks[ti].clips[0].text == "So here is" && e.tracks[ti].clips[1].text == "the thing."
+    assert e.fault() == .None
+    red.action_tests.done(mut e, [.Set { clip: e.tracks[ti].clips[0].id, style: red.Style { y: .Some(40) } }])
+    let again = try { e.caption(words, 2, red.Style {})? } catch { red.Refused { .. } => 0 }
+    assert again > made && e.tracks[ti].clips[3].y == 40
+    assert e.tracks.len() == 5 && e.fault() == .None
+}
+
+test "pauses come out and a little quiet stays" {
+    let e = red.action_tests.sample()
+    red.action_tests.done(mut e, [.Place { media: 10, from: .Some(1.0), to: .Some(10.0) }])
+    let quiet = Map.new<u64, Vec<(i64, i64)>>()
+    quiet.insert(10, [(0i64, 45i64), (120, 180), (290, 400)])
+    let (cuts, saved) = e.tighten(quiet, 4)
+    assert cuts == 3
+    assert saved == (45 - 30 - 4) + (60 - 8) + (300 - 290 - 4)
+    assert e.fault() == .None && e.tracks[0].clips[0].src_in == 41
+}

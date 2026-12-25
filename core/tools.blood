@@ -1,0 +1,393 @@
+/// What an agent can do to a project. Each tool takes JSON and gives back text or a picture; the
+/// protocol around them is in `mcp.blood`.
+namespace red
+
+/// How an agent should work here. Sent to it once, when it connects.
+pub const GUIDE: str = """
+    You are the editor. The person you work with has no editing experience: they say what they want, point at moments, and draw on the picture. You make the edit. Talk about the video, never about tracks, codecs or tool names, and keep replies to a few plain sentences.
+
+    How to work
+    - Start with `look`. It lists the files, every clip with its id and times, and the comments waiting for you.
+    - Look before you cut: `filmstrip` for a file or a stretch of the video, `see` for one frame, `transcript` for what is said. Judge from what you saw and heard, not from file names.
+    - A comment with a drawing marks a spot on the picture. Call `see` with that comment's id: the drawing is painted on in red.
+    - Make changes with `edit`, several at once when they belong together. The person sees them at once and can undo each `edit` as one step, so `summary` should name the change in their words ("Cut the slow start").
+    - Afterwards check your work with `see` or `filmstrip`: is text readable, inside the frame, and not over a face? Fix it before you reply.
+    - When a comment is dealt with, call `answer_comment` for it.
+    - Pick a sensible option and say what you picked. Ask only when a wrong guess would waste their time, such as which take to use.
+    - Export only when they ask.
+
+    Making it good
+    - The first three seconds decide whether people stay. Open on the most interesting moment or a clear promise; cut greetings and warm-up.
+    - Cut on speech: between sentences, never inside a word. `tighten` takes out pauses. Leave small breaths in longer videos; go tighter for reels.
+    - Change something every few seconds in a reel (a cut, a closer crop, a title, b-roll) and every 5 to 15 seconds in a YouTube video. To hide a cut in one shot, split it and set scale 115 to 130 on one side.
+    - Reels, Shorts and TikTok: `vertical`, usually 15 to 60 seconds, captions on. Keep words between 12 and 78 percent of the height: the app's own buttons cover the rest. Keep faces in frame with focus_x.
+    - YouTube: `youtube`, b-roll over talking, titles for sections, music low.
+    - One idea per title, seven words at most, on screen long enough to read twice.
+    - Footage shot in the other direction: `fit` "cover" with focus_x when there is one subject, "blur" when the whole width matters.
+    - Music goes on the music track; it dips under speech and ends with the video by itself.
+
+    Times are seconds. x, y, focus_x and focus_y are percent of the frame from the top left. Pictures on later tracks cover earlier ones.
+    """
+
+const STYLE_SCHEMA: str = r#"{"type":"object","additionalProperties":false,"description":"Leave out what should not change.","properties":{"volume":{"type":"integer","minimum":0,"maximum":400,"description":"Percent"},"speed":{"type":"integer","minimum":25,"maximum":400,"description":"Percent. The same part of the file plays, so the clip gets shorter or longer."},"fade_in":{"type":"number","description":"Seconds, picture and sound"},"fade_out":{"type":"number"},"fit":{"enum":["cover","contain","blur"],"description":"How a picture of another shape fills the frame: cropped, with bars, or with a blurred copy behind"},"x":{"type":"integer","description":"Centre, percent of the width"},"y":{"type":"integer","description":"Centre, percent of the height"},"scale":{"type":"integer","minimum":5,"maximum":400,"description":"Pictures: percent of the frame, over 100 zooms in, about 30 makes picture-in-picture. Words: percent of the normal size."},"focus_x":{"type":"integer","minimum":0,"maximum":100,"description":"Which part stays when cropped"},"focus_y":{"type":"integer","minimum":0,"maximum":100},"brightness":{"type":"integer","minimum":0,"maximum":200,"description":"100 is as shot"},"contrast":{"type":"integer","minimum":0,"maximum":200},"saturation":{"type":"integer","minimum":0,"maximum":300}}}"#
+
+/// Every tool with its description and the JSON Schema of its arguments.
+pub fn tool_list() -> Vec<(str, str, str)> {
+    let clip = r#""clip":{"type":"integer"}"#
+    let actions = r#"{"type":"array","minItems":1,"items":{"oneOf":[
+        {"type":"object","additionalProperties":false,"required":["do","media"],"description":"Put a file on the timeline","properties":{"do":{"const":"place"},"media":{"type":"integer"},"track":{"type":"integer","description":"Left out: the main track, or the first sound track"},"start":{"type":"number","description":"Left out: after the last clip on the track"},"from":{"type":"number","description":"Start of the part to use, in the file"},"to":{"type":"number","description":"End of the part to use, in the file"},"insert":{"type":"boolean","description":"Push everything after start later to make room"},"style":STYLE}},
+        {"type":"object","additionalProperties":false,"required":["do","text","start","duration"],"description":"Put words on screen","properties":{"do":{"const":"text"},"text":{"type":"string"},"start":{"type":"number"},"duration":{"type":"number"},"track":{"type":"integer"},"look":{"enum":["title","hook","caption","label"],"description":"title: large, centred. hook: dark on white boxes near the top, for the opening of a reel. caption: outlined, low. label: small on a dark box, for names and places."},"style":STYLE}},
+        {"type":"object","additionalProperties":false,"required":["do","from","to"],"description":"Take a stretch out of the whole video and close the gap. Music stays whole.","properties":{"do":{"const":"cut"},"from":{"type":"number"},"to":{"type":"number"}}},
+        {"type":"object","additionalProperties":false,"required":["do","clip","at"],"description":"Split a clip in two. The left part keeps the id.","properties":{"do":{"const":"split"},CLIP,"at":{"type":"number"}}},
+        {"type":"object","additionalProperties":false,"required":["do","clip"],"description":"Move a clip's edges, in seconds of the video. ripple closes or opens the gap on every track.","properties":{"do":{"const":"trim"},CLIP,"start":{"type":"number"},"end":{"type":"number"},"ripple":{"type":"boolean"}}},
+        {"type":"object","additionalProperties":false,"required":["do","clip","start"],"properties":{"do":{"const":"move"},CLIP,"start":{"type":"number"},"track":{"type":"integer"}}},
+        {"type":"object","additionalProperties":false,"required":["do","clip"],"description":"ripple also closes the gap on every track","properties":{"do":{"const":"remove"},CLIP,"ripple":{"type":"boolean"}}},
+        {"type":"object","additionalProperties":false,"required":["do","clip"],"properties":{"do":{"const":"set"},CLIP,"text":{"type":"string"},"look":{"enum":["title","hook","caption","label"]},"style":STYLE}},
+        {"type":"object","additionalProperties":false,"required":["do","format"],"properties":{"do":{"const":"format"},"format":{"enum":["youtube","vertical","square","portrait"],"description":"16:9, 9:16 for reels, shorts and TikTok, 1:1, 4:5"}}},
+        {"type":"object","additionalProperties":false,"required":["do","name","kind"],"description":"Video tracks go above the other video tracks","properties":{"do":{"const":"add_track"},"name":{"type":"string"},"kind":{"enum":["video","text","audio"]},"music":{"type":"boolean","description":"Dips under speech and ends with the video"}}},
+        {"type":"object","additionalProperties":false,"required":["do","track"],"properties":{"do":{"const":"set_track"},"track":{"type":"integer"},"name":{"type":"string"},"hidden":{"type":"boolean"},"muted":{"type":"boolean"},"music":{"type":"boolean"}}},
+        {"type":"object","additionalProperties":false,"required":["do","track"],"properties":{"do":{"const":"remove_track"},"track":{"type":"integer"}}}
+    ]}}"#.replace("\n", "").replace("CLIP", clip).replace("STYLE", STYLE_SCHEMA)
+    [
+        ("look", "The whole project as text: files, tracks, every clip with its id and times, and the person's open comments.", schema("", "")),
+        ("see", "One finished frame of the video as a picture. With `comment`, the moment that comment is about, with the person's drawing on it.", schema(r#""at":{"type":"number","description":"Seconds"},"comment":{"type":"integer"}"#, "")),
+        ("filmstrip", "Frames spread evenly over a stretch, in one picture, read left to right then down. With `media`, frames of that file; without, frames of the finished video.", schema(r#""media":{"type":"integer"},"from":{"type":"number"},"to":{"type":"number"},"count":{"type":"integer","minimum":2,"maximum":16,"description":"Default 9"}"#, "")),
+        ("transcript", "What is said, as phrases with start and end times. With `media`, times are in that file and every word can be asked for; without, times are in the video.", schema(r#""media":{"type":"integer"},"words":{"type":"boolean","description":"Give each word its own time, for exact cuts"}"#, "")),
+        ("save_transcript", "Store a transcript of a file that was made with another service, with a time for each word in seconds of the file.", schema(r#""media":{"type":"integer"},"words":{"type":"array","items":{"type":"object","required":["text","from","to"],"properties":{"text":{"type":"string"},"from":{"type":"number"},"to":{"type":"number"}}}}"#, r#""media","words""#)),
+        ("edit", "Change the video. All the actions happen, or none do. One call is one undo step.", schema("\"summary\":{\"type\":\"string\",\"description\":\"What changed, in the person's words, under 60 characters\"},\"actions\":${actions}", r#""summary","actions""#)),
+        ("captions", "Caption everything that is said, on a track of its own. Call it again after cutting; it replaces the old captions and keeps their place and look.", schema("\"words_per_caption\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":12,\"description\":\"3 suits reels, 6 suits YouTube\"},\"style\":${STYLE_SCHEMA}", "")),
+        ("tighten", "Cut the pauses out of the main track.", schema(r#""shortest_pause":{"type":"number","description":"Seconds. Default 0.6"},"keep":{"type":"number","description":"Quiet left on each side of a cut, in seconds. Default 0.12"},"quieter_than":{"type":"integer","description":"Decibels. Default -35. Use -30 for noisy rooms."}"#, "")),
+        ("import_media", "Add a video, sound or picture file that is on this computer.", schema(r#""path":{"type":"string"}"#, r#""path""#)),
+        ("undo", "Take back the last change to the video. With `redo` true, bring it back.", schema(r#""redo":{"type":"boolean"}"#, "")),
+        ("answer_comment", "Mark a comment as dealt with and tell the person what you did about it, in one sentence.", schema(r#""comment":{"type":"integer"},"text":{"type":"string"},"done":{"type":"boolean","description":"False when you still need something from them. Default true."}"#, r#""comment","text""#)),
+        ("export", "Write the finished video to the project's exports folder. Takes a while.", schema("", "")),
+    ]
+}
+
+priv fn schema(properties: str, required: str) -> str {
+    "{\"type\":\"object\",\"additionalProperties\":false,\"properties\":{${properties}},\"required\":[${required}]}"
+}
+
+/// What a tool gives back.
+@derive(Eq, Show)
+pub enum Reply { Text { text: str }, Picture { text: str, jpeg: Vec<u8> } }
+
+@derive(std.Json) @std.Json(deny_unknown_fields)
+priv struct NoArgs {}
+
+@derive(std.Json) @std.Json(deny_unknown_fields)
+priv struct SeeArgs { at: Option<f64> = .None, comment: Option<u64> = .None }
+
+@derive(std.Json) @std.Json(deny_unknown_fields)
+priv struct StripArgs { media: Option<u64> = .None, from: Option<f64> = .None, to: Option<f64> = .None, count: i64 = 9 }
+
+@derive(std.Json) @std.Json(deny_unknown_fields)
+priv struct TranscriptArgs { media: Option<u64> = .None, words: bool = false }
+
+@derive(std.Json) @std.Json(deny_unknown_fields)
+priv struct SaveArgs { media: u64, words: Vec<Word> }
+
+@derive(std.Json) @std.Json(deny_unknown_fields)
+priv struct EditArgs { summary: str, actions: Vec<Action> }
+
+@derive(std.Json) @std.Json(deny_unknown_fields)
+priv struct CaptionArgs { words_per_caption: i64 = 4, style: Style = Style {} }
+
+@derive(std.Json) @std.Json(deny_unknown_fields)
+priv struct TightenArgs { shortest_pause: f64 = 0.6, keep: f64 = 0.12, quieter_than: i64 = -35 }
+
+@derive(std.Json) @std.Json(deny_unknown_fields)
+priv struct ImportArgs { path: str }
+
+@derive(std.Json) @std.Json(deny_unknown_fields)
+priv struct UndoArgs { redo: bool = false }
+
+@derive(std.Json) @std.Json(deny_unknown_fields)
+priv struct AnswerArgs { comment: u64, text: str, done: bool = true }
+
+/// Reads a tool's arguments, saying which one is wrong when they do not fit.
+priv fn read_args<T: std.Json>(args: str) -> T fails { Refused } {
+    try { std.json.decode<T>(args)? } catch {
+        std.json.Bad { field, expected, .. } => {
+            let which = if field is .Some(f) { "\"${f}\"" } else { "the arguments" }
+            fail Refused { why: "Could not read ${which}: expected ${expected}." }
+        }
+    }
+}
+
+/// Runs tool `name`. Every refusal is written for the agent to act on.
+pub fn call_tool(root: str, name: str, args: str) -> Reply
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Refused } {
+    match name {
+        "look" => {
+            let _ = read_args<NoArgs>(args)?
+            .Text(overview(root)?)
+        }
+        "see" => see(root, read_args<SeeArgs>(args)?)?
+        "filmstrip" => filmstrip(root, read_args<StripArgs>(args)?)?
+        "transcript" => {
+            let a = read_args<TranscriptArgs>(args)?
+            let e = load(root)?.edit
+            let words = if a.media is .Some(id) {
+                let m = media_named(e, id)?
+                let out: Vec<Spoken> = []
+                for w in transcribe(root, m)?.words { out.push(Spoken { text: w.text.clone(), from: frames(w.from), to: frames(w.to) }) }
+                out
+            } else { spoken(e, transcripts(root, e)?) }
+            if words.is_empty() { return .Text("Nothing is said.") }
+            if !a.words { return .Text(phrases(words)) }
+            let out = ""
+            for w in words { out.push("${decimal(seconds(w.from), 2)}-${decimal(seconds(w.to), 2)} ${w.text}\n") }
+            .Text(out)
+        }
+        "save_transcript" => {
+            let a = read_args<SaveArgs>(args)?
+            let m = media_named(load(root)?.edit, a.media)?
+            let n = a.words.len()
+            save_transcript(root, m, Transcript { words: a.words.clone() })?
+            .Text("Saved ${n} words for \"${m.name}\".")
+        }
+        "edit" => {
+            let a = read_args<EditArgs>(args)?
+            let what = if a.summary.trim().is_empty() { "Edited the video" } else { a.summary.trim() }
+            let p = change(root, .Editor, what, { mut e => try e.apply_all(a.actions) })?
+            .Text("Done. The video now:\n${timeline(p.edit)}")
+        }
+        "captions" => {
+            let a = read_args<CaptionArgs>(args)?
+            let words = spoken(load(root)?.edit, transcripts(root, load(root)?.edit)?)
+            let made: u64 = 0
+            let _ = change(root, .Editor, "Captioned the video", { mut e =>
+                match try e.caption(words, std.num.clamp<i64>(a.words_per_caption, 1, 12), a.style) {
+                    .Ok(n) => { made = n; .Ok(()) }
+                    .Err(bad) => .Err(bad)
+                }
+            })?
+            .Text("Made ${made} captions. Check a few with `see`: speech recognition gets names wrong.")
+        }
+        "tighten" => tighten(root, read_args<TightenArgs>(args)?)?
+        "import_media" => {
+            let a = read_args<ImportArgs>(args)?
+            if !a.path.starts_with("/") { fail Refused { why: "Give the full path of the file, starting with /." } }
+            let id = import_file(root, .Editor, a.path)?
+            .Text(media_line(media_named(load(root)?.edit, id)?))
+        }
+        "undo" => {
+            let a = read_args<UndoArgs>(args)?
+            let what = travel(root, !a.redo)?
+            .Text("${if a.redo { "Brought back" } else { "Took back" }}: ${what}. The video now:\n${timeline(load(root)?.edit)}")
+        }
+        "answer_comment" => {
+            let a = read_args<AnswerArgs>(args)?
+            let _ = change_talk(root, { mut t => try t.answer(a.comment, a.text, a.done) })?
+            .Text("Answered.")
+        }
+        "export" => {
+            let _ = read_args<NoArgs>(args)?
+            let e = load(root)?.edit
+            let out = export_path(root, e)
+            export_video(root, e, out, { _ => () })?
+            .Text("Saved ${out}, ${clock(e.length())} long.")
+        }
+        _ => fail Refused { why: "There is no tool called ${name}." }
+    }
+}
+
+priv fn media_named(e: Edit, id: u64) -> Media fails { Refused } {
+    if e.find_media(id) is .Some(i) { e.media[i].clone() } else { fail Refused { why: "There is no file ${id}. `look` lists the files." } }
+}
+
+/// Transcripts of every file heard on the timeline, listening to those that have none yet.
+pub fn transcripts(root: str, e: Edit) -> Map<u64, Transcript>
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Refused } {
+    let out = Map.new<u64, Transcript>()
+    for t in e.tracks {
+        if t.muted || t.music || t.kind == .Text { continue }
+        for c in t.clips {
+            if out.contains(c.media) || c.volume == 0 { continue }
+            let m = media_named(e, c.media)?
+            if m.sound { out.insert(c.media, transcribe(root, m)?) }
+        }
+    }
+    out
+}
+
+priv fn tighten(root: str, a: TightenArgs) -> Reply needs { std.sys.Fs, std.sys.Process } fails { Refused } {
+    let e = load(root)?.edit
+    let quiet = Map.new<u64, Vec<(i64, i64)>>()
+    if e.tracks.find_index({ t => t.kind == .Video }) is .Some(ti) {
+        for c in e.tracks[ti].clips {
+            if quiet.contains(c.media) { continue }
+            let m = media_named(e, c.media)?
+            if m.sound { quiet.insert(c.media, silences(root, m, a.quieter_than, std.f64.max(a.shortest_pause, 0.15))?) }
+        }
+    }
+    let cuts: u64 = 0
+    let saved: i64 = 0
+    let p = change(root, .Editor, "Took out the pauses", { mut e =>
+        let (n, time) = e.tighten(quiet, std.num.max<i64>(frames(a.keep), 0))
+        cuts = n
+        saved = time
+        .Ok(())
+    })?
+    if cuts == 0 { return .Text("There were no pauses that long.") }
+    .Text("Took out ${cuts} pauses, ${decimal(seconds(saved), 1)} seconds in all. Titles that sat over a pause got shorter, so check they can still be read. The video now:\n${timeline(p.edit)}")
+}
+
+/// The project as an agent reads it.
+pub fn overview(root: str) -> str needs { std.sys.Fs } fails { Refused } {
+    let p = load(root)?
+    let out = "Files\n"
+    if p.edit.media.is_empty() { out.push("  none yet. The person can drop files into ${footage_dir(root)}\n") }
+    for m in p.edit.media { out.push("  ${media_line(m)}${if has_transcript(root, m.id) { ", transcribed" } else { "" }}\n") }
+    out.push(timeline(p.edit))
+    let open = ""
+    for n in load_talk(root)?.notes {
+        if n.who != .You || n.done || n.at is .None { continue }
+        let when = if n.now(p.edit) is .Some(at) { "at ${decimal(seconds(at), 2)}" } else { "about a moment that has been cut" }
+        open.push("  comment ${n.id} ${when}: ${n.text}${if n.strokes.is_empty() { "" } else { " (with a drawing)" }}\n")
+    }
+    if !open.is_empty() { out.push("Open comments\n${open}") }
+    if p.can_undo() { out.push("Last change: ${p.steps[p.at - 1].what}\n") }
+    out
+}
+
+priv fn media_line(m: Media) -> str {
+    let kind = match m.kind { .Video => "video", .Audio => "sound", .Image => "photo" }
+    let long = if m.kind == .Image { "" } else { ", ${decimal(seconds(m.frames), 2)}s" }
+    let size = if m.kind == .Audio { "" } else { ", ${m.w}x${m.h}" }
+    let quiet = if m.kind == .Video && !m.sound { ", no sound" } else { "" }
+    "media ${m.id} ${m.name}: ${kind}${long}${size}${quiet}"
+}
+
+/// Tracks from the top layer down, with every clip.
+pub fn timeline(e: Edit) -> str {
+    let (w, h) = e.format.size()
+    let out = "Video: ${e.format.label()}, ${w}x${h}, ${decimal(seconds(e.length()), 2)}s\n"
+    for i in 0..e.tracks.len() {
+        let t = e.tracks[e.tracks.len() - 1 - i]
+        let kind = match t.kind { .Video => "video", .Text => "text", .Audio => if t.music { "music" } else { "sound" } }
+        out.push("track ${t.id} \"${t.name}\" (${kind}${if t.hidden { ", hidden" } else { "" }}${if t.muted { ", muted" } else { "" }})\n")
+        for c in t.clips { out.push("  ${clip_line(e, c)}\n") }
+    }
+    out
+}
+
+priv fn clip_line(e: Edit, c: Clip) -> str {
+    let out = "clip ${c.id} ${decimal(seconds(c.start), 2)}-${decimal(seconds(c.end()), 2)}"
+    if c.media == 0 {
+        let look = match c.look { .Title => "title", .Caption => "caption", .Label => "label", .Hook => "hook" }
+        out.push(" ${look} \"${c.text.replace("\n", " / ")}\"")
+    } else if e.find_media(c.media) is .Some(mi) {
+        out.push(" ${e.media[mi].name}")
+        if e.media[mi].kind != .Image {
+            out.push(" from ${decimal(seconds(c.src_in), 2)} to ${decimal(seconds(c.src_in + c.source_len(c.len)), 2)}")
+        }
+    }
+    let plain = Clip { id: c.id, start: c.start, len: c.len }
+    if c.speed != 100 { out.push(", speed ${c.speed}") }
+    if c.volume != 100 { out.push(", volume ${c.volume}") }
+    if c.fade_in > 0 { out.push(", fade_in ${decimal(seconds(c.fade_in), 2)}") }
+    if c.fade_out > 0 { out.push(", fade_out ${decimal(seconds(c.fade_out), 2)}") }
+    if c.fit != .Cover { out.push(if c.fit == .Blur { ", fit blur" } else { ", fit contain" }) }
+    if c.x != plain.x || c.y != plain.y { out.push(", at x ${c.x} y ${c.y}") }
+    if c.scale != 100 { out.push(", scale ${c.scale}") }
+    if c.focus_x != 50 || c.focus_y != 50 { out.push(", focus ${c.focus_x} ${c.focus_y}") }
+    if c.brightness != 100 { out.push(", brightness ${c.brightness}") }
+    if c.contrast != 100 { out.push(", contrast ${c.contrast}") }
+    if c.saturation != 100 { out.push(", saturation ${c.saturation}") }
+    out
+}
+
+priv fn see(root: str, a: SeeArgs) -> Reply needs { std.sys.Fs, std.sys.Process } fails { Refused } {
+    let e = load(root)?.edit
+    if e.length() < 1 { fail Refused { why: "There is nothing on the timeline yet. `filmstrip` with `media` shows a file." } }
+    let at = frames(a.at ?? 0.0)
+    let strokes: Vec<Stroke> = []
+    let about = ""
+    if a.comment is .Some(id) {
+        let t = load_talk(root)?
+        let .Some(i) = t.notes.find_index({ n => n.id == id }) else { fail Refused { why: "There is no comment ${id}." } }
+        let n = t.notes[i]
+        if a.at is .None {
+            let .Some(now) = n.now(e) else { fail Refused { why: "The moment comment ${id} was about is no longer in the video." } }
+            at = now
+        }
+        strokes = n.strokes.clone()
+        about = ", with the drawing from comment ${id}: ${n.text}"
+    }
+    let (w, h) = preview_size(e.format, 1280)
+    ready(root)?
+    let pixels = still(root, e, at, w, h)?
+    for s in strokes { paint(mut pixels, w, h, s) }
+    .Picture { text: "The video at ${decimal(seconds(at), 2)}${about}", jpeg: jpeg(move pixels, w, h)? }
+}
+
+/// Draws a stroke in the same red the window uses.
+pub fn paint(mut pixels: Vec<u8>, w: i64, h: i64, s: Stroke) {
+    let r = std.num.max<i64>(std.num.max<i64>(w, h) / 260, 1)
+    for i in 0..s.points.len() {
+        let a = s.points[if i == 0 { 0 } else { i - 1 }]
+        let b = s.points[i]
+        let (ax, ay) = (a.x * w / 10_000, a.y * h / 10_000)
+        let (bx, by) = (b.x * w / 10_000, b.y * h / 10_000)
+        let steps = std.num.max<i64>(std.num.max<i64>((bx - ax).abs(), (by - ay).abs()), 1)
+        for k in 0..steps + 1 {
+            let cx = ax + (bx - ax) * k / steps
+            let cy = ay + (by - ay) * k / steps
+            for y in std.num.max<i64>(cy - r, 0)..std.num.min<i64>(cy + r + 1, h) {
+                for x in std.num.max<i64>(cx - r, 0)..std.num.min<i64>(cx + r + 1, w) {
+                    if (x - cx) * (x - cx) + (y - cy) * (y - cy) > r * r { continue }
+                    let p = ((y * w + x) * 4).to_u64()
+                    pixels[p] = 229u8
+                    pixels[p + 1] = 57u8
+                    pixels[p + 2] = 46u8
+                }
+            }
+        }
+    }
+}
+
+priv fn filmstrip(root: str, a: StripArgs) -> Reply needs { std.sys.Fs, std.sys.Process } fails { Refused } {
+    let whole = load(root)?.edit
+    let e = whole.clone()
+    let shape = whole.format
+    if a.media is .Some(id) {
+        // A file is shown by laying it on a timeline of its own, in a frame of its own shape.
+        let m = media_named(whole, id)?
+        if m.kind == .Audio { fail Refused { why: "\"${m.name}\" is sound only. Use `transcript`." } }
+        shape = if m.h > m.w { .Vertical } else { .Youtube }
+        e = Edit.start(shape)
+        e.media = [m]
+        e.next_id = whole.next_id
+        e.apply(.Place { media: id, style: Style { fit: .Some(.Contain) } })?
+    }
+    let total = e.length()
+    if total < 1 { fail Refused { why: "There is nothing on the timeline yet. Add `media` to look at a file." } }
+    let from = std.num.clamp<i64>(frames(a.from ?? 0.0), 0, total - 1)
+    let to = std.num.clamp<i64>(if a.to is .Some(s) { frames(s) } else { total }, from + 1, total)
+    let count = std.num.min<i64>(std.num.clamp<i64>(a.count, 2, 16), to - from)
+    let (w, h) = preview_size(shape, 400)
+    let cols = if shape == .Vertical || shape == .Portrait { std.num.min<i64>(count, 6) } else { std.num.min<i64>(count, if count > 9 { 4 } else { 3 }) }
+    let rows = (count + cols - 1) / cols
+    let gap: i64 = 6
+    let sw = cols * (w + gap) - gap
+    let sh = rows * (h + gap) - gap
+    let sheet: Vec<u8> = Vec.filled((sw * sh * 4).to_u64(), 255u8)
+    ready(root)?
+    let times = ""
+    for i in 0..count {
+        let at = from + (to - from) * i / count
+        let cell = still(root, e, at, w, h)?
+        let ox = (i % cols) * (w + gap)
+        let oy = (i / cols) * (h + gap)
+        for y in 0..h {
+            let into = (((oy + y) * sw + ox) * 4).to_u64()
+            let row = (y * w * 4).to_u64()
+            for b in 0..(w * 4).to_u64() { sheet[into + b] = cell[row + b] }
+        }
+        if i > 0 { times.push(", ") }
+        times.push(decimal(seconds(at), 2))
+    }
+    .Picture { text: "Frames at ${times}, ${cols} per row", jpeg: jpeg(move sheet, sw, sh)? }
+}

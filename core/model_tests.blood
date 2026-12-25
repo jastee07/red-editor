@@ -1,0 +1,23 @@
+namespace red.model_tests
+
+test "seconds and frames agree on every frame" {
+    for i in 0..5000i64 { assert red.frames(red.seconds(i)) == i }
+    assert red.frames(1.0 / 0.0) == 0
+}
+
+test "times and decimals read plainly" {
+    assert red.clock(0) == "0:00"
+    assert red.clock(105) == "0:03.5"
+    assert red.clock(30 * 760) == "12:40"
+    assert red.decimal(3.5, 3) == "3.5"
+    assert red.decimal(0.0333333, 4) == "0.0333"
+    assert red.decimal(-2.0, 3) == "-2"
+    assert red.decimal(10.05, 2) == "10.05"
+}
+
+test "an edit survives a round trip through JSON" {
+    let e = red.Edit.start(.Vertical)
+    e.tracks[0].clips.push(red.Clip { id: 9, start: 0, len: 30, text: "hi \"there\"" })
+    let back = try { std.json.decode<red.Edit>(std.json.encode<red.Edit>(e))? } catch { std.json.Bad { .. } => red.Edit.start(.Square) }
+    assert back == e
+}

@@ -1,0 +1,80 @@
+/// The agent in the chat: how Claude Code is started, and what its output means.
+namespace red
+
+/// What the agent said on one line of its output.
+@derive(Eq, Show)
+pub enum Said {
+    /// It is busy with something, in words for the person.
+    Doing { what: str }
+    /// It finished. `session` continues the same conversation next time.
+    Done { text: str, session: str, failed: bool }
+}
+
+@derive(std.Json)
+priv struct AgentLine {
+    @std.Json(rename: "type") kind: str = ""
+    session_id: str = ""
+    result: str = ""
+    is_error: bool = false
+    message: Message = Message {}
+}
+
+@derive(std.Json)
+priv struct Message { content: Vec<Block> = [] }
+
+@derive(std.Json)
+priv struct Block { @std.Json(rename: "type") kind: str = "", name: str = "" }
+
+/// The command that answers one message in the project at `root`. `red` is this program, which gives
+/// the agent its tools. The message itself goes to its standard input. Its own file and shell tools
+/// are off: it can only do what `tools.blood` offers.
+pub fn agent_command(root: str, red: str, session: str) -> std.sys.Command {
+    let cmd = std.sys.command("claude")
+    cmd.cwd = root.clone()
+    let servers = "{\"mcpServers\":{\"red\":{\"command\":${std.json.encode<str>(red)},\"args\":[\"mcp\",${std.json.encode<str>(root)}]}}}"
+    cmd.args = [
+        "-p", "--output-format", "stream-json", "--verbose"
+        "--mcp-config", servers, "--strict-mcp-config", "--tools", "", "--allowedTools", "mcp__red"
+        "--append-system-prompt", GUIDE.clone()
+    ]
+    if !session.is_empty() {
+        cmd.args.push("--resume")
+        cmd.args.push(session.clone())
+    }
+    cmd
+}
+
+/// The message with what the person was looking at when they sent it.
+pub fn agent_message(e: Edit, text: str, at: i64, selected: u64, drawing: u64) -> str {
+    let out = "${text}\n\n(In the window: the playhead is at ${decimal(seconds(at), 2)} seconds"
+    if e.find_clip(selected) is .Some((ti, ci)) {
+        let c = e.tracks[ti].clips[ci]
+        out.push(", and clip ${c.id} is selected, ${decimal(seconds(c.start), 2)} to ${decimal(seconds(c.end()), 2)}")
+    }
+    out.push(".")
+    if drawing != 0 { out.push(" They drew on the picture for this message: `see` with comment ${drawing} shows it.") }
+    out.push(")")
+    out
+}
+
+/// What one line of output means, or `None` for lines the person need not know about.
+pub fn agent_said(line: str) -> Option<Said> {
+    if !line.starts_with("{") { return .None }
+    let l = try { std.json.decode<AgentLine>(line)? } catch { std.json.Bad { .. } => return .None }
+    if l.kind == "result" { return .Some(.Done { text: l.result.trim(), session: l.session_id.clone(), failed: l.is_error }) }
+    if l.kind != "assistant" { return .None }
+    for b in l.message.content {
+        if b.kind != "tool_use" { continue }
+        return .Some(.Doing { what: match b.name {
+            "mcp__red__look" => "Reading the timeline"
+            "mcp__red__see" | "mcp__red__filmstrip" => "Watching the video"
+            "mcp__red__transcript" => "Listening to what is said"
+            "mcp__red__edit" => "Making the edit"
+            "mcp__red__captions" => "Writing captions"
+            "mcp__red__tighten" => "Taking out pauses"
+            "mcp__red__export" => "Exporting"
+            _ => "Working"
+        } })
+    }
+    .None
+}

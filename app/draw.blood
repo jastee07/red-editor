@@ -1,0 +1,439 @@
+/// The window: talk on the left, the picture on the right with the timeline under it.
+namespace red
+
+pub const SIDE: f64 = 350.0
+pub const RULER: f64 = 22.0
+/// Room for the tracks. The picture gets the rest.
+pub const LANES: f64 = 190.0
+
+pub fn draw(s: Model, mut v: ui.View<Msg>) {
+    let (w, h) = (v.width(), v.height())
+    let root = v.style(ui.Style { bg: .Some(c_room()) })
+    v.row("root", ui.Box { w: .Fill, h: .Fill, style: root }) { mut v =>
+        side(s, h, mut v)
+        v.col("work", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            top(s, mut v)
+            stage(s, w - SIDE.to_f32(), h - 46.0 - 44.0 - bench_height(s), mut v)
+            transport(s, mut v)
+            bench(s, w - SIDE.to_f32(), mut v)
+        }
+    }
+}
+
+priv fn bench_height(s: Model) -> f32 { (RULER + lanes_height(lanes(s.shown, LANES)) + 14.0).to_f32() }
+
+// ---- The talk ----
+
+priv fn side(s: Model, h: f32, mut v: ui.View<Msg>) {
+    let panel = v.style(ui.Style { bg: .Some(c_panel()) })
+    v.col("side", ui.Box { w: .Fixed(SIDE.to_f32()), h: .Fill, style: panel }) { mut v =>
+        let head = v.style(ui.Style { pad: ui.Insets.xy(14.0, 9.0) })
+        v.row("head", ui.Box { h: .Fixed(46.0), align: .Center, gap: 4.0, style: head }) { mut v =>
+            press(mut v, "talk", "Talk", if s.tab == 0 { .Plain } else { .Quiet }, .Tab { choice: 0 })
+            press(mut v, "footage", "Footage", if s.tab == 1 { .Plain } else { .Quiet }, .Tab { choice: 1 })
+            v.space()
+            if s.adding { v.text("adding", "Adding files", words(mut v, 12.0, ui.FACE_REGULAR, c_soft())) } else { press(mut v, "add", "Add files", if s.shown.media.is_empty() { .Main } else { .Plain }, .AddFiles) }
+        }
+        if s.tab == 1 { footage(s, mut v) } else {
+            feed(s, h - 46.0 - 150.0, mut v)
+            composer(s, mut v)
+        }
+    }
+}
+
+/// About how tall a note is, to know how many fit.
+priv fn note_height(n: Note) -> f64 {
+    let lines: i64 = 0
+    for part in n.text.split("\n") { lines += 1 + part.len.to_i64() / 44 }
+    lines.to_f64() * 18.0 + 26.0 + (if n.at is .Some(_) { 26.0 } else { 0.0 })
+}
+
+priv fn feed(s: Model, h: f32, mut v: ui.View<Msg>) {
+    let all = s.talk.notes
+    let last = std.num.max<i64>(all.len().to_i64() - s.back, 0)
+    let first = last
+    let used = 0.0
+    while first > 0 {
+        let more = note_height(all[(first - 1).to_u64()])
+        if first < last && used + more > h.to_f64() - 40.0 { break }
+        used += more
+        first -= 1
+    }
+    let list = v.style(ui.Style { pad: ui.Insets.xy(14.0, 8.0) })
+    v.scroll("feed", ui.Box { w: .Fill, h: .Fill, gap: 12.0, style: list }) { mut v =>
+        if all.is_empty() { welcome(s, mut v) }
+        if first > 0 { press(mut v, "older", "Earlier messages", .Quiet, .Older { by: last - first }) }
+        for i in first..last {
+            let n = all[i.to_u64()]
+            one_note(s, n, mut v)
+        }
+        if s.back > 0 { press(mut v, "newer", "Later messages", .Quiet, .Older { by: 0 - std.num.max<i64>(last - first, 1) }) }
+        if !s.busy.is_empty() && s.back == 0 {
+            v.row("busy", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                ui.kit.spinner(mut v, "spin", 14.0, c_soft())
+                v.text("doing", s.busy, words(mut v, 13.0, ui.FACE_REGULAR, c_soft()))
+            }
+        }
+    }
+}
+
+priv fn welcome(s: Model, mut v: ui.View<Msg>) {
+    let big = words(mut v, 17.0, ui.FACE_SEMIBOLD, c_ink())
+    let body = words(mut v, 13.0, ui.FACE_REGULAR, c_soft())
+    if s.shown.media.is_empty() {
+        v.text("w1", "Start with your footage", big)
+        v.text("w2", "Add clips, photos and music, or drop them in the footage folder. Then say what you want to make, and your editor builds it.", body)
+        press(mut v, "folder", "Open the footage folder", .Plain, .ShowFootage)
+        return
+    }
+    v.text("w1", "What are we making?", big)
+    v.text("w2", "Say it in your own words. To point at something, stop the video there and comment, or draw on the picture.", body)
+    let ideas: Vec<str> = ["Make a first cut from my footage", "Take out the pauses and add captions", "Make a 30 second reel from the best part"]
+    for i in 0..ideas.len() { press(mut v, "idea${i}", ideas[i], .Plain, .Suggest { text: ideas[i].clone() }) }
+}
+
+priv fn one_note(s: Model, n: Note, mut v: ui.View<Msg>) {
+    let mine = n.who == .You
+    let box = v.style(if mine {
+        ui.Style { bg: .Some(c_raised()), radius: 8.0, pad: ui.Insets.xy(11.0, 8.0) }
+    } else { ui.Style { pad: ui.Insets.xy(0.0, 2.0) } })
+    v.col("n${n.id}", ui.Box { w: .Fill, gap: 5.0, style: box }) { mut v =>
+        if n.at is .Some(_) {
+            v.row("pin", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+                if n.now(s.shown) is .Some(at) {
+                    let ink = if n.done { c_soft() } else { c_grease() }
+                    let st = v.style(ui.Style {
+                        color: .Some(ink), hover_color: .Some(c_ink()), bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), pressed_bg: .Some(ui.Color.clear())
+                        pad: ui.Insets.zero(), font: ui.Font.sized(12.5, ui.FACE_SEMIBOLD)
+                    })
+                    v.button_styled("jump", if n.strokes.is_empty() { "At ${clock(at)}" } else { "Drawing at ${clock(at)}" }, st, .Seek { at })
+                } else { v.text("gone", "This moment was cut", words(mut v, 12.5, ui.FACE_MEDIUM, c_soft())) }
+                v.space()
+                if mine {
+                    let st = v.style(ui.Style {
+                        color: .Some(c_soft()), hover_color: .Some(c_ink()), bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), pressed_bg: .Some(ui.Color.clear())
+                        pad: ui.Insets.zero(), font: ui.Font.sized(12.0, ui.FACE_REGULAR)
+                    })
+                    v.button_styled("settle", if n.done { "Done, reopen" } else { "Mark done" }, st, .Settle { note: n.id })
+                }
+            }
+        }
+        if !n.text.is_empty() { v.text("t", n.text, words(mut v, 13.5, ui.FACE_REGULAR, if n.done { c_soft() } else { c_ink() })) }
+    }
+}
+
+priv fn composer(s: Model, mut v: ui.View<Msg>) {
+    let area = v.style(ui.Style { pad: ui.Insets.all(14.0) })
+    v.col("composer", ui.Box { gap: 9.0, style: area }) { mut v =>
+        if !s.notice.is_empty() {
+            let st = v.style(ui.Style { bg: .Some(c_raised()), radius: 6.0, pad: ui.Insets.xy(10.0, 7.0) })
+            v.row("notice", ui.Box { style: st, gap: 8.0, align: .Center }) { mut v =>
+                v.col("say", ui.Box { w: .Fill }) { mut v => v.text("t", s.notice, words(mut v, 12.5, ui.FACE_REGULAR, c_words())) }
+                press(mut v, "ok", "OK", .Quiet, .Dismiss)
+            }
+        }
+        if !s.strokes.is_empty() {
+            v.text("drawn", "Your drawing at ${clock(s.at)} goes with this.", words(mut v, 12.0, ui.FACE_REGULAR, c_grease()))
+        }
+        let field = v.style(ui.Style {
+            bg: .Some(c_room()), hover_bg: .Some(c_room()), pressed_bg: .Some(c_room()), border: .Some(c_lit()), border_w: 1.0
+            color: .Some(c_ink()), caret_ink: .Some(c_ink()), radius: 8.0, pad: ui.Insets.xy(11.0, 8.0), font: ui.Font.sized(13.5, ui.FACE_REGULAR)
+        })
+        v.field("say", "Tell your editor what you want", s.draft, ui.FieldSpec { w: .Fill, h: .Fixed(38.0), style: field }, |move text| .Draft { text: move text })
+        v.on_key(.Enter, ui.Mods {}, .Send)
+        v.row("send", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            press(mut v, "pin", "Comment at ${clock(s.at)}", .Plain, .Comment)
+            v.space()
+            let open = s.open_notes()
+            if !s.busy.is_empty() { press(mut v, "stop", "Stop", .Plain, .Stop) } else if s.draft.trim().is_empty() && s.strokes.is_empty() && open > 0 {
+                press(mut v, "go", if open == 1 { "Send 1 comment" } else { "Send ${open} comments" }, .Main, .Send)
+            } else { press(mut v, "go", "Send", .Main, .Send) }
+        }
+    }
+}
+
+priv fn footage(s: Model, mut v: ui.View<Msg>) {
+    let list = v.style(ui.Style { pad: ui.Insets.xy(14.0, 8.0) })
+    v.scroll("files", ui.Box { w: .Fill, h: .Fill, gap: 10.0, style: list }) { mut v =>
+        if s.shown.media.is_empty() { welcome(s, mut v) }
+        for m in s.shown.media {
+            v.row("m${m.id}", ui.Box { gap: 10.0, align: .Center }) { mut v =>
+                poster(s, m, 72.0, 41.0, mut v)
+                v.col("about", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
+                    v.text("name", short(m.name, 24), words(mut v, 13.0, ui.FACE_MEDIUM, c_ink()))
+                    v.text("long", if m.kind == .Image { "Photo" } else { clock(m.frames) }, words(mut v, 12.0, ui.FACE_REGULAR, c_soft()))
+                }
+                press(mut v, "use", "Add to end", .Plain, .Use { media: m.id })
+            }
+        }
+    }
+}
+
+priv fn poster(s: Model, m: Media, w: f32, h: f32, mut v: ui.View<Msg>) {
+    if s.posters.find_index({ p => p.0 == m.id }) is .Some(i) {
+        v.image("poster", ui.Size { w, h }, s.posters[i].1)
+    } else {
+        let st = v.style(ui.Style { bg: .Some(kind_ink(if m.kind == .Audio { .Audio } else { .Video }).with_alpha(0.35)), radius: 3.0 })
+        v.rect("poster", ui.Box { w: .Fixed(w), h: .Fixed(h), style: st })
+    }
+}
+
+/// `name` cut in the middle to at most `n` characters, keeping its ending.
+priv fn short(name: str, n: u64) -> str {
+    let total: u64 = 0
+    for _ in name.chars() { total += 1 }
+    if total <= n { return name.clone() }
+    let out = ""
+    let i: u64 = 0
+    for c in name.chars() {
+        if i == n - 8 { out.push("…") }
+        if i < n - 8 || i >= total - 7 { out.push_char(c) }
+        i += 1
+    }
+    out
+}
+
+// ---- The picture ----
+
+priv fn top(s: Model, mut v: ui.View<Msg>) {
+    let bar = v.style(ui.Style { pad: ui.Insets.xy(16.0, 9.0) })
+    v.row("top", ui.Box { h: .Fixed(46.0), align: .Center, gap: 4.0, style: bar }) { mut v =>
+        let shapes = [(Format.Youtube, "YouTube"), (Format.Vertical, "Reel"), (Format.Square, "Square"), (Format.Portrait, "Portrait")]
+        for i in 0..4u64 {
+            press(mut v, "shape${i}", shapes[i].1, if shapes[i].0 == s.shown.format { .Plain } else { .Quiet }, .Shape { choice: i })
+        }
+        v.space()
+        if s.project.can_undo() { press(mut v, "undo", "Undo", .Quiet, .Undo) } else { faded(mut v, "undo-off", "Undo") }
+        if s.project.can_redo() { press(mut v, "redo", "Redo", .Quiet, .Redo) } else { faded(mut v, "redo-off", "Redo") }
+        if s.percent is .Some(p) {
+            ui.kit.progress_bar(mut v, "bar", p.to_f32() / 100.0, 90.0, .Dark)
+            press(mut v, "export", "Stop export", .Plain, .Export)
+        } else {
+            if !s.exported.is_empty() { press(mut v, "show", "Show finished video", .Plain, .ShowExport) }
+            if s.shown.length() > 0 { press(mut v, "export", "Export", .Main, .Export) } else { faded(mut v, "export-off", "Export") }
+        }
+    }
+}
+
+/// The largest frame of this shape that fits.
+priv fn fit_in(f: Format, w: f32, h: f32) -> (f32, f32) {
+    let (fw, fh) = f.size()
+    let scale = std.f32.min(w / fw.to_f32(), h / fh.to_f32())
+    (std.f32.max(std.f32.floor(fw.to_f32() * scale), 16.0), std.f32.max(std.f32.floor(fh.to_f32() * scale), 16.0))
+}
+
+priv fn stage(s: Model, w: f32, h: f32, mut v: ui.View<Msg>) {
+    let (pw, ph) = fit_in(s.shown.format, w - 32.0, h - 8.0)
+    v.col("stage", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+        let black = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x000000, 1.0)), clip_children: true })
+        v.stack("picture", ui.Box { w: .Fixed(pw), h: .Fixed(ph), style: black }) { mut v =>
+            if s.shown.length() > 0 && !s.picture.is_none() { v.image("frame", ui.Size { w: pw, h: ph }, s.picture) }
+            // Your drawing for a comment comes back whenever you are at its moment.
+            if !s.playing {
+                for n in s.talk.notes {
+                    if n.strokes.is_empty() || n.done || !s.strokes.is_empty() { continue }
+                    if n.now(s.shown) is .Some(at) && (at - s.at).abs() <= 1 {
+                        v.stack("old${n.id}", ui.Box { w: .Fill, h: .Fill }) { mut v => marks(mut v, n.strokes, pw, ph) }
+                    }
+                }
+            }
+            marks(mut v, s.strokes, pw, ph)
+        }
+        let pen = s.pen
+        let drawing = s.drawing
+        v.on_input { move e =>
+            let x = (e.x / std.f32.max(e.rect.w, 1.0)).to_f64()
+            let y = (e.y / std.f32.max(e.rect.h, 1.0)).to_f64()
+            match e.kind {
+                .Down { button: .Left, .. } => if pen { .Send(.PenDown { x, y }) } else { .Send(.Play) }
+                .Move => if drawing { .Send(.PenMove { x, y }) } else { .Pass }
+                .Up { .. } | .Cancel => if drawing { .Send(.PenUp) } else { .Pass }
+                .Key { key, .. } => keys(s, key, e.mods)
+                .Text { text } => letter(text)
+                _ => .Pass
+            }
+        }
+    }
+}
+
+/// Keys that work once the picture or the timeline has been clicked, so they never get in the way
+/// of typing.
+priv fn keys(s: Model, key: ui.KeyIn, mods: ui.Mods) -> ui.Reply<Msg> {
+    let far: i64 = if mods.shift { FPS } else { 1 }
+    let command = mods.cmd || mods.ctrl
+    match key {
+        .Space => .Send(.Play)
+        .Left => .Send(.Seek { at: s.at - far })
+        .Right => .Send(.Seek { at: s.at + far })
+        .Home => .Send(.Seek { at: 0 })
+        .End => .Send(.Seek { at: s.shown.length() })
+        .Delete | .Backspace => .Send(.Remove)
+        .Char { ch } => if command && ch == 'z' { .Send(if mods.shift { .Redo } else { .Undo }) } else { .Pass }
+        _ => .Pass
+    }
+}
+
+priv fn letter(text: str) -> ui.Reply<Msg> {
+    match text {
+        " " => .Send(.Play)
+        "s" => .Send(.Split)
+        "d" => .Send(.Pen)
+        _ => .Pass
+    }
+}
+
+priv fn transport(s: Model, mut v: ui.View<Msg>) {
+    let bar = v.style(ui.Style { pad: ui.Insets.xy(16.0, 7.0) })
+    v.row("transport", ui.Box { h: .Fixed(44.0), align: .Center, gap: 8.0, style: bar }) { mut v =>
+        press(mut v, "play", if s.starting { "Getting ready" } else if s.playing { "Pause" } else { "Play" }, .Plain, .Play)
+        let digits = words(mut v, 13.0, ui.FACE_MEDIUM, c_ink())
+        v.text("time", "${clock(s.at)} of ${clock(s.shown.length())}", digits)
+        v.space()
+        press(mut v, "pen", if s.pen { "Drawing" } else { "Draw" }, if s.pen { .On } else { .Plain }, .Pen)
+        if !s.strokes.is_empty() { press(mut v, "wipe", "Clear drawing", .Quiet, .Wipe) }
+        press(mut v, "split", "Split", .Plain, .Split)
+        if s.selected != 0 { press(mut v, "remove", "Delete clip", .Plain, .Remove) } else { faded(mut v, "remove-off", "Delete clip") }
+        if s.zoom > 1 { press(mut v, "out", "Zoom out", .Quiet, .Closer { by: -1 }) }
+        press(mut v, "in", "Zoom in", .Quiet, .Closer { by: 1 })
+    }
+}
+
+// ---- The timeline ----
+
+priv fn bench(s: Model, w: f32, mut v: ui.View<Msg>) {
+    let all = lanes(s.shown, LANES)
+    let width = w - HEADER.to_f32() - 16.0
+    let scale = Scale.around(s.shown.length(), s.zoom, s.at, width.to_f64())
+    let tall = (RULER + lanes_height(all)).to_f32()
+    v.row("bench", ui.Box { h: .Fixed(tall + 14.0) }) { mut v =>
+        v.col("names", ui.Box { w: .Fixed(HEADER.to_f32()), h: .Fixed(tall) }) { mut v =>
+            v.spacer("top", .Fill, .Fixed(RULER.to_f32()))
+            for l in all {
+                let t = s.shown.tracks[l.track]
+                let off = t.hidden || t.muted
+                let st = v.style(ui.Style {
+                    color: .Some(if off { c_soft().with_alpha(0.45) } else { c_soft() }), hover_color: .Some(c_ink())
+                    bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), pressed_bg: .Some(ui.Color.clear())
+                    pad: ui.Insets { left: 16.0, right: 4.0, top: 0.0, bottom: 0.0 }, font: ui.Font.sized(11.5, ui.FACE_MEDIUM)
+                })
+                v.button_box("t${t.id}", if off { "${short(t.name, 9)} off" } else { short(t.name, 11) }, .Fill, .Fixed(l.h.to_f32()), st, .Toggle { track: t.id })
+                v.spacer("g${t.id}", .Fill, .Fixed(LANE_GAP.to_f32()))
+            }
+        }
+        let holding = s.hold is .Some(_)
+        let clip = v.style(ui.Style { clip_children: true })
+        v.stack("field", ui.Box { w: .Fixed(width), h: .Fixed(tall), style: clip }) { mut v =>
+            v.col("rows", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                ruler(s, scale, mut v)
+                for l in all { lane(s, l, scale, mut v) }
+            }
+            playhead(s, scale, tall, mut v)
+        }
+        v.on_input { move e =>
+            let (x, y) = (e.x.to_f64(), e.y.to_f64())
+            match e.kind {
+                .Down { button: .Left, .. } => .Send(.Press { x, y, width: e.rect.w.to_f64() })
+                .Move => if holding { .Send(.Drag { x }) } else { .Pass }
+                .Up { .. } | .Cancel => if holding { .Send(.Release) } else { .Pass }
+                .Key { key, .. } => keys(s, key, e.mods)
+                .Text { text } => letter(text)
+                _ => .Pass
+            }
+        }
+    }
+}
+
+priv fn ruler(s: Model, scale: Scale, mut v: ui.View<Msg>) {
+    // Labels at least 70 points apart, on round times.
+    let step: i64 = 0
+    for every in [1i64, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1800] {
+        if step == 0 && (every * FPS).to_f64() * scale.width / scale.span.to_f64() >= 70.0 { step = every * FPS }
+    }
+    if step == 0 { step = 3600 * FPS }
+    v.stack("ruler", ui.Box { w: .Fill, h: .Fixed(RULER.to_f32()) }) { mut v =>
+        let ink = words(mut v, 10.5, ui.FACE_REGULAR, c_soft())
+        v.row("times", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            let first = (scale.left + step - 1) / step * step
+            let used = 0.0
+            let at = first
+            while at < scale.left + scale.span {
+                let x = scale.x(at)
+                if x > used { v.spacer("s${at}", .Fixed((x - used).to_f32()), .Fill) }
+                let w = std.f64.min(scale.width - x, 60.0)
+                v.text_box("t${at}", clock(at), .Fixed(w.to_f32()), .Fill, ink)
+                used = x + w
+                at += step
+            }
+        }
+        // Your open comments, where they are now.
+        for n in s.talk.notes {
+            if n.who != .You || n.done { continue }
+            let .Some(at) = n.now(s.shown) else { continue }
+            let x = scale.x(at)
+            if x < 0.0 || x > scale.width { continue }
+            v.row("c${n.id}", ui.Box { w: .Fill, h: .Fill, align: .End }) { mut v =>
+                v.spacer("s", .Fixed(std.f64.max(x - 4.0, 0.0).to_f32()), .Fill)
+                v.rect("dot", ui.Box { w: .Fixed(8.0), h: .Fixed(8.0), style: v.style(ui.Style { bg: .Some(c_grease()), radius: 4.0 }) })
+            }
+        }
+    }
+}
+
+priv fn lane(s: Model, l: Lane, scale: Scale, mut v: ui.View<Msg>) {
+    let t = s.shown.tracks[l.track]
+    let ink = kind_ink(t.kind)
+    let bed = v.style(ui.Style { bg: .Some(c_panel()), radius: 4.0, opacity: if t.hidden || t.muted { 0.4 } else { 1.0 }, clip_children: true })
+    v.row("l${t.id}", ui.Box { w: .Fill, h: .Fixed(l.h.to_f32()), style: bed }) { mut v =>
+        let used = 0.0
+        for c in t.clips {
+            // Only the part on show is drawn. A hair is left between neighbours.
+            let a = std.f64.max(scale.x(c.start), 0.0)
+            let b = std.f64.min(scale.x(c.end()), scale.width)
+            if b <= a { continue }
+            if a > used { v.spacer("s${c.id}", .Fixed((a - used).to_f32()), .Fill) }
+            let wide = std.f64.max(b - a - 1.0, 1.0)
+            let on = c.id == s.selected
+            let st = v.style(ui.Style {
+                bg: .Some(ink.with_alpha(if on { 0.62 } else { 0.38 })), radius: 4.0, clip_children: true
+                border_w: if on { 1.5 } else { 0.0 }, border: .Some(c_ink())
+            })
+            v.row("c${c.id}", ui.Box { w: .Fixed(wide.to_f32()), h: .Fill, align: .Center, gap: 6.0, style: st }) { mut v => face(s, c, l, wide, mut v) }
+            used = a + wide
+        }
+    }
+    v.spacer("lg${t.id}", .Fill, .Fixed(LANE_GAP.to_f32()))
+}
+
+/// What a clip shows of itself: its picture if there is room, and its name.
+priv fn face(s: Model, c: Clip, l: Lane, wide: f64, mut v: ui.View<Msg>) {
+    let left = 7.0
+    if c.media != 0 && l.h > 24.0 && s.posters.find_index({ p => p.0 == c.media }) is .Some(i) {
+        let w = l.h * 16.0 / 9.0
+        if wide > w {
+            v.image("p", ui.Size { w: w.to_f32(), h: l.h.to_f32() }, s.posters[i].1)
+            left += w
+        }
+    }
+    let room = wide - left - 6.0
+    if room < 24.0 { return }
+    let name = if c.media == 0 { c.text.replace("\n", " ") } else if s.shown.find_media(c.media) is .Some(mi) { s.shown.media[mi].name.clone() } else { "" }
+    if left < 8.0 { v.spacer("in", .Fixed(1.0), .Fill) }
+    let fits = std.num.max<i64>((room / 6.4).to_i64(), 1).to_u64()
+    v.text("n", if fits < 9 || c.media == 0 { cut_to(name, fits) } else { short(name, fits) }, words(mut v, 11.0, ui.FACE_MEDIUM, c_ink()))
+}
+
+priv fn cut_to(name: str, n: u64) -> str {
+    let out = ""
+    let i: u64 = 0
+    for c in name.chars() { if i < n { out.push_char(c) }; i += 1 }
+    out
+}
+
+priv fn playhead(s: Model, scale: Scale, tall: f32, mut v: ui.View<Msg>) {
+    let x = scale.x(s.at)
+    if x < 0.0 || x > scale.width { return }
+    v.row("head", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.spacer("s", .Fixed(std.f64.max(x - 1.0, 0.0).to_f32()), .Fill)
+        v.rect("line", ui.Box { w: .Fixed(2.0), h: .Fixed(tall), style: v.style(ui.Style { bg: .Some(c_ink()) }) })
+    }
+}

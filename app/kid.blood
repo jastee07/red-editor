@@ -1,0 +1,62 @@
+/// One helper program that runs beside the window. The window reads from it without ever waiting.
+namespace red
+
+/// A slot for a helper program. It must be closed with `end`.
+pub struct Kid { priv child: Option<std.sys.IoChild> }
+
+/// What a look at a helper found.
+@derive(Copy, Eq)
+pub enum Heard { Bytes, Nothing, Finished { code: i64 } }
+
+pub fn Kid.empty() -> Kid { Kid { child: .None } }
+
+pub fn Kid.busy(k: Kid) -> bool { k.child is .Some(_) }
+
+/// Starts `cmd`, stopping whatever ran here before. `input` goes to its standard input. With
+/// `complaints`, what it prints as errors is heard too.
+pub fn Kid.start(mut k: Kid, cmd: std.sys.Command, input: str, complaints: bool) needs { std.sys.Process } fails { Refused } {
+    k.stop()
+    let options = std.sys.SpawnOptions.piped()
+    if complaints { options.stderr = .MergeStdout }
+    let c = try { std.sys.spawn_io(cmd, options)? } catch {
+        e => fail Refused { why: if e.kind is .NotFound { "`${cmd.program}` is not installed. `red doctor` says how to get it." } else { "Could not start ${cmd.program}: ${e}." } }
+    }
+    // A helper that ends before reading its input says why in its output.
+    let _ = try c.write_all(std.bytes.of_str(input))
+    c.close_stdin()
+    drop(std.mem.replace<Option<std.sys.IoChild>>(mut k.child, .Some(move c)))
+}
+
+pub fn Kid.stop(mut k: Kid) needs { std.sys.Process } {
+    drop(std.mem.replace<Option<std.sys.IoChild>>(mut k.child, .None))
+}
+
+pub fn Kid.end(move k: Kid) needs { std.sys.Process } {
+    let Kid { child } = move k
+    drop(move child)
+}
+
+priv fn drop(move c: Option<std.sys.IoChild>) needs { std.sys.Process } {
+    if move c is .Some(running) { running.abort() }
+}
+
+/// Moves what the helper has written into `into`, until there is nothing more or `into` holds
+/// `enough` bytes. `Finished` comes once, after its last bytes, and empties the slot.
+pub fn Kid.hear(mut k: Kid, mut into: std.bytes.Bytes, enough: u64) -> Heard needs { std.sys.Process } {
+    let .Some(c) = std.mem.replace<Option<std.sys.IoChild>>(mut k.child, .None) else { return .Nothing }
+    let heard = Heard.Nothing
+    let done = false
+    while into.len() < enough && !done {
+        let n: i64 = try { c.read_stdout_within(mut into, 0)?.to_i64() } catch {
+            e => if e.kind is .TimedOut { -1 } else { 0 }
+        }
+        if n < 0 { break }
+        if n == 0 { done = true } else { heard = .Bytes }
+    }
+    if !done {
+        drop(std.mem.replace<Option<std.sys.IoChild>>(mut k.child, .Some(move c)))
+        return heard
+    }
+    let code: i64 = try { match c.close_exit()? { .Code { code } => code.to_i64(), _ => -1 } } catch { _ => -1 }
+    .Finished { code }
+}

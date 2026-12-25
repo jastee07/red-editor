@@ -1,0 +1,219 @@
+/// The edit: what is on the timeline. Everything here is plain data with no file or clock access,
+/// so the window, the agent's tools and the tests all work on the same values.
+///
+/// Time is whole frames at [[red.FPS]]. People and agents talk in seconds; [[red.frames]] and
+/// [[red.seconds]] convert at the edge.
+namespace red
+
+pub const FPS: i64 = 30
+
+/// An edit that cannot be made, in words the person or the agent can act on.
+@derive(Eq, Show)
+pub struct Refused { pub why: str }
+
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "lowercase")
+pub enum MediaKind { Video, Audio, Image }
+
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "lowercase")
+pub enum TrackKind { Video, Text, Audio }
+
+/// How a picture fills a frame of another shape: `Cover` crops it, `Contain` leaves bars,
+/// `Blur` leaves the bars but fills them with a blurred copy.
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "lowercase")
+pub enum Fit { Cover, Contain, Blur }
+
+/// How words are set on screen.
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "lowercase")
+pub enum Look { Title, Caption, Label, Hook }
+
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "lowercase")
+pub enum Format { Youtube, Vertical, Square, Portrait }
+
+pub fn Format.size(f: Format) -> (i64, i64) {
+    match f {
+        .Youtube => (1920, 1080)
+        .Vertical => (1080, 1920)
+        .Square => (1080, 1080)
+        .Portrait => (1080, 1350)
+    }
+}
+
+pub fn Format.label(f: Format) -> str {
+    match f {
+        .Youtube => "YouTube 16:9"
+        .Vertical => "Reel, Short, TikTok 9:16"
+        .Square => "Square 1:1"
+        .Portrait => "Instagram post 4:5"
+    }
+}
+
+/// A file the video can use. `frames` is its length at [[red.FPS]] (0 for a still image).
+@derive(Eq, Show, std.Json)
+pub struct Media {
+    pub id: u64
+    pub name: str
+    /// Relative to the project folder when the file is inside it, else absolute.
+    pub path: str
+    pub kind: MediaKind
+    pub frames: i64 = 0
+    pub w: i64 = 0
+    pub h: i64 = 0
+    pub sound: bool = false
+    pub hdr: bool = false
+}
+
+/// One piece on a track. Pictures and sound use `media` and `src_in`; words use `text` and `look`.
+@derive(Eq, Show, std.Json)
+pub struct Clip {
+    pub id: u64
+    /// 0 for words, which have no file.
+    pub media: u64 = 0
+    pub start: i64
+    pub len: i64
+    /// Where in the file the clip begins, in frames at [[red.FPS]].
+    pub src_in: i64 = 0
+    pub speed: i64 = 100
+    pub volume: i64 = 100
+    pub fade_in: i64 = 0
+    pub fade_out: i64 = 0
+    pub fit: Fit = .Cover
+    /// Centre of the picture or words, in percent of the frame.
+    pub x: i64 = 50
+    pub y: i64 = 50
+    /// Percent of the frame for pictures, percent of the look's normal size for words.
+    pub scale: i64 = 100
+    /// Which part of the picture stays when it is cropped, in percent.
+    pub focus_x: i64 = 50
+    pub focus_y: i64 = 50
+    /// 100 is the file as shot.
+    pub brightness: i64 = 100
+    pub contrast: i64 = 100
+    pub saturation: i64 = 100
+    pub text: str = ""
+    pub look: Look = .Title
+}
+
+pub fn Clip.end(c: Clip) -> i64 { c.start + c.len }
+
+/// How many source frames `len` timeline frames use at this clip's speed.
+pub fn Clip.source_len(c: Clip, len: i64) -> i64 { len * c.speed / 100 }
+
+/// One layer. Tracks are stored bottom to top, so later picture tracks cover earlier ones.
+@derive(Eq, Show, std.Json)
+pub struct Track {
+    pub id: u64
+    pub name: str
+    pub kind: TrackKind
+    pub hidden: bool = false
+    pub muted: bool = false
+    /// Background music: dips under speech, is not sliced by cuts, and ends with the video.
+    pub music: bool = false
+    pub clips: Vec<Clip> = []
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Edit {
+    pub format: Format = .Youtube
+    pub media: Vec<Media> = []
+    pub tracks: Vec<Track> = []
+    pub next_id: u64 = 1
+}
+
+/// A new, empty edit with the layers most videos use.
+pub fn Edit.start(format: Format) -> Edit {
+    Edit {
+        format
+        media: []
+        tracks: [
+            Track { id: 1, name: "Main", kind: .Video },
+            Track { id: 2, name: "B-roll", kind: .Video },
+            Track { id: 3, name: "Text", kind: .Text },
+            Track { id: 4, name: "Music", kind: .Audio, music: true },
+        ]
+        next_id: 5
+    }
+}
+
+pub fn Edit.new_id(mut e: Edit) -> u64 {
+    let id = e.next_id
+    e.next_id += 1
+    id
+}
+
+/// Length of the finished video. Music that runs past the last picture or voice does not count,
+/// unless there is nothing else.
+pub fn Edit.length(e: Edit) -> i64 {
+    let main: i64 = 0
+    let music: i64 = 0
+    for t in e.tracks {
+        for c in t.clips {
+            if t.music { music = std.num.max<i64>(music, c.end()) }
+            else { main = std.num.max<i64>(main, c.end()) }
+        }
+    }
+    if main > 0 { main } else { music }
+}
+
+pub fn Edit.find_media(e: Edit, id: u64) -> Option<u64> { e.media.find_index({ m => m.id == id }) }
+
+pub fn Edit.find_track(e: Edit, id: u64) -> Option<u64> { e.tracks.find_index({ t => t.id == id }) }
+
+/// The track and place in it of clip `id`.
+pub fn Edit.find_clip(e: Edit, id: u64) -> Option<(u64, u64)> {
+    for ti in 0..e.tracks.len() {
+        if e.tracks[ti].clips.find_index({ c => c.id == id }) is .Some(ci) { return .Some((ti, ci)) }
+    }
+    .None
+}
+
+/// The clip on `track` that covers `frame`.
+pub fn Track.clip_at(t: Track, frame: i64) -> Option<u64> {
+    t.clips.find_index({ c => c.start <= frame && frame < c.end() })
+}
+
+pub fn Track.end(t: Track) -> i64 {
+    let n = t.clips.len()
+    if n == 0 { 0 } else { t.clips[n - 1].end() }
+}
+
+/// Seconds to the nearest frame.
+pub fn frames(seconds: f64) -> i64 {
+    if !std.f64.is_finite(seconds) { return 0 }
+    std.f64.round(std.f64.clamp(seconds, -1.0e6, 1.0e6) * FPS.to_f64()).to_i64()
+}
+
+pub fn seconds(at: i64) -> f64 { at.to_f64() / FPS.to_f64() }
+
+/// `x` with at most `places` decimals and no trailing zeros, for file arguments and messages.
+pub fn decimal(x: f64, places: i64) -> str {
+    let unit: i64 = 1
+    for _ in 0..places { unit *= 10 }
+    let n = std.f64.round(std.f64.abs(x) * unit.to_f64()).to_i64()
+    let out = if x < 0.0 && n > 0 { "-" } else { "" }
+    let whole = n / unit
+    let rest = n % unit
+    out.push("${whole}")
+    if rest > 0 {
+        let digits = "${unit + rest}"
+        let tail: view str = digits[1..]
+        let end = tail.len
+        while end > 0 && tail.byte(end - 1) == 48u8 { end -= 1 }
+        out.push(".")
+        out.push(tail[0..end])
+    }
+    out
+}
+
+/// A time a person reads: `0:03.5`, `12:40`.
+pub fn clock(at: i64) -> str {
+    let tenths = std.num.max<i64>(at, 0) * 10 / FPS
+    let s = tenths / 10
+    let pad = if s % 60 < 10 { "0" } else { "" }
+    let rest = if tenths % 10 == 0 { "" } else { ".${tenths % 10}" }
+    "${s / 60}:${pad}${s % 60}${rest}"
+}

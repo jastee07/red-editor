@@ -1,0 +1,192 @@
+/// Pictures for the preview: one frame while the video is still, a stream of them while it plays.
+/// ffmpeg makes them in programs of their own; sound plays in another, and the clock keeps the two
+/// together. A computer too slow to draw every frame shows fewer; the sound never waits.
+namespace red
+
+/// Frames asked for at a time while playing.
+const RUN: i64 = 300
+
+const STILL: i64 = 1280
+const MOVING: i64 = 640
+
+pub struct Player {
+    priv still: Kid
+    priv film: Kid
+    priv next: Kid
+    priv mixer: Kid
+    priv sound: Kid
+    priv still_bytes: std.bytes.Bytes
+    priv film_bytes: std.bytes.Bytes
+    priv next_bytes: std.bytes.Bytes
+    priv talk: std.bytes.Bytes
+    /// The frame and the edit the last still was made for.
+    priv still_for: (i64, i64)
+    priv still_size: (i64, i64)
+    priv mixed_for: i64
+    priv mix: str
+    /// First frame of this play, the next one `film` gives, and where `film` and `next` end.
+    priv from: i64
+    priv coming: i64
+    priv film_end: i64
+    priv next_end: i64
+    priv started: u64
+    priv size: (i64, i64)
+}
+
+/// A picture ready to show.
+pub struct Picture { pub rgba: std.bytes.Bytes, pub w: i64, pub h: i64 }
+
+pub fn Player.new() -> Player {
+    Player {
+        still: Kid.empty(), film: Kid.empty(), next: Kid.empty(), mixer: Kid.empty(), sound: Kid.empty()
+        still_bytes: std.bytes.Bytes.new(), film_bytes: std.bytes.Bytes.new(), next_bytes: std.bytes.Bytes.new(), talk: std.bytes.Bytes.new()
+        still_for: (-1, -1), still_size: (0, 0), mixed_for: -1, mix: ""
+        from: 0, coming: 0, film_end: 0, next_end: 0, started: 0, size: (0, 0)
+    }
+}
+
+pub fn Player.end(move p: Player) needs { std.sys.Process } {
+    let Player { still, film, next, mixer, sound, .. } = move p
+    still.end()
+    film.end()
+    next.end()
+    mixer.end()
+    sound.end()
+}
+
+/// Whether anything is on its way that the window should look for often.
+pub fn Player.busy(p: Player) -> bool { p.still.busy() || p.film.busy() }
+
+pub fn Player.playing(p: Player) -> bool { p.film_end > 0 }
+
+/// The picture for `at` of edit number `version`, once it is made. Asks for it if nobody has.
+pub fn Player.still_of(mut p: Player, root: str, e: Edit, version: i64, at: i64) -> Option<Picture>
+    needs { std.sys.Fs, std.sys.Process } fails { Refused } {
+    let out: Option<Picture> = .None
+    if p.still.busy() {
+        let (w, h) = p.still_size
+        let need = (w * h * 4).to_u64()
+        if p.still.hear(mut p.still_bytes, need) is .Finished { .. } { p.still.stop() }
+        if p.still_bytes.len() >= need {
+            p.still.stop()
+            let rgba = std.mem.replace<std.bytes.Bytes>(mut p.still_bytes, std.bytes.Bytes.new())
+            out = .Some(Picture { rgba: move rgba, w, h })
+        } else if !p.still.busy() {
+            p.still_bytes.clear()
+        }
+    }
+    if !p.still.busy() && p.still_for != (version, at) && e.length() > 0 {
+        p.still_for = (version, at)
+        p.still_size = preview_size(e.format, STILL)
+        let (w, h) = p.still_size
+        let at = std.num.clamp<i64>(at, 0, e.length() - 1)
+        p.still_bytes.clear()
+        p.still.start(frames_command(root, e, at, at + 1, w, h)?, "", false)?
+    }
+    out
+}
+
+/// Makes the sound of edit number `version` in the background. True once it is ready to play.
+/// `red` is this program, which does the mixing.
+pub fn Player.mixed(mut p: Player, root: str, version: i64, red: str) -> bool needs { std.sys.Process } fails { Refused } {
+    if p.mixer.busy() {
+        if p.mixer.hear(mut p.talk, 1_000_000) is .Finished { code } {
+            let lines = take_lines(mut p.talk)
+            p.mix = if code == 0 && !lines.is_empty() { lines[lines.len() - 1].clone() } else { "" }
+            p.talk.clear()
+        } else { return false }
+    }
+    if p.mixed_for == version { return true }
+    p.mixed_for = version
+    p.talk.clear()
+    let cmd = std.sys.command(red)
+    cmd.args = ["mix", root.clone()]
+    p.mixer.start(cmd, "", false)?
+    false
+}
+
+/// Starts playing at frame `at`.
+pub fn Player.play(mut p: Player, root: str, e: Edit, at: i64) needs { std.sys.Fs, std.sys.Process } fails { Refused } {
+    p.pause()
+    p.size = preview_size(e.format, MOVING)
+    p.from = at
+    p.coming = at
+    p.film_end = std.num.min<i64>(at + RUN, e.length())
+    p.film.start(frames_command(root, e, at, p.film_end, p.size.0, p.size.1)?, "", false)?
+}
+
+pub fn Player.pause(mut p: Player) needs { std.sys.Process } {
+    p.film.stop()
+    p.next.stop()
+    p.sound.stop()
+    p.film_bytes.clear()
+    p.next_bytes.clear()
+    p.film_end = 0
+    p.next_end = 0
+    p.started = 0
+    p.still_for = (-1, -1)
+}
+
+/// The frame that should be on show at `now`, and its picture when a new one is ready. `None` once
+/// the video has ended.
+pub fn Player.advance(mut p: Player, root: str, e: Edit, now: u64) -> Option<(i64, Option<Picture>)>
+    needs { std.sys.Fs, std.sys.Process } fails { Refused } {
+    let (w, h) = p.size
+    let need = (w * h * 4).to_u64()
+    let due = if p.started == 0 { p.from } else { p.from + ((now - p.started) * FPS.to_u64() / 1_000_000_000).to_i64() }
+    if due >= e.length() { return .None }
+    let out: Option<Picture> = .None
+    while p.coming <= due {
+        if p.coming >= p.film_end {
+            // This run is over: carry on with the one made ready behind it.
+            if p.next_end == 0 { break }
+            let next = std.mem.replace<Kid>(mut p.next, Kid.empty())
+            let old = std.mem.replace<Kid>(mut p.film, move next)
+            old.end()
+            p.film_bytes = std.mem.replace<std.bytes.Bytes>(mut p.next_bytes, std.bytes.Bytes.new())
+            p.film_end = p.next_end
+            p.next_end = 0
+        }
+        let heard = p.film.hear(mut p.film_bytes, need)
+        if p.film_bytes.len() < need {
+            // A program that stopped early leaves a gap; the clock carries on past it.
+            if heard is .Finished { .. } { p.coming = p.film_end }
+            break
+        }
+        let all = std.mem.replace<std.bytes.Bytes>(mut p.film_bytes, std.bytes.Bytes.new())
+        p.film_bytes.push_bytes(all.view_of()[need..])
+        out = .Some(Picture { rgba: move all, w, h })
+        p.coming += 1
+        if p.started == 0 {
+            // The clock and the sound start with the first picture.
+            p.started = now
+            p.start_sound(root)
+            break
+        }
+    }
+    if p.next_end == 0 && p.film_end < e.length() && p.film_end - p.coming < RUN / 3 {
+        p.next_end = std.num.min<i64>(p.film_end + RUN, e.length())
+        p.next.start(frames_command(root, e, p.film_end, p.next_end, w, h)?, "", false)?
+    }
+    // Too far behind to catch up: start again a little ahead of the clock.
+    if p.started != 0 && due - p.coming > FPS * 2 && due + FPS < e.length() {
+        p.next.stop()
+        p.next_end = 0
+        p.next_bytes.clear()
+        p.film_bytes.clear()
+        p.coming = due + FPS / 2
+        p.film_end = std.num.min<i64>(p.coming + RUN, e.length())
+        p.film.start(frames_command(root, e, p.coming, p.film_end, w, h)?, "", false)?
+    }
+    .Some((due, move out))
+}
+
+/// Plays the mix from where the picture starts. Without sound the picture still plays.
+priv fn Player.start_sound(mut p: Player, root: str) needs { std.sys.Fs, std.sys.Process } {
+    if p.mix.is_empty() { return }
+    let part = std.path.join(cache_dir(root), "playing.wav")
+    let _ = try run_tool(ffmpeg(root, ["-ss", decimal(seconds(p.from), 3), "-i", p.mix.clone(), "-c", "copy", part.clone()]), 100_000)
+    let cmd = if std.os.target() is .MacOs { std.sys.command("afplay") } else { std.sys.command("ffplay") }
+    cmd.args = if std.os.target() is .MacOs { [part] } else { ["-nodisp", "-autoexit", "-loglevel", "quiet", part] }
+    let _ = try p.sound.start(cmd, "", false)
+}
