@@ -1,0 +1,301 @@
+/// The panel for the clip that is selected, and the script: the two places to change the video by
+/// hand without knowing how editing works.
+namespace red
+
+pub const PANEL: f64 = 246.0
+
+@derive(Copy, Eq)
+pub enum Knob { Brightness, Contrast, Warmth, Colour, Shadows, Highlights, Volume, Clean, Voice, Bass, Treble, Size, Zoom }
+
+/// A knob's name, lowest and highest value, and the value that changes nothing.
+pub fn Knob.about(k: Knob) -> (str, i64, i64, i64) {
+    match k {
+        .Brightness => ("Brightness", 0, 200, 100)
+        .Contrast => ("Contrast", 0, 200, 100)
+        .Warmth => ("Warmth", -100, 100, 0)
+        .Colour => ("Colour", 0, 200, 100)
+        .Shadows => ("Shadows", -100, 100, 0)
+        .Highlights => ("Highlights", -100, 100, 0)
+        .Volume => ("Volume", 0, 200, 100)
+        .Clean => ("Less noise", 0, 100, 0)
+        .Voice => ("Clearer voice", 0, 100, 0)
+        .Bass => ("Bass", -12, 12, 0)
+        .Treble => ("Treble", -12, 12, 0)
+        .Size => ("Size", 20, 300, 100)
+        .Zoom => ("Slow zoom in", 100, 150, 100)
+    }
+}
+
+pub fn Knob.of(k: Knob, c: Clip) -> i64 {
+    match k {
+        .Brightness => c.brightness
+        .Contrast => c.contrast
+        .Warmth => c.warmth
+        .Colour => c.saturation
+        .Shadows => c.shadows
+        .Highlights => c.highlights
+        .Volume => c.volume
+        .Clean => c.clean
+        .Voice => c.voice
+        .Bass => c.bass
+        .Treble => c.treble
+        .Size => c.scale
+        .Zoom => c.zoom_to
+    }
+}
+
+pub fn Knob.style(k: Knob, value: i64) -> Style {
+    let v: Option<i64> = .Some(value)
+    match k {
+        .Brightness => Style { brightness: v }
+        .Contrast => Style { contrast: v }
+        .Warmth => Style { warmth: v }
+        .Colour => Style { saturation: v }
+        .Shadows => Style { shadows: v }
+        .Highlights => Style { highlights: v }
+        .Volume => Style { volume: v }
+        .Clean => Style { clean: v }
+        .Voice => Style { voice: v }
+        .Bass => Style { bass: v }
+        .Treble => Style { treble: v }
+        .Size => Style { scale: v }
+        .Zoom => Style { zoom_from: .Some(100), zoom_to: v }
+    }
+}
+
+const PICTURE: [Knob; 6] = [.Brightness, .Contrast, .Warmth, .Colour, .Shadows, .Highlights]
+const SOUND: [Knob; 5] = [.Volume, .Clean, .Voice, .Bass, .Treble]
+
+/// The settings that put a clip back the way it was shot.
+pub fn as_shot(picture: bool) -> Style {
+    if picture {
+        return Style { brightness: .Some(100), contrast: .Some(100), saturation: .Some(100), warmth: .Some(0), tint: .Some(0), shadows: .Some(0), highlights: .Some(0) }
+    }
+    Style { volume: .Some(100), level: .Some(0), clean: .Some(0), voice: .Some(0), bass: .Some(0), treble: .Some(0) }
+}
+
+pub fn clip_panel(s: Model, c: Clip, kind: TrackKind, mut v: ui.View<Msg>) {
+    let st = v.style(ui.Style { bg: .Some(c_panel()), pad: ui.Insets.xy(14.0, 10.0) })
+    v.scroll("clip", ui.Box { w: .Fixed(PANEL.to_f32()), h: .Fill, gap: 4.0, style: st }) { mut v =>
+        let media: Option<Media> = if s.shown.find_media(c.media) is .Some(mi) { .Some(s.shown.media[mi].clone()) } else { .None }
+        v.row("head", ui.Box { align: .Center }) { mut v =>
+            let name = if media is .Some(m) { short(m.name, 22) } else { "Text" }
+            v.text("name", name, words(mut v, 13.0, ui.FACE_SEMIBOLD, c_ink()))
+            v.space()
+            press(mut v, "close", "Close", .Quiet, .Unselect)
+        }
+        if !s.fixing.is_empty() {
+            v.row("fixing", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                ui.kit.spinner(mut v, "spin", 14.0, c_soft())
+                v.text("doing", s.fixing, words(mut v, 12.5, ui.FACE_REGULAR, c_soft()))
+            }
+        }
+        let idle = s.fixing.is_empty()
+        if kind == .Text {
+            let field = v.style(ui.Style {
+                bg: .Some(c_room()), hover_bg: .Some(c_room()), pressed_bg: .Some(c_room()), border: .Some(c_lit()), border_w: 1.0
+                color: .Some(c_ink()), caret_ink: .Some(c_ink()), radius: 6.0, pad: ui.Insets.xy(9.0, 6.0), font: ui.Font.sized(13.0, ui.FACE_REGULAR)
+            })
+            v.field("wording", "Words", s.wording, ui.FieldSpec { w: .Fill, h: .Fixed(34.0), style: field }, |move text| .Wording { text: move text })
+            v.on_key(.Enter, ui.Mods {}, .Reword)
+            if s.wording != c.text { press(mut v, "reword", "Change the words", .Main, .Reword) }
+            knob(s, c, .Size, mut v)
+        }
+        if kind == .Video {
+            group(mut v, "Picture", c.graded(), true)
+            if idle { press(mut v, "color", "Fix the colour", .Plain, .Fix { what: "color" }) }
+            for k in PICTURE { knob(s, c, k, mut v) }
+            knob(s, c, .Zoom, mut v)
+            if idle && media is .Some(m) && m.kind == .Video && !m.steady { press(mut v, "steady", "Steady a shaky shot", .Plain, .Fix { what: "steady" }) }
+        }
+        if kind != .Text && media is .Some(m) && m.sound {
+            group(mut v, "Sound", c.treated() || c.volume != 100, false)
+            if idle { press(mut v, "sound", "Fix the sound", .Plain, .Fix { what: "sound" }) }
+            for k in SOUND { knob(s, c, k, mut v) }
+        }
+    }
+}
+
+priv fn group(mut v: ui.View<Msg>, name: str, changed: bool, picture: bool) {
+    let st = v.style(ui.Style { pad: ui.Insets { left: 0.0, right: 0.0, top: 8.0, bottom: 0.0 } })
+    v.row("g${name}", ui.Box { h: .Fixed(34.0), align: .Center, style: st }) { mut v =>
+        v.text("n", name, words(mut v, 13.0, ui.FACE_SEMIBOLD, c_soft()))
+        v.space()
+        if changed { press(mut v, "back", "Reset", .Quiet, .Reset { picture }) }
+    }
+}
+
+const TRACK: f64 = 92.0
+
+/// A slider with its name and value. Click or drag anywhere along it.
+priv fn knob(s: Model, c: Clip, k: Knob, mut v: ui.View<Msg>) {
+    let (name, lo, hi, rest) = k.about()
+    let value = k.of(c)
+    let at = place(value, lo, hi)
+    let zero = place(rest, lo, hi)
+    v.row("k${name}", ui.Box { h: .Fixed(22.0), align: .Center }) { mut v =>
+        v.text_box("n", name, .Fixed(84.0), .Hug, words(mut v, 12.0, ui.FACE_REGULAR, c_ink()))
+        v.stack("bar", ui.Box { w: .Fixed(TRACK.to_f32()), h: .Fixed(22.0) }) { mut v =>
+            bar(mut v, "all", 0.0, TRACK, 9.5, 3.0, c_lit())
+            bar(mut v, "from", std.f64.min(at, zero), std.f64.max((at - zero).abs(), 0.5), 9.5, 3.0, c_soft())
+            bar(mut v, "dot", std.f64.clamp(at - 5.5, 0.0, TRACK - 11.0), 11.0, 5.5, 11.0, c_ink())
+        }
+        let holding = s.sliding
+        v.on_input { move e =>
+            let to = lo + std.f64.round(std.f64.clamp(e.x.to_f64() / TRACK, 0.0, 1.0) * (hi - lo).to_f64()).to_i64()
+            // It catches on the value that changes nothing.
+            if (place(to, lo, hi) - zero).abs() < 3.0 { to = rest }
+            match e.kind {
+                .Down { button: .Left, .. } => .Send(.Slide { knob: k, value: to })
+                .Move => if holding { .Send(.Slide { knob: k, value: to }) } else { .Pass }
+                .Up { .. } | .Cancel => if holding { .Send(.Slid) } else { .Pass }
+                _ => .Pass
+            }
+        }
+        v.space()
+        v.text("v", "${value - rest}", words(mut v, 12.0, ui.FACE_REGULAR, if value == rest { c_soft() } else { c_ink() }))
+    }
+}
+
+priv fn place(value: i64, lo: i64, hi: i64) -> f64 { std.f64.clamp((value - lo).to_f64() / (hi - lo).to_f64(), 0.0, 1.0) * TRACK }
+
+/// A rounded bar somewhere in a stack.
+priv fn bar(mut v: ui.View<Msg>, key: str, x: f64, w: f64, y: f64, h: f64, ink: ui.Color) {
+    v.col(key, ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.spacer("y", .Fill, .Fixed(y.to_f32()))
+        v.row("r", ui.Box { w: .Fill, h: .Fixed(h.to_f32()) }) { mut v =>
+            v.spacer("x", .Fixed(x.to_f32()), .Fill)
+            v.rect("b", ui.Box { w: .Fixed(w.to_f32()), h: .Fixed(h.to_f32()), style: v.style(ui.Style { bg: .Some(ink), radius: (h / 2.0).to_f32() }) })
+        }
+    }
+}
+
+/// How loud a clip is along the timeline, drawn from the middle of `h` points or from their foot.
+pub fn wave(s: Model, c: Clip, scale: Scale, a: f64, wide: f64, h: f64, foot: bool, mut v: ui.View<Msg>) {
+    let .Some(i) = s.levels.find_index({ l => l.0 == c.media }) else { return }
+    let all = s.levels[i].1
+    let gain = if c.volume <= 0 { 0 - 200i64 } else { (40.0 * std.f64.log10(c.volume.to_f64() / 100.0)).to_i64() + c.level * 2 }
+    let bars = std.num.max<i64>((wide / 3.0).to_i64(), 1)
+    // One canvas draws at most 256 lines.
+    v.row("wave", ui.Box { w: .Fill, h: .Fixed(h.to_f32()) }) { mut v =>
+        let done: i64 = 0
+        while done < bars {
+            let first = done
+            let n = std.num.min<i64>(bars - done, 250)
+            v.canvas("w${first}", ui.Size { w: (n * 3).to_f32(), h: h.to_f32() }) { mut g, _ =>
+                let pen = ui.canvas.StrokeStyle { width: 1.5, ink: c_ink().with_alpha(0.4) }
+                for b in 0..n {
+                    let x = a + ((first + b) * 3).to_f64()
+                    let from = c.src_in + (scale.frame(x) - c.start) * c.speed / 100
+                    let to = std.num.max<i64>(c.src_in + (scale.frame(x + 3.0) - c.start) * c.speed / 100, from + 1)
+                    let top: i64 = 0
+                    let f = from
+                    let step = std.num.max<i64>((to - from) / 6, 1)
+                    while f < to {
+                        if f >= 0 && f < all.len().to_i64() { top = std.num.max<i64>(top, all[f.to_u64()].to_i64()) }
+                        f += step
+                    }
+                    // From -54 to -8 decibels.
+                    let tall = std.f64.clamp((top + gain - 84).to_f64() / 92.0, 0.0, 1.0) * (h - 2.0)
+                    if top == 0 || tall < 0.8 { continue }
+                    let px = (b * 3).to_f32() + 1.5
+                    let (y0, y1) = if foot { (h - tall, h) } else { ((h - tall) / 2.0, (h + tall) / 2.0) }
+                    g.line(ui.canvas.Pt.new(px, y0.to_f32()), ui.canvas.Pt.new(px, y1.to_f32()), pen)
+                }
+            }
+            done += n
+        }
+    }
+}
+
+// ---- The script ----
+
+/// The words of the video as lines to read: from which word to which.
+pub fn script_lines(all: Vec<Spoken>) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    let first: u64 = 0
+    for i in 0..all.len() {
+        let t = all[i].text
+        let stop = t.ends_with(".") || t.ends_with("?") || t.ends_with("!") || i - first >= 24
+        if i + 1 == all.len() || stop || all[i + 1].from - all[i].to > FPS { out.push((first, i + 1)); first = i + 1 }
+    }
+    out
+}
+
+pub fn script(s: Model, mut v: ui.View<Msg>) {
+    let list = v.style(ui.Style { pad: ui.Insets.xy(14.0, 8.0) })
+    v.scroll("script", ui.Box { w: .Fill, h: .Fill, gap: 3.0, style: list }) { mut v =>
+        let body = words(mut v, 13.0, ui.FACE_REGULAR, c_soft())
+        if s.script.is_empty() {
+            v.text("t1", if s.shown.length() == 0 { "Nothing in the video yet" } else { "Edit by reading" }, words(mut v, 17.0, ui.FACE_SEMIBOLD, c_ink()))
+            v.text("t2", if s.shown.length() == 0 { "Once there is talking in your video, its words appear here." } else { "Red writes down what is said. Then you can cut the video by taking out words." }, body)
+            v.spacer("air", .Fill, .Fixed(6.0))
+            if s.fixing.is_empty() && s.shown.length() > 0 { press(mut v, "listen", "Write down what is said", .Main, .Fix { what: "listen" }) }
+            listening(s, mut v)
+            return
+        }
+        listening(s, mut v)
+        if s.fixing.is_empty() { press(mut v, "pauses", "Take out ums and pauses", .Plain, .Fix { what: "pauses" }) }
+        v.spacer("air", .Fill, .Fixed(4.0))
+        for (from, to) in script_lines(s.script) {
+            let now = s.at >= s.script[from].from && (to >= s.script.len() || s.at < s.script[to].from)
+            if s.line == .Some(from) { open_line(s, from, to, mut v); continue }
+            let text = ""
+            for i in from..to { if i > from { text.push(" ") }; text.push(s.script[i].text) }
+            let st = v.style(ui.Style {
+                color: .Some(if now { c_ink() } else { c_soft() }), hover_color: .Some(c_ink()), bg: .Some(ui.Color.clear()), hover_bg: .Some(c_raised()), pressed_bg: .Some(c_raised())
+                radius: 6.0, pad: ui.Insets.xy(8.0, 5.0)
+            })
+            v.col("l${s.script[from].from}", ui.Box { w: .Fill, style: st }) { mut v => v.text("t", text, words(mut v, 13.5, ui.FACE_REGULAR, if now { c_ink() } else { c_soft() })) }
+            v.on_click(.Line { word: from })
+        }
+    }
+}
+
+priv fn listening(s: Model, mut v: ui.View<Msg>) {
+    if s.fixing.is_empty() { return }
+    v.row("fixing", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+        ui.kit.spinner(mut v, "spin", 14.0, c_soft())
+        v.text("doing", s.fixing, words(mut v, 13.0, ui.FACE_REGULAR, c_soft()))
+    }
+}
+
+/// The line that was clicked, one button for each word.
+priv fn open_line(s: Model, from: u64, to: u64, mut v: ui.View<Msg>) {
+    let st = v.style(ui.Style { bg: .Some(c_room()), radius: 6.0, pad: ui.Insets.all(8.0) })
+    v.col("open", ui.Box { w: .Fill, gap: 3.0, style: st }) { mut v =>
+        let i = from
+        let row: u64 = 0
+        while i < to {
+            // As many words as fit, by a rough width for each letter.
+            let end = i
+            let used = 0.0
+            while end < to {
+                let w = s.script[end].text.len.to_f64() * 7.2 + 13.0
+                if end > i && used + w > SIDE - 60.0 { break }
+                used += w
+                end += 1
+            }
+            let start = i
+            v.row("r${row}", ui.Box { gap: 1.0 }) { mut v =>
+                for k in start..end {
+                    let out = s.struck.contains(k)
+                    let one = v.style(ui.Style {
+                        color: .Some(c_ink()), hover_color: .Some(c_ink())
+                        bg: .Some(if out { c_grease() } else { ui.Color.clear() }), hover_bg: .Some(if out { c_grease() } else { c_lit() }), pressed_bg: .Some(c_grease())
+                        radius: 4.0, pad: ui.Insets.xy(5.0, 3.0), font: ui.Font.sized(13.5, ui.FACE_REGULAR)
+                    })
+                    v.button_styled("w${k}", s.script[k].text, one, .Strike { word: k })
+                }
+            }
+            i = end
+            row += 1
+        }
+        v.row("do", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+            if s.struck.is_empty() { press(mut v, "all", "Cut this line", .Plain, .CutWords { whole: true }) } else {
+                press(mut v, "some", if s.struck.len() == 1 { "Cut 1 word" } else { "Cut ${s.struck.len()} words" }, .Main, .CutWords { whole: false })
+            }
+            press(mut v, "shut", "Close", .Quiet, .Line { word: from })
+        }
+    }
+}

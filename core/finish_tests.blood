@@ -122,3 +122,14 @@ test "the beat of a click at 120 a minute is found" {
         assert off.abs() < 0.08
     }
 }
+
+test "no scraps are left between cuts or at the ends" {
+    let e = red.action_tests.sample()
+    done(mut e, [.Place { media: 10, from: .Some(0.0), to: .Some(10.0) }])
+    let quiet = Map.new<u64, Vec<(i64, i64)>>()
+    quiet.insert(10, [(100, 140)])
+    let (cuts, saved) = e.tighten(quiet, 4, [(3, 20), (80, 101), (280, 297)])
+    assert cuts == 3
+    assert saved == 20 + 56 + 20
+    for c in e.tracks[0].clips { assert c.len > 6 }
+}

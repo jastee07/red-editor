@@ -318,26 +318,34 @@ priv fn beats(root: str, media: u64) -> str needs { std.sys.Fs, std.sys.Process 
 }
 
 priv fn tighten(root: str, a: TightenArgs) -> Reply needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Refused } {
+    let (cuts, saved) = quicken(root, .Editor, a.shortest_pause, a.keep, a.quieter_than, a.fillers)?
+    if cuts == 0 { return .Text("There was nothing to take out.") }
+    .Text("Made ${cuts} cuts, ${decimal(seconds(saved), 1)} seconds in all. Titles that sat over a pause got shorter, so check they can still be read. The video now:\n${timeline(load(root)?.edit)}")
+}
+
+/// Cuts pauses of at least `shortest` seconds, leaving `keep` on each side, and every um when `ums`.
+/// Returns the number of cuts and the frames they saved.
+pub fn quicken(root: str, who: Author, shortest: f64, keep: f64, quieter: i64, ums: bool) -> (u64, i64)
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Refused } {
     let e = load(root)?.edit
-    let said: Vec<(i64, i64)> = if a.fillers { fillers(spoken(e, transcripts(root, e)?)) } else { [] }
+    let said: Vec<(i64, i64)> = if ums { fillers(spoken(e, transcripts(root, e)?)) } else { [] }
     let quiet = Map.new<u64, Vec<(i64, i64)>>()
     if e.tracks.find_index({ t => t.kind == .Video }) is .Some(ti) {
         for c in e.tracks[ti].clips {
             if quiet.contains(c.media) { continue }
             let m = media_named(e, c.media)?
-            if m.sound { quiet.insert(c.media, silences(root, m, a.quieter_than, std.f64.max(a.shortest_pause, 0.15))?) }
+            if m.sound { quiet.insert(c.media, silences(root, m, quieter, std.f64.max(shortest, 0.15))?) }
         }
     }
     let cuts: u64 = 0
     let saved: i64 = 0
-    let p = change(root, .Editor, "Took out the pauses", { mut e =>
-        let (n, time) = e.tighten(quiet, std.num.max<i64>(frames(a.keep), 0), said)
+    let _ = change(root, who, if ums { "Took out the ums and pauses" } else { "Took out the pauses" }, { mut e =>
+        let (n, time) = e.tighten(quiet, std.num.max<i64>(frames(keep), 0), said)
         cuts = n
         saved = time
         .Ok(())
     })?
-    if cuts == 0 { return .Text("There was nothing to take out.") }
-    .Text("Made ${cuts} cuts, ${decimal(seconds(saved), 1)} seconds in all. Titles that sat over a pause got shorter, so check they can still be read. The video now:\n${timeline(p.edit)}")
+    (cuts, saved)
 }
 
 /// The project as an agent reads it, with the versions there are.

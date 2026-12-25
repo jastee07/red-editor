@@ -4,7 +4,7 @@ namespace red
 
 /// Something for `main.blood` to do after the click has been handled.
 @derive(Eq)
-pub enum Want { Agent { text: str, drawing: u64 }, StopAgent, PickFiles, OpenFolder { path: str }, Export, StopExport }
+pub enum Want { Agent { text: str, drawing: u64 }, StopAgent, PickFiles, OpenFolder { path: str }, Export, StopExport, Fix { what: str, clips: Vec<u64> } }
 
 pub enum Msg {
     Tick
@@ -39,6 +39,18 @@ pub enum Msg {
     Settle { note: u64 }
     Older { by: i64 }
     Dismiss
+    Unselect
+    Slide { knob: Knob, value: i64 }
+    Slid
+    Reset { picture: bool }
+    Fix { what: str }
+    Wording { text: str }
+    Reword
+    Line { word: u64 }
+    Strike { word: u64 }
+    CutWords { whole: bool }
+    NewVersion
+    OpenVersion { id: u64 }
 }
 
 /// A drag on the timeline: what is held, and where the pointer went down.
@@ -75,6 +87,22 @@ pub struct Model {
     exported: str = ""
     picture: ui.ImageId
     posters: Vec<(u64, ui.ImageId)> = []
+    /// How loud each file is, frame by frame.
+    levels: Vec<(u64, Vec<u8>)> = []
+    /// A slider is held; `slid` is what letting go will save.
+    sliding: bool = false
+    slid: Option<(Knob, i64)> = .None
+    /// The words of the selected title, as they are being typed.
+    wording: str = ""
+    /// The repair that is running, in words, or "".
+    fixing: str = ""
+    /// What is said in the video, for the edit numbered `script_for`.
+    script: Vec<Spoken> = []
+    script_for: i64 = 0
+    /// The line that is open, by its first word, and the words struck out in it.
+    line: Option<u64> = .None
+    struck: Vec<u64> = []
+    versions: Vec<(u64, str)> = []
     wants: Vec<Want> = []
 }
 
@@ -88,8 +116,28 @@ pub fn Model.take(mut s: Model, move p: Project) {
     s.shown = p.edit.clone()
     s.project = move p
     s.hold = .None
-    if s.shown.find_clip(s.selected) is .None { s.selected = 0 }
+    s.sliding = false
+    s.slid = .None
+    s.line = .None
+    s.struck = []
+    let kept = s.selected
+    s.choose(if s.shown.find_clip(kept) is .None { 0 } else { kept })
     s.at = std.num.clamp<i64>(s.at, 0, std.num.max<i64>(s.shown.length() - 1, 0))
+}
+
+/// Selects clip `id`, or nothing for 0.
+priv fn Model.choose(mut s: Model, id: u64) {
+    s.selected = id
+    s.wording = if s.shown.find_clip(id) is .Some((ti, ci)) { s.shown.tracks[ti].clips[ci].text.clone() } else { "" }
+}
+
+/// Stops, and shows a moment of the selected clip unless one is on show, so a change to it is seen.
+priv fn Model.look_at_clip(mut s: Model) {
+    s.playing = false
+    s.starting = false
+    let .Some((ti, ci)) = s.shown.find_clip(s.selected) else { return }
+    let (start, len) = (s.shown.tracks[ti].clips[ci].start, s.shown.tracks[ti].clips[ci].len)
+    if s.at < start || s.at >= start + len { s.at = start + len / 3 }
 }
 
 priv fn Model.act(mut s: Model, what: str, actions: Vec<Action>) needs { std.sys.Fs } {
@@ -223,10 +271,10 @@ pub fn update(mut s: Model, move m: Msg, mut c: ui.Cmds<Msg>) needs { std.sys.Fs
             s.starting = false
             match what {
                 .Time => {
-                    if y >= RULER { s.selected = 0 }
+                    if y >= RULER { s.choose(0) }
                     s.at = std.num.clamp<i64>(scale.frame(x), 0, std.num.max<i64>(s.shown.length() - 1, 0))
                 }
-                .Clip { id, .. } => s.selected = id
+                .Clip { id, .. } => s.choose(id)
             }
         }
         .Drag { x } => {
@@ -308,7 +356,121 @@ pub fn update(mut s: Model, move m: Msg, mut c: ui.Cmds<Msg>) needs { std.sys.Fs
         }
         .Older { by } => s.back = std.num.clamp<i64>(s.back + by, 0, std.num.max<i64>(s.talk.notes.len().to_i64() - 1, 0))
         .Dismiss => s.notice = ""
+        .Unselect => s.choose(0)
+        .Slide { knob, value } => {
+            let next = s.project.edit.clone()
+            s.look_at_clip()
+            s.sliding = true
+            if s.slid == .Some((knob, value)) { return }
+            if (try next.apply(.Set { clip: s.selected, style: knob.style(value) })) is .Err(Refused { why }) { s.notice = why.clone(); return }
+            s.slid = .Some((knob, value))
+            // Shown as it moves, saved when it is let go.
+            s.shown = move next
+            s.version += 1
+        }
+        .Slid => {
+            s.sliding = false
+            let .Some((knob, value)) = s.slid else { return }
+            s.slid = .None
+            let id = s.selected
+            s.act("Changed ${std.text.lower(knob.about().0)}", [.Set { clip: id, style: knob.style(value) }])
+        }
+        .Reset { picture } => {
+            let id = s.selected
+            s.look_at_clip()
+            s.act(if picture { "Put the colours back" } else { "Put the sound back" }, [.Set { clip: id, style: as_shot(picture) }])
+        }
+        .Fix { what } => {
+            if !s.fixing.is_empty() { return }
+            // A file is corrected as a whole, so a cut in it does not show.
+            let same: Vec<u64> = []
+            let clip = what != "listen" && what != "pauses"
+            if clip {
+                let .Some((ti, ci)) = s.shown.find_clip(s.selected) else { return }
+                let media = s.shown.tracks[ti].clips[ci].media
+                for t in s.shown.tracks { for c in t.clips { if c.id == s.selected || (what == "color" && c.media == media && t.kind == .Video) { same.push(c.id) } } }
+            }
+            if clip { s.look_at_clip() } else { s.playing = false; s.starting = false; s.line = .None; s.struck = [] }
+            s.notice = ""
+            s.fixing = match what {
+                "color" => "Correcting the colour"
+                "sound" => "Fixing the sound"
+                "steady" => "Steadying the picture"
+                "pauses" => "Taking out ums and pauses"
+                _ => "Writing down what is said"
+            }
+            s.wants.push(.Fix { what: what.clone(), clips: move same })
+        }
+        .Wording { text } => s.wording = move text
+        .Reword => {
+            let id = s.selected
+            let text = s.wording.trim()
+            if text.is_empty() { s.notice = "A title needs words. To take it away, delete the clip."; return }
+            s.act("Changed the words of a title", [.Set { clip: id, text: .Some(text) }])
+        }
+        .Line { word } => {
+            s.struck = []
+            if word >= s.script.len() { return }
+            s.line = if s.line == .Some(word) { .None } else { .Some(word) }
+            s.playing = false
+            s.starting = false
+            s.at = s.script[word].from
+        }
+        .Strike { word } => {
+            if s.struck.find_index({ w => w == word }) is .Some(i) { let _ = s.struck.try_remove(i) } else { s.struck.push(word) }
+            if word < s.script.len() { s.at = s.script[word].from }
+        }
+        .CutWords { whole } => s.cut_words(whole)
+        .NewVersion => {
+            try {
+                let name = "Version ${versions(s.root)?.len() + 1}"
+                let p = new_version(s.root, .You, name)?
+                s.version += 1
+                s.take(move p)
+                s.versions = versions(s.root)?
+                s.notice = "This is a copy to try things in. ${s.versions[0].1} stays as it was."
+            } catch { Refused { why } => s.notice = why.clone() }
+        }
+        .OpenVersion { id } => {
+            if !s.busy.is_empty() { s.notice = "Your editor is working on this version. Wait until it is done, or press Stop."; return }
+            try {
+                let p = open_version(s.root, id)?
+                s.playing = false
+                s.starting = false
+                s.version += 1
+                s.take(move p)
+            } catch { Refused { why } => s.notice = why.clone() }
+        }
     }
+}
+
+/// Cuts the words that are struck out, or the whole line, with the pauses that belong to them.
+priv fn Model.cut_words(mut s: Model, whole: bool) needs { std.sys.Fs } {
+    let .Some(first) = s.line else { return }
+    let marked = s.struck.clone()
+    if whole {
+        for (from, to) in script_lines(s.script) { if from == first { for k in from..to { marked.push(k) } } }
+    }
+    marked.sort()
+    let parts: Vec<(i64, i64)> = []
+    for k in marked {
+        if k >= s.script.len() { return }
+        let w = s.script[k].clone()
+        // Up to where the next word starts, so no gap is left, but not a whole silence.
+        let next = if k + 1 < s.script.len() { s.script[k + 1].from } else { w.to }
+        parts.push((w.from, std.num.min<i64>(std.num.max<i64>(next, w.to), w.to + FPS)))
+    }
+    if parts.is_empty() { return }
+    let at = parts[0].0
+    s.playing = false
+    s.starting = false
+    try {
+        let what = if whole { "Cut a line" } else if parts.len() == 1 { "Cut a word" } else { "Cut ${parts.len()} words" }
+        let p = change(s.root, .You, what, { mut e => { let _ = e.cut_all(parts); .Ok(()) } })?
+        s.notice = ""
+        s.take(move p)
+        s.at = std.num.clamp<i64>(at, 0, std.num.max<i64>(s.shown.length() - 1, 0))
+    } catch { Refused { why } => s.notice = why.clone() }
 }
 
 priv fn spot(x: f64, y: f64) -> Spot {

@@ -10,7 +10,7 @@ pub const HELP: str = """
     red look FOLDER         print the timeline
     red frame FOLDER SECONDS OUT.jpg   save one frame
     red export FOLDER [OUT.mp4]        write the finished video
-    red fix FOLDER sound|color|steady [CLIP...]   repair clips
+    red fix FOLDER sound|color|steady|pauses [CLIP...]   repair clips
     red mcp FOLDER          serve the editing tools to an agent
     red doctor              check that everything Red needs is installed
     """
@@ -100,18 +100,23 @@ priv fn command(args: Vec<str>) needs { std.sys.Env, std.sys.Fs, std.sys.Process
         }
         "fix" => {
             red.ready(root)?
-            let what = need(args, 2, "what to fix: sound, color or steady")?
+            let what = need(args, 2, "what to fix: sound, color, steady or pauses")?
             let ids: Vec<u64> = []
             for i in 3..args.len() { ids.push(number(args[i])?) }
             let e = red.load(root)?.edit
             match what {
                 "sound" => say(red.fix_sound(root, .You, if ids.is_empty() { red.voices(e) } else { ids }, .None, .None)?.trim())
                 "color" => say(red.fix_color(root, .You, if ids.is_empty() { red.pictures(e) } else { ids }, .None)?.trim())
+                "pauses" => {
+                    let (cuts, _) = red.quicken(root, .You, 0.5, 0.12, -35, true)?
+                    if cuts == 0 { fail red.Refused { why: "There were no ums or long pauses to take out." } }
+                }
+                "listen" => { let _ = red.transcripts(root, e)? }
                 "steady" => for id in ids { red.steady(root, .You, id)? }
-                _ => fail red.Refused { why: "Red can fix sound, color or steady, not ${what}." }
+                _ => fail red.Refused { why: "Red can fix sound, color, steady or pauses, not ${what}." }
             }
         }
-        "look" => say(std.json.encode_pretty<red.Edit>(red.load(root)?.edit))
+        "look" => say(red.overview(root)?.trim())
         "frame" => {
             let at = try { std.num.parse_f64(need(args, 2, "which second")?)? } catch {
                 std.Malformed { .. } => fail red.Refused { why: "\"${args[2]}\" is not a number of seconds." }

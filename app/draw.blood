@@ -13,7 +13,15 @@ pub fn draw(s: Model, mut v: ui.View<Msg>) {
         side(s, h, mut v)
         v.col("work", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             top(s, mut v)
-            stage(s, w - SIDE.to_f32(), h - 46.0 - 44.0 - bench_height(s), mut v)
+            let many = s.versions.len() > 1
+            if many { version_row(s, mut v) }
+            let high = h - 46.0 - 44.0 - bench_height(s) - (if many { 34.0 } else { 0.0 })
+            if s.shown.find_clip(s.selected) is .Some((ti, ci)) {
+                v.row("middle", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    stage(s, w - SIDE.to_f32() - PANEL.to_f32(), high, mut v)
+                    clip_panel(s, s.shown.tracks[ti].clips[ci], s.shown.tracks[ti].kind, mut v)
+                }
+            } else { stage(s, w - SIDE.to_f32(), high, mut v) }
             transport(s, mut v)
             bench(s, w - SIDE.to_f32(), mut v)
         }
@@ -30,11 +38,18 @@ priv fn side(s: Model, h: f32, mut v: ui.View<Msg>) {
         let head = v.style(ui.Style { pad: ui.Insets.xy(14.0, 9.0) })
         v.row("head", ui.Box { h: .Fixed(46.0), align: .Center, gap: 4.0, style: head }) { mut v =>
             press(mut v, "talk", "Talk", if s.tab == 0 { .Plain } else { .Quiet }, .Tab { choice: 0 })
+            press(mut v, "script", "Script", if s.tab == 2 { .Plain } else { .Quiet }, .Tab { choice: 2 })
             press(mut v, "footage", "Footage", if s.tab == 1 { .Plain } else { .Quiet }, .Tab { choice: 1 })
             v.space()
             if s.adding { v.text("adding", "Adding files", words(mut v, 12.0, ui.FACE_REGULAR, c_soft())) } else { press(mut v, "add", "Add files", if s.shown.media.is_empty() { .Main } else { .Plain }, .AddFiles) }
         }
-        if s.tab == 1 { footage(s, mut v) } else {
+        if s.tab == 1 { footage(s, mut v) } else if s.tab == 2 {
+            script(s, mut v)
+            if !s.notice.is_empty() {
+                let st = v.style(ui.Style { pad: ui.Insets.all(14.0) })
+                v.col("told", ui.Box { style: st }) { mut v => told_you(s, mut v) }
+            }
+        } else {
             feed(s, h - 46.0 - 150.0, mut v)
             composer(s, mut v)
         }
@@ -125,13 +140,7 @@ priv fn one_note(s: Model, n: Note, mut v: ui.View<Msg>) {
 priv fn composer(s: Model, mut v: ui.View<Msg>) {
     let area = v.style(ui.Style { pad: ui.Insets.all(14.0) })
     v.col("composer", ui.Box { gap: 9.0, style: area }) { mut v =>
-        if !s.notice.is_empty() {
-            let st = v.style(ui.Style { bg: .Some(c_raised()), radius: 6.0, pad: ui.Insets.xy(10.0, 7.0) })
-            v.row("notice", ui.Box { style: st, gap: 8.0, align: .Center }) { mut v =>
-                v.col("say", ui.Box { w: .Fill }) { mut v => v.text("t", s.notice, words(mut v, 12.5, ui.FACE_REGULAR, c_words())) }
-                press(mut v, "ok", "OK", .Quiet, .Dismiss)
-            }
-        }
+        if !s.notice.is_empty() { told_you(s, mut v) }
         if !s.strokes.is_empty() {
             v.text("drawn", "Your drawing at ${clock(s.at)} goes with this.", words(mut v, 12.0, ui.FACE_REGULAR, c_grease()))
         }
@@ -152,11 +161,35 @@ priv fn composer(s: Model, mut v: ui.View<Msg>) {
     }
 }
 
+/// What went wrong, or what just happened, until it is read.
+priv fn told_you(s: Model, mut v: ui.View<Msg>) {
+    let st = v.style(ui.Style { bg: .Some(c_raised()), radius: 6.0, pad: ui.Insets.xy(10.0, 7.0) })
+    v.row("notice", ui.Box { style: st, gap: 8.0, align: .Center }) { mut v =>
+        v.col("say", ui.Box { w: .Fill }) { mut v => v.text("t", s.notice, words(mut v, 12.5, ui.FACE_REGULAR, c_words())) }
+        press(mut v, "ok", "OK", .Quiet, .Dismiss)
+    }
+}
+
+/// The versions of the video, once there is more than one.
+priv fn version_row(s: Model, mut v: ui.View<Msg>) {
+    let st = v.style(ui.Style { pad: ui.Insets.xy(16.0, 0.0) })
+    v.row("versions", ui.Box { h: .Fixed(34.0), align: .Center, gap: 4.0, style: st }) { mut v =>
+        let shown: u64 = 0
+        for (id, name) in s.versions {
+            shown += 1
+            if shown > 7 { break }
+            press(mut v, "v${id}", short(name, 18), if id == s.project.version { .Plain } else { .Quiet }, .OpenVersion { id })
+        }
+    }
+}
+
 priv fn footage(s: Model, mut v: ui.View<Msg>) {
     let list = v.style(ui.Style { pad: ui.Insets.xy(14.0, 8.0) })
     v.scroll("files", ui.Box { w: .Fill, h: .Fill, gap: 10.0, style: list }) { mut v =>
         if s.shown.media.is_empty() { welcome(s, mut v) }
         for m in s.shown.media {
+            // Footage Red made from other footage is not something to add.
+            if m.of != 0 { continue }
             v.row("m${m.id}", ui.Box { gap: 10.0, align: .Center }) { mut v =>
                 poster(s, m, 72.0, 41.0, mut v)
                 v.col("about", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
@@ -179,7 +212,7 @@ priv fn poster(s: Model, m: Media, w: f32, h: f32, mut v: ui.View<Msg>) {
 }
 
 /// `name` cut in the middle to at most `n` characters, keeping its ending.
-priv fn short(name: str, n: u64) -> str {
+pub fn short(name: str, n: u64) -> str {
     let total: u64 = 0
     for _ in name.chars() { total += 1 }
     if total <= n { return name.clone() }
@@ -203,6 +236,7 @@ priv fn top(s: Model, mut v: ui.View<Msg>) {
             press(mut v, "shape${i}", shapes[i].1, if shapes[i].0 == s.shown.format { .Plain } else { .Quiet }, .Shape { choice: i })
         }
         v.space()
+        if s.shown.length() > 0 { press(mut v, "copy", "New version", .Quiet, .NewVersion) }
         if s.project.can_undo() { press(mut v, "undo", "Undo", .Quiet, .Undo) } else { faded(mut v, "undo-off", "Undo") }
         if s.project.can_redo() { press(mut v, "redo", "Redo", .Quiet, .Redo) } else { faded(mut v, "redo-off", "Redo") }
         if s.percent is .Some(p) {
@@ -397,7 +431,16 @@ priv fn lane(s: Model, l: Lane, scale: Scale, mut v: ui.View<Msg>) {
                 bg: .Some(ink.with_alpha(if on { 0.62 } else { 0.38 })), radius: 4.0, clip_children: true
                 border_w: if on { 1.5 } else { 0.0 }, border: .Some(c_ink())
             })
-            v.row("c${c.id}", ui.Box { w: .Fixed(wide.to_f32()), h: .Fill, align: .Center, gap: 6.0, style: st }) { mut v => face(s, c, l, wide, mut v) }
+            v.stack("c${c.id}", ui.Box { w: .Fixed(wide.to_f32()), h: .Fill, style: st }) { mut v =>
+                if t.kind == .Audio { wave(s, c, scale, a, wide, l.h, false, mut v) } else if t.kind == .Video && l.h > 30.0 {
+                    let tall = std.f64.floor(l.h * 0.45)
+                    v.col("low", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                        v.spacer("over", .Fill, .Fixed((l.h - tall).to_f32()))
+                        wave(s, c, scale, a, wide, tall, true, mut v)
+                    }
+                }
+                v.row("face", ui.Box { w: .Fill, h: .Fill, align: .Center, gap: 6.0 }) { mut v => face(s, c, l, wide, mut v) }
+            }
             used = a + wide
         }
     }

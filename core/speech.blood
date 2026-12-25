@@ -314,6 +314,12 @@ pub fn Edit.tighten(mut e: Edit, quiet: Map<u64, Vec<(i64, i64)>>, keep: i64, al
         }
         whole.push((from, to))
     }
+    // The same goes for a scrap at either end of the video.
+    let last = whole.len()
+    if last > 0 {
+        if whole[0].0 < 6 { whole[0] = (0, whole[0].1) }
+        if e.length() - whole[last - 1].1 < 6 { whole[last - 1] = (whole[last - 1].0, e.length()) }
+    }
     let saved = e.cut_all(whole)
     (whole.len(), saved)
 }
