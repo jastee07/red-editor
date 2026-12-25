@@ -15,6 +15,7 @@ pub const GUIDE: str = """
     - For a first cut that follows recording order on an empty timeline, use `plan_first_cut` with one talking-head video or media_ids in story order. Compare words and repeated_words in context at both source times. Keep intentional repetition. Pass the reviewed actions, expected_revision and a summary to `edit` together.
     - Use `analyze_media` to find scene starts in source seconds. Inspect candidates with `filmstrip` using the media id.
     - For text edits, call `transcript` with words true and no media. Give `cut_words` the timeline revision, inclusive word numbers and exact selected words. It cuts the entire time range across non-music tracks.
+    - To tidy speech, `find_fillers` lists hesitations, stutters and repeated sentences, ready for `cut_words`. Judge each by its evidence, because repetition can be deliberate. After each cut, call it again for new word numbers.
     - Use `find_moments` to locate a quote in transcribed files, even in unused takes.
     - Look before you cut: `filmstrip` for a file or a stretch of the video, `see` for one frame, `transcript` for what is said. Judge from what you saw and heard, not from file names.
     - A comment with a drawing marks a spot on the picture. Call `see` with that comment's id: the drawing is painted on in red.
@@ -122,6 +123,7 @@ pub fn tool_list() -> Vec<(str, str, str)> {
         ("find_moments", "Find a whole word or phrase in cached source transcripts, including unused footage. Optional media id. Returns up to 20 matches in source seconds. Use transcript on missing files first.", schema(r#""query":{"type":"string"},"media":{"type":"integer"}"#, r#""query""#)),
         ("analyze_media", "Analyze one file locally or reuse its cache. Returns word count, likely scene starts in source seconds and any warnings.", schema(r#""media":{"type":"integer"}"#, r#""media""#)),
         ("cut_words", "Ripple delete across non-music tracks from first through last timeline word, inclusive, as one undo step. Use transcript with words true and no media. Join selected words with single spaces for quote.", revision_schema(r#""first":{"type":"integer","minimum":1},"last":{"type":"integer","minimum":1},"quote":{"type":"string"}"#, r#""expected_revision","first","last","quote""#)),
+        ("find_fillers", "Read-only list of passages heard on the timeline that may be worth cutting, 50 per page, with a total. Uses cached transcripts, never listens. Kinds: filler (um, uh), maybe_filler (like, you know, so, only when set off by commas or pauses), repeated_word (the the) and repeated_sentence (the earlier attempt; again quotes the later one, which stays). Pass an item's first, last and quote to cut_words with this revision as expected_revision. Every cut changes the revision and shifts the numbers, so call this again after each cut.", schema(r#""offset":{"type":"integer","minimum":0}"#, "")),
         ("transcript", "What is said, as phrases with start and end times. With `media`, times are in that file and every word can be asked for; without, times are in the video.", schema(r#""media":{"type":"integer"},"words":{"type":"boolean","description":"Give each word its own time, for exact cuts"}"#, "")),
         ("save_transcript", "Store a transcript of a file that was made with another service, with a time for each word in seconds of the file.", schema(r#""media":{"type":"integer"},"words":{"type":"array","items":{"type":"object","required":["text","from","to"],"properties":{"text":{"type":"string"},"from":{"type":"number"},"to":{"type":"number"}}}}"#, r#""media","words""#)),
         ("edit", "Change the video. All the actions happen, or none do. One call is one undo step.", revision_schema("\"summary\":{\"type\":\"string\",\"description\":\"What changed, in the person's words, under 60 characters\"},\"actions\":${actions}", r#""summary","actions""#)),
@@ -256,6 +258,7 @@ pub fn call_tool(root: str, name: str, args: str) -> Reply
             let p = cut_words(root, .Editor, read_args<CutWordsArgs>(args)?)?
             .Text("Removed the passage. Revision ${p.revision}. Read transcript again before the next cut.")
         }
+        "find_fillers" => .Text(std.json.encode<FillerReport>(find_fillers(root, read_args<FillerArgs>(args)?)?))
         "transcript" => {
             let a = read_args<TranscriptArgs>(args)?
             let p = load(root)?
