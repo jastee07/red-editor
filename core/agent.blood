@@ -75,6 +75,7 @@ pub fn agent_said(line: str) -> Option<Said> {
             "mcp__red__cut_parts" => "Cutting parts out"
             "mcp__red__fix_sound" => "Fixing the sound"
             "mcp__red__fix_color" => "Correcting the colour"
+            "mcp__red__write_script" => "Writing lines for you to read"
             "mcp__red__beats" => "Finding the beat"
             "mcp__red__steady" => "Steadying a shaky shot"
             "mcp__red__versions" => "Opening another version"

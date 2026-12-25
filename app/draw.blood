@@ -15,13 +15,20 @@ pub fn draw(s: Model, mut v: ui.View<Msg>) {
             top(s, mut v)
             let many = s.versions.len() > 1
             if many { version_row(s, mut v) }
-            let high = h - 46.0 - 44.0 - bench_height(s) - (if many { 34.0 } else { 0.0 })
-            if s.shown.find_clip(s.selected) is .Some((ti, ci)) {
+            let reading = s.booth.open && !s.shown.cues.is_empty()
+            let high = h - 46.0 - 44.0 - bench_height(s) - (if many { 34.0 } else { 0.0 }) - (if reading { PROMPT.to_f32() } else { 0.0 })
+            if s.booth.open {
+                v.row("middle", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    stage(s, w - SIDE.to_f32() - PANEL.to_f32(), high, mut v)
+                    voice_panel(s, mut v)
+                }
+            } else if s.shown.find_clip(s.selected) is .Some((ti, ci)) {
                 v.row("middle", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                     stage(s, w - SIDE.to_f32() - PANEL.to_f32(), high, mut v)
                     clip_panel(s, s.shown.tracks[ti].clips[ci], s.shown.tracks[ti].kind, mut v)
                 }
             } else { stage(s, w - SIDE.to_f32(), high, mut v) }
+            if reading { prompter(s, mut v) }
             transport(s, mut v)
             bench(s, w - SIDE.to_f32(), mut v)
         }
@@ -273,6 +280,7 @@ priv fn stage(s: Model, w: f32, h: f32, mut v: ui.View<Msg>) {
                 }
             }
             marks(mut v, s.strokes, pw, ph)
+            countdown(s, mut v)
         }
         let pen = s.pen
         let drawing = s.drawing
@@ -323,6 +331,7 @@ priv fn transport(s: Model, mut v: ui.View<Msg>) {
         press(mut v, "play", if s.starting { "Getting ready" } else if s.playing { "Pause" } else { "Play" }, .Plain, .Play)
         let digits = words(mut v, 13.0, ui.FACE_MEDIUM, c_ink())
         v.text("time", "${clock(s.at)} of ${clock(s.shown.length())}", digits)
+        voice_button(s, mut v)
         v.space()
         press(mut v, "pen", if s.pen { "Drawing" } else { "Draw" }, if s.pen { .On } else { .Plain }, .Pen)
         if !s.strokes.is_empty() { press(mut v, "wipe", "Clear drawing", .Quiet, .Wipe) }

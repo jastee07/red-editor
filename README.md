@@ -9,6 +9,7 @@ A video editor for people who don't edit. You talk to an agent, it does the cutt
 - **Cut by reading.** The Script tab shows what is said. Strike out words and that part of the video goes. One button takes out the ums and long pauses.
 - **Fix the sound.** Click a clip and press Fix the sound: less background noise, a clearer voice, and every voice at about the same loudness. Exports are set to the loudness YouTube, Instagram and TikTok play at.
 - **Fix the colour.** Fix the colour corrects dark, flat or tinted shots. Sliders do the rest, and the agent can match one shot to another.
+- **Record your voice.** Press Record voice and talk while the video plays. Your editor can write the lines, and each one shows at its moment. Try as often as you like and pick the best take.
 - **Versions.** Make a reel from a finished video, or try an idea, without touching the original.
 - **Your style.** Red remembers your fonts, colours, captions, logo, music level and pace, and starts every new video with them.
 - **Layers.** Text, b-roll, main footage and music each have their own tracks.
@@ -20,7 +21,7 @@ Red is a native app written in [Blood](https://github.com/anomalyco/blood), with
 
 ## Set up on a Mac
 
-You need macOS 15 or newer on Apple Silicon, and [Homebrew](https://brew.sh). Red has been tested on Linux only, so the Mac steps have not been tried yet.
+You need macOS 15 or newer on Apple Silicon, and [Homebrew](https://brew.sh). Red has been tested on Linux only, so the Mac steps, recording a voice among them, have not been tried yet.
 
 ```sh
 xcode-select --install
@@ -65,9 +66,26 @@ The **Style** tab shows how your videos look: fonts, colours, captions and logo.
 
 It is kept in `~/.red/style.json`, with your fonts and logo in `~/.red/style`. Each video keeps its own copy of the files it uses.
 
+## Record your voice
+
+1. Put the playhead where you want to start talking and press **Record voice**. Say something: the bar should move. If you have more than one microphone, pick one there.
+2. Press **Record**. Red counts down 3, 2, 1, then plays the video while you talk. Press **Stop recording** or Space when you are done.
+3. Your voice lands where you started, cleaned up and written down for captions and cutting. Music and the video's own sound get quieter under it.
+4. Not happy? **Record again** starts at the same place. Every try is kept, and you pick between them with **Take 1**, **Take 2** and so on.
+
+The video plays silently while you record, so its sound does not get into your microphone. With headphones on, switch **Video sound** on. If your voice sounds a little early or late against the picture, which can happen with wireless headphones or microphones, press **Earlier** or **Later**.
+
+Ask your editor to "write lines for me to read over this video". It fits them to the time there is. Only you can start a recording, and Red never makes up a voice.
+
+Recordings are in the project's `recordings` folder, and Red never deletes one. If Red closes while you record, your voice is put in the video the next time you open it.
+
+**On a Mac**, the permission to use the microphone belongs to the app you started Red from, such as Terminal. The first time, your Mac asks: press OK. If Red hears nothing, open System Settings, Privacy & Security, Microphone, switch that app on, then quit it, open it again and start Red.
+
 ## Things to ask for
 
 - "Save this look as my style."
+- "Write lines for me to read over this video, and tell me when to record."
+- "Which of my takes is best? Use that one and cut the bit where I stumble."
 - "Fix the sound and the colours, and take out the ums."
 - "Make a 30 second reel from this as a new version. Keep me in the frame."
 - "Cut the b-roll to the beat of the music."
@@ -82,11 +100,11 @@ The agent measures sound but cannot hear it, so listen before you publish.
 
 - Your message goes to Claude, and so do the frames and transcripts it asks to see. The footage files stay on your computer.
 - Files you add stay where they are. If you move one, Red cannot find it.
-- Speech is recognised on your computer.
+- Speech is recognised on your computer, and your voice is recorded on it. Nothing is sent when you record.
 
 ## Other agents
 
-`red mcp FOLDER` serves the same editing tools over MCP, so another agent can work on a project, even while the window is open. `red help` lists the other commands.
+`red mcp FOLDER` serves the same editing tools over MCP, so another agent can work on a project, even while the window is open. `red mics` lists the microphones. `red help` lists the other commands.
 
 ## Work on Red
 

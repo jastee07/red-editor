@@ -1,0 +1,197 @@
+namespace red.voice_tests
+
+priv fn done(mut e: red.Edit, actions: Vec<red.Action>) { red.action_tests.done(mut e, actions) }
+
+priv fn film() -> red.Edit {
+    let e = red.action_tests.sample()
+    done(mut e, [.Place { media: 10, to: .Some(20.0) }, .Place { media: 13 }])
+    e
+}
+
+priv fn wav(n: i64) -> red.Media { red.Media { id: 0, name: "Voice ${n}.wav", path: "recordings/Voice ${n}.wav", kind: .Audio, frames: 900, sound: true } }
+
+priv fn take(from: i64, len: i64) -> red.Take { red.Take { spot: 0, from, len, level: 6, clean: 30, voice: 45 } }
+
+/// Records and returns the clip.
+priv fn record(mut e: red.Edit, n: i64, k: red.Take, at: i64, lead: i64) -> red.Clip {
+    let id = try { e.add_take(wav(n), k, at, lead)? } catch { red.Refused { why } => { assert why == ""; 0 } }
+    assert e.fault() == .None
+    let found = red.Clip { id: 0, start: 0, len: 1 }
+    if e.find_clip(id) is .Some((ti, ci)) { assert e.tracks[ti].voice_over && !e.tracks[ti].music; found = e.tracks[ti].clips[ci].clone() }
+    found
+}
+
+priv fn voice(e: red.Edit) -> Vec<(i64, i64, u64)> {
+    let out: Vec<(i64, i64, u64)> = []
+    for t in e.tracks { if t.voice_over { for c in t.clips { out.push((c.start, c.end(), c.media)) } } }
+    out
+}
+
+test "a recording lands where it began, on a track of its own, repaired" {
+    let e = film()
+    let c = record(mut e, 1, take(93, 150), 60, 20)
+    assert c.start == 60 && c.len == 150 && c.src_in == 93
+    assert c.level == 6 && c.clean == 30 && c.voice == 45
+    assert e.length() == 600
+}
+
+test "another try at the same place takes over, and the first one can come back" {
+    let e = film()
+    let a = record(mut e, 1, take(90, 150), 60, 20)
+    done(mut e, [.Set { clip: a.id, style: red.Style { volume: .Some(80) } }])
+    // Started a third of a second later: the words stay at the moment they were said.
+    let b = record(mut e, 2, take(90, 100), 70, 10)
+    assert voice(e) == [(60, 170, b.media)]
+    assert b.src_in == 80 && b.volume == 80
+    done(mut e, [.UseTake { media: a.media }])
+    assert voice(e) == [(60, 210, a.media)]
+    let k = e.take_of(a.media)
+    assert k is .Some(t) && e.takes(t.spot) == [a.media, b.media]
+    assert red.timeline(e).contains("take 1 of 2")
+    // Sound that was not recorded here is no take.
+    assert (try e.apply(.UseTake { media: 13 })) is .Err(_)
+}
+
+test "a take that was cut up is swapped as a whole" {
+    let e = film()
+    let a = record(mut e, 1, take(90, 150), 60, 0)
+    let b = record(mut e, 2, take(90, 140), 60, 0)
+    done(mut e, [.Split { clip: b.id, at: 3.0 }, .Trim { clip: b.id, start: .Some(2.5) }])
+    done(mut e, [.UseTake { media: a.media }])
+    assert voice(e) == [(60, 210, a.media)]
+}
+
+test "recording into the next recording replaces only what is talked over" {
+    let e = film()
+    let a = record(mut e, 1, take(90, 120), 0, 0)
+    let b = record(mut e, 2, take(90, 150), 200, 0)
+    // The new one starts over the end of `a`, but is quiet until 10 frames later.
+    let c = record(mut e, 3, take(90, 140), 110, 30)
+    assert voice(e) == [(0, 120, a.media), (120, 250, c.media), (250, 350, b.media)]
+    assert c.src_in == 100
+    // Going back to a longer take stops at the next recording instead.
+    let d = record(mut e, 4, take(90, 60), 110, 0)
+    assert d.start == 110
+    done(mut e, [.UseTake { media: c.media }])
+    let now = voice(e)
+    assert now[now.len() - 1] == (250, 350, b.media)
+}
+
+test "cutting the video keeps a take at its picture" {
+    let e = film()
+    let a = record(mut e, 1, take(90, 150), 300, 0)
+    done(mut e, [.Cut { from: 0.0, to: 2.0 }])
+    assert voice(e) == [(240, 390, a.media)]
+    let b = record(mut e, 2, take(90, 90), 240, 0)
+    assert voice(e) == [(240, 330, b.media)]
+}
+
+test "sound taken off its picture does not go on the voice track" {
+    let e = film()
+    let _ = record(mut e, 1, take(90, 30), 590, 0)
+    done(mut e, [.DetachSound { clip: e.tracks[0].clips[0].id }])
+    assert voice(e).len() == 1
+}
+
+test "the footage dips under a voice and the music does not dip twice" {
+    let e = film()
+    assert !red.sound(e, "/v", 0, 600).filter.contains("eval=frame")
+    let _ = record(mut e, 1, take(90, 150), 60, 0)
+    let f = red.sound(e, "/v", 0, 600).filter
+    assert f.split("eval=frame").len() == 2
+    assert f.contains("(t-(2))") && f.contains("((7)-t)")
+    // The second half of the sound counts from its own beginning.
+    assert red.sound(e, "/v", 90, 600).filter.contains("(t-(-1))")
+    let ti = e.tracks.len() - 1
+    done(mut e, [.SetTrack { track: e.tracks[ti].id, voice_over: .Some(false) }])
+    assert !red.sound(e, "/v", 0, 600).filter.contains("eval=frame")
+}
+
+test "lines must fit their time, stay in order and follow a cut" {
+    let e = film()
+    let ok = red.ReadLine { text: "This is my\nlittle bakery.", start: 1.0, end: 4.0 }
+    let next = red.ReadLine { text: "We open at six.", start: 5.0, end: 7.0 }
+    done(mut e, [.Lines { lines: [next, ok] }])
+    assert e.cues[0].text == "This is my little bakery." && e.cues[1].start == 150
+    let long = red.ReadLine { text: "There is no way anyone can say all of these words", start: 8.0, end: 9.0 }
+    let why = try { e.apply(.Lines { lines: [long], from: .Some(8.0) })?; "" } catch { red.Refused { why } => why }
+    assert why.contains("too long to say in 1 seconds") && why.contains("about 2 words")
+    assert (try e.apply(.Lines { lines: [red.ReadLine { text: "Over it", start: 3.0, end: 5.5 }], from: .Some(9.0) })) is .Err(_)
+    done(mut e, [.Cut { from: 0.0, to: 2.0 }])
+    assert e.cues[0].start == 0 && e.cues[0].len == 60 && e.cues[1].start == 90
+    done(mut e, [.Cut { from: 2.5, to: 6.0 }])
+    assert e.cues.len() == 1
+    assert red.cue_at(e.cues, 59) == .Some(0) && red.cue_at(e.cues, 60) == .None
+}
+
+test "a project from before there were recordings still opens" {
+    let old = r#"{"format":"youtube","media":[{"id":5,"name":"a.mp4","path":"footage/a.mp4","kind":"video","frames":90}],"tracks":[{"id":1,"name":"Main","kind":"video","clips":[{"id":6,"media":5,"start":0,"len":90}]}],"next_id":7}"#
+    let e = try { std.json.decode<red.Edit>(old)? } catch { std.json.Bad { .. } => red.Edit.start(.Square) }
+    assert e.length() == 90 && e.cues.is_empty() && e.media[0].take == .None && !e.tracks[0].voice_over
+    let _ = record(mut e, 1, take(90, 30), 10, 0)
+    let again = try { std.json.decode<red.Edit>(std.json.encode<red.Edit>(e))? } catch { std.json.Bad { .. } => red.Edit.start(.Square) }
+    assert again == e
+}
+
+test "the quiet around the words is found, and silence is not a recording" {
+    let l: Vec<u8> = []
+    // The countdown, a second of nothing, two seconds of talking, two of nothing and a click.
+    for (long, level) in [(90i64, 60u8), (30i64, 62u8), (60i64, 140u8), (57i64, 60u8), (3i64, 150u8)] { for _ in 0..long { l.push(level) } }
+    assert red.spoken_part(l, 90, 150) == .Some((24, 105, 90))
+    let none: Vec<u8> = Vec.filled(200, 0u8)
+    assert red.spoken_part(none, 90, 100) == .None
+}
+
+test "microphones are read from what ffmpeg lists" {
+    let mac = """
+        [AVFoundation indev @ 0x14a] AVFoundation video devices:
+        [AVFoundation indev @ 0x14a] [0] FaceTime HD Camera
+        [AVFoundation indev @ 0x14a] AVFoundation audio devices:
+        [AVFoundation indev @ 0x14a] [0] MacBook Pro Microphone
+        [AVFoundation indev @ 0x14a] [1] Sam's AirPods [2]
+        [in#0 @ 0x1] Error opening input: Input/output error
+        """
+    let found = red.mac_mics(mac)
+    assert found == [red.Mic { id: "avfoundation :0", name: "MacBook Pro Microphone" }, red.Mic { id: "avfoundation :1", name: "Sam's AirPods [2]" }]
+    let linux = "Auto-detected sources for pulse:\n  out.monitor [Monitor of Speakers] (none)\n  usb.mic [USB Mic] (none)\n* pci.mic [Built-in Audio] (none)\n"
+    assert red.pulse_mics(linux) == [red.Mic { id: "pulse pci.mic", name: "Built-in Audio" }, red.Mic { id: "pulse usb.mic", name: "USB Mic" }]
+    assert red.pulse_mics("Cannot list sources: Generic error in an external library").is_empty()
+    let cmd = red.listen_command("/v", "avfoundation :1", "Voice 2")
+    let i = cmd.args.find_index({ a => a == "-i" }) ?? 0
+    assert cmd.args[i - 1] == "avfoundation" && cmd.args[i + 1] == ":1"
+}
+
+test "a refused microphone says what to do about it" {
+    assert red.mic_trouble("Cannot use MacBook Pro Microphone", true).contains("System Settings")
+    assert !red.mic_trouble("default: Permission denied", false).contains("System Settings")
+    assert red.mic_trouble("Device or resource busy", false).contains("Another program")
+    assert red.mic_trouble("", false).contains("plugged in")
+}
+
+test "a recording is numbered after the ones that are there" {
+    provide { std.sys.MemFs } {
+        try {
+            red.open_project("/v", .Youtube)?
+            assert red.next_recording("/v")? == "Voice 1"
+            red.write_slip("/v", "Voice 1", red.Slip { file: "Voice 1.wav", at: 3, from: 90 })?
+            assert red.next_recording("/v")? == "Voice 2"
+            // Its file never came to be, so there is nothing to place.
+            assert red.left_over("/v").is_empty()
+        } catch { red.Refused { why } => { assert why == "" } }
+    }
+}
+
+test "the agent has no way to start a recording" {
+    for (name, _, _) in red.tool_list() { assert !name.contains("record") }
+    assert red.GUIDE.contains("Only they can start it")
+}
+
+test "footage with only wind in it has no talking, and a voice over a loud room does" {
+    let wind: Vec<u8> = []
+    let talk: Vec<u8> = []
+    for i in 0..300u64 {
+        wind.push(if i % 3 == 0 { 122u8 } else { 118u8 })
+        talk.push(if i % 30 < 20 { 150u8 } else { 124u8 })
+    }
+    assert red.no_talking(red.judge(wind)) && !red.no_talking(red.judge(talk))
+}

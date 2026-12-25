@@ -52,6 +52,7 @@ pub enum Msg {
     NewVersion
     OpenVersion { id: u64 }
     House { what: StyleDo }
+    Voice { what: VoiceMsg }
 }
 
 /// A drag on the timeline: what is held, and where the pointer went down.
@@ -104,6 +105,7 @@ pub struct Model {
     line: Option<u64> = .None
     struck: Vec<u64> = []
     versions: Vec<(u64, str)> = []
+    booth: Booth = Booth {}
     wants: Vec<Want> = []
     /// The person's style, and the folder it is kept in.
     brand: Brand = Brand {}
@@ -130,7 +132,7 @@ pub fn Model.take(mut s: Model, move p: Project) {
 }
 
 /// Selects clip `id`, or nothing for 0.
-priv fn Model.choose(mut s: Model, id: u64) {
+pub fn Model.choose(mut s: Model, id: u64) {
     s.selected = id
     s.wording = if s.shown.find_clip(id) is .Some((ti, ci)) { s.shown.tracks[ti].clips[ci].text.clone() } else { "" }
 }
@@ -144,7 +146,7 @@ priv fn Model.look_at_clip(mut s: Model) {
     if s.at < start || s.at >= start + len { s.at = start + len / 3 }
 }
 
-priv fn Model.act(mut s: Model, what: str, actions: Vec<Action>) needs { std.sys.Fs } {
+pub fn Model.act(mut s: Model, what: str, actions: Vec<Action>) needs { std.sys.Fs } {
     s.playing = false
     s.starting = false
     try {
@@ -190,7 +192,7 @@ pub fn Model.open_notes(s: Model) -> u64 {
     n
 }
 
-priv fn Model.ask(mut s: Model, text: str) needs { std.sys.Fs } {
+pub fn Model.ask(mut s: Model, text: str) needs { std.sys.Fs } {
     if !s.busy.is_empty() { return }
     let drawn = !s.strokes.is_empty()
     let id = s.note(text, drawn)
@@ -219,8 +221,17 @@ const HEADER: f64 = 92.0
 
 /// Handles one message.
 pub fn update(mut s: Model, move m: Msg, mut c: ui.Cmds<Msg>) needs { std.sys.Fs } {
+    // While a voice is recorded nothing else may move the video. Space or a click on the picture stops.
+    if s.booth.live() {
+        match m {
+            .Voice { .. } | .Draft { .. } | .Tab { .. } | .Dismiss => ()
+            .Play => { s.booth.halt = true; return }
+            _ => return
+        }
+    }
     match move m {
         .Tick => ()
+        .Voice { what } => voice_update(mut s, what)
         .Draft { text } => s.draft = move text
         .Send => {
             let text = s.draft.trim()
@@ -278,7 +289,7 @@ pub fn update(mut s: Model, move m: Msg, mut c: ui.Cmds<Msg>) needs { std.sys.Fs
                     if y >= RULER { s.choose(0) }
                     s.at = std.num.clamp<i64>(scale.frame(x), 0, std.num.max<i64>(s.shown.length() - 1, 0))
                 }
-                .Clip { id, .. } => s.choose(id)
+                .Clip { id, .. } => { s.choose(id); s.booth.open = false }
             }
         }
         .Drag { x } => {

@@ -14,6 +14,7 @@ pub enum Action {
         hidden: Option<bool> = .None
         muted: Option<bool> = .None
         music: Option<bool> = .None
+        voice_over: Option<bool> = .None
     },
     RemoveTrack { track: u64 },
     /// Puts a file on the timeline. `from` and `to` pick a part of it, in the file. Without
@@ -48,6 +49,10 @@ pub enum Action {
     Set { clip: u64, text: Option<str> = .None, look: Option<Look> = .None, style: Style = Style {} },
     /// The logo in this video only.
     Logo { show: Option<bool> = .None, corner: Option<Corner> = .None, size: Option<i64> = .None },
+    /// Puts another recording of the same place in the place of the one that is heard.
+    UseTake { media: u64 },
+    /// Lines to read while recording. They replace the ones between `from` and `to`, or all of them.
+    Lines { lines: Vec<ReadLine>, from: Option<f64> = .None, to: Option<f64> = .None },
 }
 
 /// What can be set on a clip. A field left out keeps its value.
@@ -118,12 +123,13 @@ priv fn step(mut e: Edit, a: Action) fails { Refused } {
     match a {
         .Format { format } => { e.format = format }
         .AddTrack { name, kind, music } => add_track(mut e, name, kind, music)
-        .SetTrack { track, name, hidden, muted, music } => {
+        .SetTrack { track, name, hidden, muted, music, voice_over } => {
             let ti = track_at(e, track)?
             if name is .Some(n) { e.tracks[ti].name = n.clone() }
             if hidden is .Some(v) { e.tracks[ti].hidden = v }
             if muted is .Some(v) { e.tracks[ti].muted = v }
             if music is .Some(v) { e.tracks[ti].music = v }
+            if voice_over is .Some(v) { e.tracks[ti].voice_over = v }
         }
         .RemoveTrack { track } => {
             let ti = track_at(e, track)?
@@ -174,7 +180,7 @@ priv fn step(mut e: Edit, a: Action) fails { Refused } {
             if e.tracks[ti].kind != .Video || !heard { fail Refused { why: "Clip ${clip} has no sound to take off its picture." } }
             if c.volume == 0 { fail Refused { why: "The sound of clip ${clip} is already off." } }
             // The first sound track with room for it, or a new one.
-            let free = e.tracks.find_index({ t => t.kind == .Audio && !t.music && t.clips.find_index({ o => o.start < c.end() && c.start < o.end() }) is .None })
+            let free = e.tracks.find_index({ t => t.kind == .Audio && !t.music && !t.voice_over && t.clips.find_index({ o => o.start < c.end() && c.start < o.end() }) is .None })
             let to = match free {
                 .Some(i) => i
                 .None => {
@@ -210,6 +216,8 @@ priv fn step(mut e: Edit, a: Action) fails { Refused } {
             if size is .Some(v) { l.size = in_range("size", v, 3, 25)? }
             e.badge = .Some(l)
         }
+        .UseTake { media } => e.use_take(media)?
+        .Lines { lines, from, to } => e.set_cues(lines, from, to)?
     }
 }
 
@@ -422,12 +430,14 @@ priv fn make_room(mut e: Edit, at: i64, by: i64) {
         }
         for c in mut e.tracks[ti].clips { if c.start >= at { c.start += by } }
     }
+    for q in mut e.cues { if q.start >= at { q.start += by } }
 }
 
 /// Removes the frames `from..to` from every track and closes the gap. Music is left whole.
 pub fn cut(mut e: Edit, from: i64, to: i64) {
     let by = to - from
     if by <= 0 { return }
+    e.cut_cues(from, to)
     for ti in 0..e.tracks.len() {
         if e.tracks[ti].music { continue }
         if e.tracks[ti].clips.find_index({ c => c.start < from && from < c.end() }) is .Some(ci) {
@@ -496,5 +506,5 @@ pub fn Edit.fault(e: Edit) -> Option<str> {
             last = c.end()
         }
     }
-    .None
+    cue_fault(e.cues)
 }
