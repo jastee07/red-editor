@@ -31,6 +31,7 @@ struct Crew {
     ear_for: u64
     /// Footage seen on the last look, with its size then. A file is added once it stops growing.
     seen: Vec<(str, u64)>
+    studio: Studio
     failed: Vec<str>
     stamp: (i64, i64)
     look_at: u64
@@ -49,12 +50,12 @@ fn crew(me: str) -> Crew {
         player: Player.new(), agent: Kid.empty(), heard: std.bytes.Bytes.new(), grumble: "", asked: "", export: Kid.empty(), export_said: std.bytes.Bytes.new()
         helper: Kid.empty(), helper_said: std.bytes.Bytes.new(), picking: false, poster: Kid.empty(), poster_bytes: std.bytes.Bytes.new(), poster_for: 0
         fixer: Kid.empty(), fixer_said: std.bytes.Bytes.new(), ear: Kid.empty(), ear_said: std.bytes.Bytes.new(), ear_for: 0
-        seen: [], failed: [], stamp: (0, 0), look_at: 0, footage_at: 0, me: me.clone(), version: 0, calm_at: 0
+        studio: Studio.new(), seen: [], failed: [], stamp: (0, 0), look_at: 0, footage_at: 0, me: me.clone(), version: 0, calm_at: 0
     }
 }
 
 fn Crew.end(move c: Crew) needs { std.sys.Process } {
-    let Crew { player, agent, export, helper, poster, fixer, ear, .. } = move c
+    let Crew { player, agent, export, helper, poster, fixer, ear, studio, .. } = move c
     player.end()
     agent.end()
     export.end()
@@ -62,6 +63,7 @@ fn Crew.end(move c: Crew) needs { std.sys.Process } {
     poster.end()
     fixer.end()
     ear.end()
+    studio.end()
 }
 
 /// Which folder to open: the one named, the current one if it is a project, or the first video.
@@ -91,7 +93,7 @@ pub fn main() -> u8 {
     }
 }
 
-fn run(root: str, project: Project, talk: Talk) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, ui.WindowHost } fails { Refused } {
+fn run(root: str, project: Project, talk: Talk) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, ui.WindowHost } fails { Refused } {
     let r = ui.app.Runner.open<Win, Msg>()
     defer r.close()
     let s = Model.open(root, project, talk)
@@ -101,7 +103,7 @@ fn run(root: str, project: Project, talk: Talk) needs { std.sys.Env, std.sys.Fs,
     while r.next(mut s, { s, mut sh =>
         sh.window(.Main, title, 1320.0, 860.0)
         // Look often while something is moving, and seldom while nothing is.
-        let soon = s.playing || s.starting || s.hold is .Some(_) || s.drawing || s.sliding
+        let soon = s.playing || s.starting || s.hold is .Some(_) || s.drawing || s.sliding || s.booth.live()
         sh.every("tick", std.time.millis(if soon { 16 } else { 60 }), .Tick)
     }, { _, s, mut v => draw(s, mut v) }, { mut s, move m, mut cmds => update(mut s, move m, mut cmds) }) {
         let new = try tend(mut s, mut c, r.now_ns())
@@ -126,8 +128,11 @@ fn run(root: str, project: Project, talk: Talk) needs { std.sys.Env, std.sys.Fs,
 struct Found { changed: bool = false, pictures: Vec<(ui.ImageId, u64, Picture)> = [] }
 
 /// Looks after everything beside the window, without waiting for any of it.
-fn tend(mut s: Model, mut c: Crew, now: u64) -> Found needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Refused } {
+fn tend(mut s: Model, mut c: Crew, now: u64) -> Found needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } fails { Refused } {
     let found = Found {}
+    let (voice_changed, voice_picture) = c.studio.tend(mut s, mut c.player, c.me)?
+    if voice_changed { found.changed = true }
+    if move voice_picture is .Some(p) { found.pictures.push((s.picture, 0, move p)) }
     for w in std.mem.replace<Vec<Want>>(mut s.wants, []) {
         found.changed = true
         grant(mut s, mut c, w.clone())?
@@ -140,7 +145,7 @@ fn tend(mut s: Model, mut c: Crew, now: u64) -> Found needs { std.sys.Env, std.s
     if now >= c.look_at {
         c.look_at = now + 200_000_000
         let mark = stamp(s.root)
-        if mark != c.stamp && s.hold is .None && !s.sliding {
+        if mark != c.stamp && s.hold is .None && !s.sliding && !s.booth.live() {
             c.stamp = mark
             let p = load(s.root)?
             if p.revision != s.project.revision { s.take(move p) }
@@ -167,6 +172,17 @@ fn tend(mut s: Model, mut c: Crew, now: u64) -> Found needs { std.sys.Env, std.s
     if now >= c.footage_at && !c.helper.busy() {
         c.footage_at = now + 1_000_000_000
         if collect(mut s, mut c)? { found.changed = true }
+    }
+
+    // The studio runs the player while it records.
+    if s.booth.live() { return found }
+    // What was just recorded is written down, for captions and for cutting by reading.
+    if s.booth.unheard && s.fixing.is_empty() && !c.fixer.busy() {
+        s.booth.unheard = false
+        if std.sys.which("whisper-cli", .AllowScripts) is .Some(_) && whisper_model() is .Some(_) {
+            s.fixing = "Writing down what you said"
+            s.wants.push(.Fix { what: "listen", clips: [] })
+        }
     }
 
     if s.starting {

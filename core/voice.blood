@@ -377,7 +377,7 @@ pub fn land(root: str, name: str) -> (u64, str) needs { std.sys.Fs, std.sys.Proc
     let .Some((lead, len)) = spoken_part(levels, from, long) else {
         // Nothing to place, but the file stays.
         let _ = try std.sys.Fs.remove(slip_file(root, name))
-        fail Refused { why: "I could not hear you in that recording, so I left it off the video. Check that the right microphone is chosen and switched on, then try again." }
+        fail Refused { why: "I could not hear you in that recording, so I left it off the video. The file is still in the recordings folder. Check that the right microphone is chosen and switched on, then try again." }
     }
     let (level, clean, voice) = judge(levels).repair()
     let take = Take { spot: s.spot, from, len, level, clean, voice }
@@ -396,6 +396,10 @@ pub fn land(root: str, name: str) -> (u64, str) needs { std.sys.Fs, std.sys.Proc
     (id, told)
 }
 
+/// Frames of sound left out at the start of the guide: about as long as the program that plays it takes
+/// to begin, so it is heard with its picture.
+const LATE: i64 = 3
+
 /// The video's sound from frame `at` on, to listen to while recording: without the recorded voice,
 /// so nobody talks over themselves. Returns the file.
 pub fn guide_sound(root: str, at: i64) -> str needs { std.sys.Fs, std.sys.Process } fails { Refused } {
@@ -403,7 +407,7 @@ pub fn guide_sound(root: str, at: i64) -> str needs { std.sys.Fs, std.sys.Proces
     for t in mut e.tracks { if t.voice_over { t.muted = true } }
     let out = std.path.join(cache_dir(root), "guide.wav")
     if at >= e.length() { fail Refused { why: "Nothing is heard there." } }
-    let _ = run_tool(ffmpeg(root, ["-ss", decimal(seconds(at), 3), "-i", mix(root, e, false)?, "-c", "copy", out.clone()]), 100_000)?
+    let _ = run_tool(ffmpeg(root, ["-ss", decimal(seconds(at + LATE), 3), "-i", mix(root, e, false)?, "-c", "copy", out.clone()]), 100_000)?
     out
 }
 

@@ -89,6 +89,8 @@ pub fn transcribe(root: str, m: Media) -> Transcript needs { std.sys.Env, std.sy
     }
     let (words, marks) = parse_whisper(said)
     let heard = Transcript { words: place_words(words, marks, levels(root, m)?) }
+    // Footage where nobody talks is remembered as that, so it does not keep the rest from being heard.
+    if heard.words.is_empty() { write_file(words_file(root, m.id), std.json.encode<Transcript>(heard))?; return heard }
     save_transcript(root, m, heard.clone())?
     heard
 }

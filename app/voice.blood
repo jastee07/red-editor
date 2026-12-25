@@ -1,0 +1,653 @@
+/// Recording a voice in the window. `Booth` is what the person sees, `Studio` runs the microphone
+/// beside the window, and nothing here ever waits for a program.
+///
+/// How voice and picture are kept together: the microphone is already running during the countdown.
+/// Each look at it gives a time at which its file can have begun, at the latest: now, less the sound
+/// that has come in. The earliest of them is when it did begin. The first picture starts the
+/// player's clock, so the two clocks give the frame of the file that belongs to the first picture.
+namespace red
+
+@derive(Copy, Eq)
+pub enum Phase { Off, Opening, Counting { left: i64 }, Rolling, Saving }
+
+pub struct Booth {
+    open: bool = false
+    phase: Phase = .Off
+    mics: Vec<Mic> = []
+    /// Whether the list of microphones is in.
+    looked: bool = false
+    mic: str = ""
+    /// Play the video's sound while recording.
+    aloud: bool = false
+    /// How loud the microphone is now, in decibels, and whether anything was heard since it was opened.
+    level: f64 = -96.0
+    heard: bool = false
+    /// The microphone is open but sends no sound at all.
+    dead: bool = false
+    trouble: str = ""
+    go: bool = false
+    halt: bool = false
+    /// The place this is another try at, or 0.
+    spot: u64 = 0
+    from: i64 = 0
+    /// Frames recorded so far.
+    long: i64 = 0
+    /// The video has ended and the voice goes on.
+    past: bool = false
+    /// The clip of the newest recording.
+    clip: u64 = 0
+    unheard: bool = false
+}
+
+pub fn Booth.live(b: Booth) -> bool { b.phase != .Off }
+
+pub enum VoiceMsg { Open, Close, Look, Pick { mic: str }, Aloud, Record { spot: u64 }, Stop, Take { media: u64 }, Nudge { by: i64 }, Dip, Listen, Write }
+
+const COUNT: u64 = 3_000_000_000
+
+/// Handles a click in the voice panel.
+pub fn voice_update(mut s: Model, what: VoiceMsg) needs { std.sys.Fs } {
+    match what {
+        .Open => {
+            s.playing = false
+            s.starting = false
+            s.pen = false
+            s.booth.open = true
+            s.booth.looked = false
+            s.booth.trouble = ""
+            let chosen = s.selected
+            let own = if s.shown.find_clip(chosen) is .Some((ti, ci)) { s.shown.take_of(s.shown.tracks[ti].clips[ci].media) is .Some(_) } else { false }
+            s.booth.clip = if own { chosen } else { 0 }
+        }
+        .Close => if !s.booth.live() { s.booth.open = false }
+        .Look => { s.booth.looked = false; s.booth.trouble = "" }
+        .Pick { mic } => if !s.booth.live() { s.booth.mic = mic.clone(); s.booth.trouble = "" }
+        .Aloud => s.booth.aloud = !s.booth.aloud
+        .Record { spot } => {
+            if s.booth.live() { return }
+            if !s.busy.is_empty() { s.booth.trouble = "Your editor is changing the video. Wait until it is done, or press Stop."; return }
+            s.playing = false
+            s.starting = false
+            s.notice = ""
+            s.booth.open = true
+            s.booth.trouble = ""
+            s.booth.spot = spot
+            if spot != 0 && s.shown.spot_start(spot) is .Some(at) { s.at = at }
+            s.at = record_from(s)
+            s.booth.go = true
+        }
+        .Stop => s.booth.halt = true
+        .Take { media } => {
+            let k = s.shown.take_of(media)
+            s.act("Chose another take", [.UseTake { media }])
+            if k is .Some(t) {
+                if first_piece(s.shown, t.spot) is .Some(c) { s.choose(c.id); s.booth.clip = c.id; s.at = c.start }
+            }
+        }
+        .Nudge { by } => {
+            let .Some((ti, ci)) = s.shown.find_clip(s.booth.clip) else { return }
+            let to = std.num.max<i64>(s.shown.tracks[ti].clips[ci].start + by, 0)
+            s.act(if by < 0 { "Moved the voice earlier" } else { "Moved the voice later" }, [.Move { clip: s.booth.clip, start: seconds(to) }])
+        }
+        .Dip => {
+            let .Some(ti) = s.shown.tracks.find_index({ t => t.name == "Voice" && t.kind == .Audio }) else { return }
+            let on = s.shown.tracks[ti].voice_over
+            s.act(if on { "Kept the video's sound up" } else { "Lowered the video's sound under the voice" }, [.SetTrack { track: s.shown.tracks[ti].id, voice_over: .Some(!on) }])
+        }
+        .Listen => {
+            let .Some((ti, ci)) = s.shown.find_clip(s.booth.clip) else { return }
+            s.at = s.shown.tracks[ti].clips[ci].start
+            s.playing = false
+            s.starting = true
+        }
+        .Write => s.ask("Write lines for me to read over this video while I record my voice.")
+    }
+}
+
+/// Where a recording would begin now. From the very end it goes back to the start, as Play does.
+priv fn record_from(s: Model) -> i64 { if s.shown.length() > 0 && s.at >= s.shown.length() - 1 { 0 } else { s.at } }
+
+priv fn first_piece(e: Edit, spot: u64) -> Option<Clip> {
+    for t in e.tracks { for c in t.clips { if e.take_of(c.media) is .Some(k) && k.spot == spot { return .Some(c.clone()) } } }
+    .None
+}
+
+// ---- The microphone ----
+
+/// The microphone someone chose, kept for every project.
+@derive(std.Json)
+priv struct Liking { mic: str = "", aloud: bool = false }
+
+priv fn liking_file() -> str needs { std.sys.Env } { std.path.join(std.sys.Env.var("HOME") ?? "/tmp", ".red/voice.json") }
+
+pub struct Studio {
+    priv mic: Kid
+    priv pcm: std.bytes.Bytes
+    priv errors: std.bytes.Bytes
+    /// The microphone `mic` listens to.
+    priv open_mic: str
+    priv opened_at: u64
+    /// Samples that have come in, and the earliest time its first one can have been made.
+    priv samples: u64
+    priv began: u64
+    priv any: bool
+    priv lister: Kid
+    priv listed: std.bytes.Bytes
+    priv guide: Kid
+    priv guide_said: std.bytes.Bytes
+    priv guided: bool
+    priv lander: Kid
+    priv landed: std.bytes.Bytes
+    /// The recording being made, and what is known about where it goes.
+    priv name: str
+    priv slip: Slip
+    priv since: u64
+    priv rolled: u64
+    priv spoke_at: u64
+    priv lost: bool
+    /// Recordings a crash left behind, with their size at the last look.
+    priv found: Vec<(str, u64)>
+    priv check_at: u64
+    priv tried: Vec<str>
+    priv rescue: bool
+    priv liked: bool
+}
+
+pub fn Studio.new() -> Studio {
+    Studio {
+        mic: Kid.empty(), pcm: std.bytes.Bytes.new(), errors: std.bytes.Bytes.new(), open_mic: "", opened_at: 0, samples: 0, began: 0, any: false
+        lister: Kid.empty(), listed: std.bytes.Bytes.new(), guide: Kid.empty(), guide_said: std.bytes.Bytes.new(), guided: false
+        lander: Kid.empty(), landed: std.bytes.Bytes.new(), name: "", slip: Slip { file: "", at: 0, from: 0 }, since: 0, rolled: 0, spoke_at: 0, lost: false
+        found: [], check_at: 0, tried: [], rescue: false, liked: false
+    }
+}
+
+/// Stops everything. A recording that is under way is closed properly and found again next time.
+pub fn Studio.end(move t: Studio) needs { std.sys.Process } {
+    let Studio { mic, lister, guide, lander, rolled, .. } = move t
+    if rolled != 0 && mic.busy() { mic.tell("q"); mic.linger(700) }
+    mic.end()
+    lister.end()
+    guide.end()
+    lander.end()
+}
+
+/// One look at everything here. Says whether the window has to be drawn again, and gives the next
+/// picture while recording.
+pub fn Studio.tend(mut t: Studio, mut s: Model, mut p: Player, me: str) -> (bool, Option<Picture>)
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } fails { Refused } {
+    let changed = false
+    let picture: Option<Picture> = .None
+    let now = std.sys.Clock.now()
+    if t.rescue_old(mut s, me, now)? { changed = true }
+    if t.hear_lander(mut s)? { changed = true }
+    if !s.booth.open && !s.booth.live() {
+        if t.mic.busy() { t.mic.stop(); t.open_mic = "" }
+        return (changed, move picture)
+    }
+    if t.list_mics(mut s, me)? { changed = true }
+    if s.booth.go {
+        s.booth.go = false
+        changed = true
+        if !s.booth.mic.is_empty() && !t.lander.busy() { t.start(mut s, mut p, me, now)? }
+    }
+    // While nothing is recorded the microphone is only listened to, for the level.
+    if s.booth.phase is .Off && s.booth.looked && s.booth.trouble.is_empty() && !s.booth.mic.is_empty() && t.open_mic != s.booth.mic { t.open(mut s, "", now)? }
+    if t.hear_mic(mut s) { changed = true }
+    if s.booth.live() {
+        let halt = s.booth.halt
+        s.booth.halt = false
+        match s.booth.phase {
+            .Off => ()
+            .Opening => {
+                if halt { t.cancel(mut s, mut p); return (true, move picture) }
+                if t.guide.busy() && t.guide.hear(mut t.guide_said, 100_000) is .Finished { code } {
+                    let lines = take_lines(mut t.guide_said)
+                    if code == 0 && !lines.is_empty() { p.hear_beside(lines[lines.len() - 1]) }
+                }
+                if t.samples > 0 && !t.guide.busy() { s.booth.phase = .Counting { left: 3 }; t.since = now; changed = true }
+                picture = p.still_of(s.root, s.shown, s.version, s.at)?
+            }
+            .Counting { left } => {
+                if halt { t.cancel(mut s, mut p); return (true, move picture) }
+                let gone = now - t.since
+                if gone < COUNT {
+                    let n = 3 - (gone / 1_000_000_000).to_i64()
+                    if n != left { s.booth.phase = .Counting { left: n }; changed = true }
+                    picture = p.still_of(s.root, s.shown, s.version, s.at)?
+                } else {
+                    if s.shown.length() > s.at { if move p.advance(s.root, s.shown, now)? is .Some((_, new)) { picture = move new } }
+                    // With nothing to show, or a picture that will not come, the voice starts alone.
+                    let start = if p.began() != 0 { p.began() } else if s.shown.length() <= s.at || gone > COUNT + 3_000_000_000 { now } else { 0 }
+                    if start != 0 {
+                        t.rolled = start
+                        t.spoke_at = start
+                        t.slip = Slip { file: "${t.name}.wav", at: s.at, from: frame_of(start, t.began), spot: s.booth.spot }
+                        write_slip(s.root, t.name, t.slip)?
+                        s.booth.phase = .Rolling
+                        s.booth.from = s.at
+                        s.booth.long = 0
+                        s.booth.heard = false
+                        s.booth.past = s.shown.length() <= s.at
+                        changed = true
+                    }
+                }
+            }
+            .Rolling => {
+                let long = frame_of(now, t.rolled)
+                if long / 3 != s.booth.long / 3 { changed = true }
+                s.booth.long = long
+                if s.booth.level > -45.0 { t.spoke_at = now }
+                if !s.booth.past {
+                    match p.advance(s.root, s.shown, now)? {
+                        .None => {
+                            s.booth.past = true
+                            s.at = std.num.max<i64>(s.shown.length() - 1, 0)
+                            t.spoke_at = std.num.max<u64>(t.spoke_at, now)
+                            p.pause()
+                            changed = true
+                        }
+                        .Some((at, new)) => {
+                            if at != s.at { s.at = at; changed = true }
+                            picture = move new
+                        }
+                    }
+                }
+                // Someone who has said the last word and leaves it at that is done.
+                let over = s.booth.past && s.shown.length() > 0 && now - t.spoke_at > 4_000_000_000
+                if halt || over || !t.mic.busy() {
+                    t.slip.long = std.num.max<i64>(frame_of(now, t.began) - t.slip.from, 1)
+                    write_slip(s.root, t.name, t.slip)?
+                    t.mic.tell("q")
+                    p.pause()
+                    p.forget_mix()
+                    t.since = now
+                    s.booth.phase = .Saving
+                    changed = true
+                }
+            }
+            .Saving => {
+                if t.mic.busy() && now - t.since > 4_000_000_000 { t.mic.stop() }
+                if !t.mic.busy() && !t.lander.busy() && t.rolled != 0 {
+                    t.rolled = 0
+                    t.open_mic = ""
+                    t.place(s.root, me, t.name.clone())?
+                }
+            }
+        }
+    }
+    (changed, move picture)
+}
+
+priv fn frame_of(at: u64, zero: u64) -> i64 { if at <= zero { 0 } else { ((at - zero) * FPS.to_u64() + 500_000_000) / 1_000_000_000 }.to_i64() }
+
+/// Opens the microphone. With `name` it is recorded, else only listened to.
+priv fn Studio.open(mut t: Studio, mut s: Model, name: str, now: u64) needs { std.sys.Process } fails { Refused } {
+    t.pcm.clear()
+    t.errors.clear()
+    t.samples = 0
+    t.began = std.u64.MAX
+    t.any = false
+    t.lost = false
+    t.opened_at = now
+    t.open_mic = s.booth.mic.clone()
+    s.booth.level = -96.0
+    s.booth.heard = false
+    s.booth.dead = false
+    t.mic.start_open(listen_command(s.root, s.booth.mic, name))?
+}
+
+priv fn Studio.start(mut t: Studio, mut s: Model, mut p: Player, me: str, now: u64) needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { Refused } {
+    t.name = next_recording(s.root)?
+    s.booth.halt = false
+    s.booth.past = false
+    s.booth.long = 0
+    t.open(mut s, t.name.clone(), now)?
+    if s.shown.length() > s.at { p.play_beside(s.root, s.shown, s.at)? } else { p.pause() }
+    t.guide.stop()
+    t.guide_said.clear()
+    if s.booth.aloud && s.shown.length() > s.at {
+        let cmd = std.sys.command(me)
+        cmd.args = ["mix", s.root.clone(), "${s.at}"]
+        t.guide.start(cmd, "", false)?
+    }
+    s.booth.phase = .Opening
+    t.keep_liking(s)
+}
+
+priv fn Studio.keep_liking(t: Studio, s: Model) needs { std.sys.Env, std.sys.Fs } {
+    let _ = t.liked
+    let name = if s.booth.mics.find_index({ m => m.id == s.booth.mic }) is .Some(i) { s.booth.mics[i].name.clone() } else { "" }
+    let _ = try std.sys.Fs.make_dir_all(std.path.join(std.sys.Env.var("HOME") ?? "/tmp", ".red"))
+    let _ = try write_file(liking_file(), std.json.encode<Liking>(Liking { mic: name, aloud: s.booth.aloud }))
+}
+
+/// Stops before anything was said. The file holds only the countdown, so it goes.
+priv fn Studio.cancel(mut t: Studio, mut s: Model, mut p: Player) needs { std.sys.Fs, std.sys.Process } {
+    t.mic.stop()
+    t.guide.stop()
+    t.open_mic = ""
+    p.pause()
+    p.forget_mix()
+    let _ = try std.sys.Fs.remove(std.path.join(recordings_dir(s.root), "${t.name}.wav"))
+    s.booth.phase = .Off
+}
+
+/// Takes in the sound that has come from the microphone, for the level and the clock.
+priv fn Studio.hear_mic(mut t: Studio, mut s: Model) -> bool needs { std.sys.Clock, std.sys.Process } {
+    if !t.mic.busy() { return false }
+    let before = t.pcm.len()
+    t.mic.grumbles(mut t.errors)
+    let heard = t.mic.hear(mut t.pcm, 1_000_000)
+    // The clock is read after the sound, so waiting here can never make the start seem earlier.
+    let now = std.sys.Clock.now()
+    let new = (t.pcm.len() - std.num.min<u64>(before, t.pcm.len())) / 2
+    let changed = false
+    if new > 0 {
+        t.samples += new
+        let long = t.samples * 1_000_000_000 / 12_000
+        if now > long { t.began = std.num.min<u64>(t.began, now - long) }
+    }
+    let whole = t.pcm.len() / 800 * 800
+    if whole > 0 {
+        let part = std.bytes.Bytes.new()
+        part.push_bytes(t.pcm.view_of()[0..whole])
+        let rest = std.bytes.Bytes.new()
+        rest.push_bytes(t.pcm.view_of()[whole..])
+        t.pcm = move rest
+        let top = -96.0
+        for l in levels_of(std.bytes.Bytes.into_vec(move part)) { top = std.f64.max(top, decibels(l)) }
+        if top > -95.0 { t.any = true }
+        if top > -50.0 { s.booth.heard = true }
+        // It jumps up and falls slowly, as a needle does.
+        s.booth.level = std.f64.max(top, s.booth.level - 3.0)
+        changed = true
+    }
+    // Two seconds without a single sample that is not zero is no quiet room.
+    let dead = t.samples > 24_000 && !t.any
+    if dead != s.booth.dead { s.booth.dead = dead; changed = true }
+    if heard is .Finished { .. } {
+        let said = std.bytes.to_str(t.errors.view_of()) ?? ""
+        match s.booth.phase {
+            // A recording that has begun is kept up to here; see `tend`.
+            .Rolling => { t.lost = true; return true }
+            .Saving => return true
+            _ => ()
+        }
+        s.booth.phase = .Off
+        s.booth.trouble = mic_trouble(said, std.os.target() is .MacOs)
+        t.open_mic = ""
+        changed = true
+    }
+    if t.samples == 0 && now - std.num.min<u64>(t.opened_at, now) > 8_000_000_000 && t.mic.busy() && !(s.booth.phase is .Saving) {
+        t.mic.stop()
+        t.open_mic = ""
+        s.booth.phase = .Off
+        s.booth.trouble = if std.os.target() is .MacOs { "The microphone is not answering. If your Mac asked to use it, press OK there, then press Look again here. If it did not ask: ${MAC_PERMISSION}" } else { "The microphone is not answering. Unplug it and plug it in again, then press Look again." }
+        changed = true
+    }
+    changed
+}
+
+priv fn Studio.list_mics(mut t: Studio, mut s: Model, me: str) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Refused } {
+    if s.booth.looked || s.booth.live() { return false }
+    if !t.lister.busy() {
+        t.listed.clear()
+        let cmd = std.sys.command(me)
+        cmd.args = ["mics"]
+        t.lister.start(cmd, "", false)?
+        return true
+    }
+    if !(t.lister.hear(mut t.listed, 1_000_000) is .Finished { .. }) { return false }
+    s.booth.looked = true
+    s.booth.mics = []
+    for line in take_lines(mut t.listed) {
+        let at = line.find("\t") ?? continue
+        s.booth.mics.push(Mic { id: line[0..at].clone(), name: line[at + 1..].clone() })
+    }
+    if !t.liked {
+        t.liked = true
+        let l = try { read_file<Liking>(liking_file())? } catch { _ => Liking {} }
+        s.booth.aloud = l.aloud
+        if s.booth.mics.find_index({ m => m.name == l.mic }) is .Some(i) { s.booth.mic = s.booth.mics[i].id.clone() }
+    }
+    let chosen = s.booth.mic.clone()
+    if s.booth.mics.find_index({ m => m.id == chosen }) is .None { s.booth.mic = if s.booth.mics.is_empty() { "" } else { s.booth.mics[0].id.clone() } }
+    // A microphone that was plugged in again has to be opened again.
+    t.mic.stop()
+    t.open_mic = ""
+    if s.booth.mics.is_empty() { s.booth.trouble = "I found no microphone. Plug one in, then press Look again." }
+    true
+}
+
+/// Has Red put recording `name` on the timeline, in a program of its own.
+priv fn Studio.place(mut t: Studio, root: str, me: str, name: str) needs { std.sys.Process } fails { Refused } {
+    let cmd = std.sys.command(me)
+    cmd.args = ["take", root.clone(), name.clone()]
+    t.landed.clear()
+    t.lander.start(cmd, "", true)?
+}
+
+priv fn Studio.hear_lander(mut t: Studio, mut s: Model) -> bool needs { std.sys.Fs, std.sys.Process } fails { Refused } {
+    if !t.lander.busy() { return false }
+    let .Finished { code } = t.lander.hear(mut t.landed, 1_000_000) else { return false }
+    t.landed.push_bytes(std.bytes.of_str("\n"))
+    let told = ""
+    let clip: u64 = 0
+    for line in take_lines(mut t.landed) {
+        if code != 0 { if line.starts_with("red: ") { told = line[5..].clone() }; continue }
+        let at = line.find("\t") ?? continue
+        clip = std.num.parse_u64(line[0..at]) ?? 0
+        told = line[at + 1..].clone()
+    }
+    let saved = t.rescue
+    t.rescue = false
+    if !saved { s.booth.phase = .Off }
+    if clip == 0 {
+        if saved { s.notice = told.clone() } else {
+            s.booth.trouble = if told.is_empty() { "The recording could not be put in the video. It is safe in the recordings folder." } else { told.clone() }
+            s.at = s.booth.from
+        }
+        return true
+    }
+    s.take(load(s.root)?)
+    s.booth.unheard = true
+    if saved {
+        s.notice = "Red closed while you were recording. Your voice is safe, and back in the video where you started."
+        return true
+    }
+    if t.lost { told = "The microphone stopped by itself. What you said until then is saved." }
+    t.lost = false
+    s.choose(clip)
+    s.booth.clip = clip
+    s.booth.trouble = told.clone()
+    s.at = s.booth.from
+    true
+}
+
+/// Finds recordings that never reached the timeline because Red closed or crashed, and places them.
+priv fn Studio.rescue_old(mut t: Studio, mut s: Model, me: str, now: u64) -> bool needs { std.sys.Fs, std.sys.Process } fails { Refused } {
+    if s.booth.live() || t.lander.busy() || now < t.check_at || s.hold is .Some(_) || s.sliding { return false }
+    t.check_at = now + 1_500_000_000
+    let all = left_over(s.root)
+    let before = std.mem.replace<Vec<(str, u64)>>(mut t.found, all.clone())
+    for (name, size) in all {
+        // One that still grows is being made, by another window.
+        if t.tried.contains(name) || before.find_index({ o => o.0 == name && o.1 == size }) is .None { continue }
+        t.tried.push(name.clone())
+        t.rescue = true
+        t.place(s.root, me, name)?
+        return true
+    }
+    false
+}
+
+// ---- Drawing ----
+
+/// Height of the strip with the line to read.
+pub const PROMPT: f64 = 92.0
+
+pub fn voice_button(s: Model, mut v: ui.View<Msg>) {
+    match s.booth.phase {
+        .Off => press(mut v, "voice", "Record voice", if s.booth.open { .Quiet } else { .Plain }, .Voice { what: if s.booth.open { .Close } else { .Open } })
+        .Saving => faded(mut v, "voice-off", "Saving")
+        .Rolling => press(mut v, "voice", "Stop recording", .On, .Voice { what: .Stop })
+        _ => press(mut v, "voice", "Cancel", .Plain, .Voice { what: .Stop })
+    }
+}
+
+/// The big number over the picture.
+pub fn countdown(s: Model, mut v: ui.View<Msg>) {
+    let text = match s.booth.phase { .Opening => "Getting ready", .Counting { left } => "${left}", _ => return }
+    let shade = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x000000, 0.45)) })
+    v.col("count", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: shade }) { mut v =>
+        v.text("n", text, words(mut v, if s.booth.phase is .Opening { 22.0 } else { 120.0 }, ui.FACE_SEMIBOLD, ui.Color.from_rgb(0xFFFFFF, 1.0)))
+    }
+}
+
+/// The line to read now and the one after it, under the picture.
+pub fn prompter(s: Model, mut v: ui.View<Msg>) {
+    let st = v.style(ui.Style { pad: ui.Insets.xy(24.0, 8.0) })
+    v.col("prompt", ui.Box { w: .Fill, h: .Fixed(PROMPT.to_f32()), gap: 6.0, align: .Center, justify: .Center, style: st }) { mut v =>
+        let .Some(i) = cue_at(s.shown.cues, s.at) else {
+            v.text("none", "No more lines to read", words(mut v, 14.0, ui.FACE_REGULAR, c_soft()))
+            return
+        }
+        if s.booth.past { v.text("none", "That was the last line", words(mut v, 14.0, ui.FACE_REGULAR, c_soft())); return }
+        let q = s.shown.cues[i]
+        let on = q.start <= s.at
+        // Shown early, but grey until it is time to say it.
+        v.text("now", q.text, words(mut v, if q.text.len > 90 { 18.0 } else { 23.0 }, ui.FACE_SEMIBOLD, if on { c_ink() } else { c_soft() }))
+        let left = seconds(q.start - s.at)
+        let next = if !on { "in ${std.f64.ceil(left).to_i64()}" } else if i + 1 < s.shown.cues.len() { "Next: ${short(s.shown.cues[i + 1].text, 80)}" } else { "This is the last line" }
+        v.text("next", next, words(mut v, 13.0, ui.FACE_REGULAR, c_soft()))
+    }
+}
+
+const BAR: f64 = 218.0
+
+pub fn voice_panel(s: Model, mut v: ui.View<Msg>) {
+    let st = v.style(ui.Style { bg: .Some(c_panel()), pad: ui.Insets.xy(14.0, 10.0) })
+    v.scroll("booth", ui.Box { w: .Fixed(PANEL.to_f32()), h: .Fill, gap: 8.0, style: st }) { mut v =>
+        let b = s.booth
+        let body = words(mut v, 12.5, ui.FACE_REGULAR, c_soft())
+        v.row("head", ui.Box { h: .Fixed(30.0), align: .Center }) { mut v =>
+            v.text("name", "Your voice", words(mut v, 13.0, ui.FACE_SEMIBOLD, c_ink()))
+            v.space()
+            if !b.live() { press(mut v, "close", "Close", .Quiet, .Voice { what: .Close }) }
+        }
+        if !b.trouble.is_empty() {
+            let box = v.style(ui.Style { bg: .Some(c_raised()), radius: 6.0, pad: ui.Insets.xy(10.0, 8.0) })
+            v.col("trouble", ui.Box { w: .Fill, style: box }) { mut v => v.text("t", b.trouble, words(mut v, 12.5, ui.FACE_REGULAR, c_words())) }
+        }
+        if !b.looked && !b.live() { v.text("looking", "Looking for your microphone", body); return }
+        if b.mic.is_empty() { press(mut v, "again", "Look again", .Plain, .Voice { what: .Look }); return }
+        meter(s, mut v)
+        match b.phase {
+            .Rolling => {
+                v.text("rec", "Recording ${clock(b.long)}", words(mut v, 17.0, ui.FACE_SEMIBOLD, c_grease()))
+                v.text("how", if b.past { "The video has ended. Finish your sentence, then stop." } else { "Press Stop recording or Space when you are done." }, body)
+                press(mut v, "stop", "Stop recording", .On, .Voice { what: .Stop })
+                return
+            }
+            .Saving => { v.text("saving", "Saving your voice", body); return }
+            .Opening | .Counting { .. } => {
+                v.text("ready", "Recording starts after the countdown.", body)
+                press(mut v, "cancel", "Cancel", .Plain, .Voice { what: .Stop })
+                return
+            }
+            .Off => ()
+        }
+        if !b.trouble.is_empty() && b.clip == 0 { press(mut v, "again", "Look again", .Plain, .Voice { what: .Look }) }
+        let mine = if s.shown.find_clip(b.clip) is .Some((ti, ci)) { s.shown.tracks[ti].clips[ci].clone() } else { Clip { id: 0, start: 0, len: 1 } }
+        if s.shown.take_of(mine.media) is .Some(k) {
+            v.row("mine", ui.Box { gap: 6.0 }) { mut v =>
+                press(mut v, "listen", if s.starting { "Getting ready" } else { "Listen" }, .Main, if s.playing || s.starting { .Play } else { .Voice { what: .Listen } })
+                press(mut v, "retake", "Record again", .Plain, .Voice { what: .Record { spot: k.spot } })
+            }
+            takes(s, mine, k.spot, mut v)
+            v.row("nudge", ui.Box { gap: 4.0, align: .Center }) { mut v =>
+                v.text("t", "Move it", body)
+                press(mut v, "sooner", "Earlier", .Plain, .Voice { what: .Nudge { by: -2 } })
+                press(mut v, "later", "Later", .Plain, .Voice { what: .Nudge { by: 2 } })
+            }
+        }
+        let from = record_from(s)
+        press(mut v, "record", "Record from ${clock(from)}", if mine.id == 0 { .Main } else { .Plain }, .Voice { what: .Record { spot: 0 } })
+        if b.dead {
+            let why = if std.os.target() is .MacOs { MAC_PERMISSION.clone() } else { "It may be switched off or muted, or the wrong microphone is chosen." }
+            v.text("dead", why, words(mut v, 12.5, ui.FACE_REGULAR, c_words()))
+        }
+        if b.mics.len() > 1 {
+            v.text("which", "Microphone", words(mut v, 13.0, ui.FACE_SEMIBOLD, c_soft()))
+            for i in 0..b.mics.len() { press(mut v, "mic${i}", short(b.mics[i].name, 28), if b.mics[i].id == b.mic { .Plain } else { .Quiet }, .Voice { what: .Pick { mic: b.mics[i].id.clone() } }) }
+        } else { v.text("which", short(b.mics[0].name, 30), body) }
+        v.text("sound", "While you record", words(mut v, 13.0, ui.FACE_SEMIBOLD, c_soft()))
+        press(mut v, "aloud", if b.aloud { "Video sound: on" } else { "Video sound: off" }, .Plain, .Voice { what: .Aloud })
+        v.text("why", if b.aloud { "Wear headphones, or the video's sound gets into your recording." } else { "The video plays without sound. Turn it on if you wear headphones." }, body)
+        if s.shown.tracks.find_index({ t => t.name == "Voice" && t.kind == .Audio }) is .Some(ti) {
+            v.text("under", "Under your voice", words(mut v, 13.0, ui.FACE_SEMIBOLD, c_soft()))
+            press(mut v, "dip", if s.shown.tracks[ti].voice_over { "Video sound: lower" } else { "Video sound: as it is" }, .Plain, .Voice { what: .Dip })
+        }
+        if !s.fixing.is_empty() {
+            v.row("fixing", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                ui.kit.spinner(mut v, "spin", 14.0, c_soft())
+                v.text("doing", s.fixing, body)
+            }
+        }
+        v.text("lines", "Lines to read", words(mut v, 13.0, ui.FACE_SEMIBOLD, c_soft()))
+        if s.shown.cues.is_empty() {
+            v.text("nolines", "Your editor can write what to say, timed to the video.", body)
+            if s.busy.is_empty() && s.shown.length() > 0 { press(mut v, "write", "Write lines for me", .Plain, .Voice { what: .Write }) }
+        }
+        for i in 0..s.shown.cues.len() {
+            let q = s.shown.cues[i]
+            let line = v.style(ui.Style { radius: 6.0, pad: ui.Insets.xy(6.0, 4.0), hover_bg: .Some(c_raised()) })
+            v.col("q${i}", ui.Box { w: .Fill, style: line }) { mut v =>
+                v.text("at", clock(q.start), words(mut v, 11.5, ui.FACE_MEDIUM, c_soft()))
+                v.text("t", q.text, words(mut v, 13.0, ui.FACE_REGULAR, c_ink()))
+            }
+            v.on_click(.Seek { at: q.start })
+        }
+    }
+}
+
+/// How loud the microphone is, and what to do when it is too quiet or too loud.
+priv fn meter(s: Model, mut v: ui.View<Msg>) {
+    let b = s.booth
+    let part = std.f64.clamp((b.level + 60.0) / 60.0, 0.0, 1.0)
+    let loud = b.level > -3.0
+    v.stack("meter", ui.Box { w: .Fixed(BAR.to_f32()), h: .Fixed(10.0) }) { mut v =>
+        v.rect("all", ui.Box { w: .Fixed(BAR.to_f32()), h: .Fixed(10.0), style: v.style(ui.Style { bg: .Some(c_lit()), radius: 5.0 }) })
+        if part > 0.03 { v.rect("now", ui.Box { w: .Fixed((BAR * part).to_f32()), h: .Fixed(10.0), style: v.style(ui.Style { bg: .Some(if loud { c_grease() } else { c_sound() }), radius: 5.0 }) }) }
+    }
+    let waited = !(b.phase is .Rolling) || b.long > FPS * 3
+    let hint = if b.dead { "No sound from this microphone." } else if loud { "Too loud. Move back a little." }
+        else if !b.heard && waited { if b.phase is .Rolling { "I can't hear you. Speak up, or stop and check the microphone." } else { "Say something: the bar should move." } }
+        else { "I can hear you." }
+    let ink = if b.dead || loud || (!b.heard && b.phase is .Rolling && waited) { c_words() } else { c_soft() }
+    // Always as high, so the buttons under it never move away from the pointer.
+    v.col("hint", ui.Box { w: .Fill, h: .Fixed(34.0) }) { mut v => v.text("t", hint, words(mut v, 12.5, ui.FACE_REGULAR, ink)) }
+}
+
+/// The recordings of one place, to pick from.
+priv fn takes(s: Model, c: Clip, spot: u64, mut v: ui.View<Msg>) {
+    let all = s.shown.takes(spot)
+    if all.len() < 2 { return }
+    let row: u64 = 0
+    while row * 3 < all.len() {
+        v.row("takes${row}", ui.Box { gap: 4.0 }) { mut v =>
+            for i in row * 3..std.num.min<u64>(row * 3 + 3, all.len()) {
+                press(mut v, "take${i}", "Take ${i + 1}", if all[i] == c.media { .Main } else { .Plain }, .Voice { what: .Take { media: all[i] } })
+            }
+        }
+        row += 1
+    }
+}
+
+/// The takes of a selected voice clip, in the panel for the clip.
+pub fn take_row(s: Model, c: Clip, mut v: ui.View<Msg>) {
+    let .Some(k) = s.shown.take_of(c.media) else { return }
+    press(mut v, "retake", "Record again", .Plain, .Voice { what: .Record { spot: k.spot } })
+    takes(s, c, k.spot, mut v)
+}

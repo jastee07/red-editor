@@ -91,6 +91,7 @@ pub fn clip_panel(s: Model, c: Clip, kind: TrackKind, mut v: ui.View<Msg>) {
             }
         }
         let idle = s.fixing.is_empty()
+        take_row(s, c, mut v)
         if kind == .Text {
             let field = v.style(ui.Style {
                 bg: .Some(c_room()), hover_bg: .Some(c_room()), pressed_bg: .Some(c_room()), border: .Some(c_lit()), border_w: 1.0

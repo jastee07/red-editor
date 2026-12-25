@@ -5,10 +5,12 @@
 /// My video/
 ///   footage/            files dropped here join the project
 ///   exports/            finished videos
+///   recordings/         the person's recorded voice, every take
 ///   .red/project.json   the edit and its undo steps
 ///   .red/talk.json      chat, comments and drawings
 ///   .red/history/       the edit after each step
 ///   .red/versions/      other versions of the video, such as a reel cut from it
+///   .red/voice/         where a recording goes, until it is on the timeline
 ///   .red/made/          steadied footage
 ///   .red/words/         transcripts, one per file
 ///   .red/cache/         everything that can be made again
