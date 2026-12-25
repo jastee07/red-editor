@@ -51,6 +51,7 @@ const COUNT: u64 = 3_000_000_000
 pub fn voice_update(mut s: Model, what: VoiceMsg) needs { std.sys.Fs } {
     match what {
         .Open => {
+            s.point.voice = .Off
             s.playing = false
             s.starting = false
             s.pen = false
@@ -69,6 +70,7 @@ pub fn voice_update(mut s: Model, what: VoiceMsg) needs { std.sys.Fs } {
         .Record { spot } => {
             if s.booth.live() { return }
             if !s.busy.is_empty() { s.booth.note = "Your editor is changing the video. Wait until it is done, or press Stop."; return }
+            s.point.voice = .Off
             s.playing = false
             s.starting = false
             s.notice = ""
@@ -120,9 +122,16 @@ priv fn first_piece(e: Edit, spot: u64) -> Option<Clip> {
 
 /// The microphone someone chose, kept for every project.
 @derive(std.Json)
-priv struct Liking { mic: str = "", aloud: bool = false }
+priv struct Liking { mic: str = "", id: str = "", aloud: bool = false }
 
 priv fn liking_file() -> str needs { std.sys.Env } { std.path.join(std.sys.Env.var("HOME") ?? "/tmp", ".red/voice.json") }
+
+/// The microphone someone chose for their voice, for ffmpeg, or "" for the usual one. On a Mac the
+/// numbers of microphones change as they come and go, so there it goes by name.
+pub fn chosen_mic() -> str needs { std.sys.Env, std.sys.Fs } {
+    let l = try { read_file<Liking>(liking_file())? } catch { _ => Liking {} }
+    if std.os.target() is .MacOs { if l.mic.is_empty() { "" } else { "avfoundation :${l.mic}" } } else { l.id.clone() }
+}
 
 pub struct Studio {
     priv mic: Kid
@@ -326,7 +335,7 @@ priv fn Studio.start(mut t: Studio, mut s: Model, mut p: Player, me: str, now: u
 priv fn keep_liking(s: Model) needs { std.sys.Env, std.sys.Fs } {
     let name = if s.booth.mics.find_index({ m => m.id == s.booth.mic }) is .Some(i) { s.booth.mics[i].name.clone() } else { "" }
     let _ = try std.sys.Fs.make_dir_all(std.path.join(std.sys.Env.var("HOME") ?? "/tmp", ".red"))
-    let _ = try write_file(liking_file(), std.json.encode<Liking>(Liking { mic: name, aloud: s.booth.aloud }))
+    let _ = try write_file(liking_file(), std.json.encode<Liking>(Liking { mic: name, id: s.booth.mic.clone(), aloud: s.booth.aloud }))
 }
 
 /// Stops before anything was said. The file holds only the countdown, so it goes.

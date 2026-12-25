@@ -17,19 +17,21 @@ pub fn cannot_hear() -> Option<str> needs { std.sys.Env, std.sys.Fs, std.sys.Pro
     .Some("Red cannot listen yet: the file it recognises speech with is missing. Type what you want instead. `red doctor` in a terminal says how to get it.")
 }
 
-/// The program that writes what the usual microphone hears to its output, as raw samples.
-pub fn request_recorder() -> std.sys.Command needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+/// The program that writes what a microphone hears to its output, as raw samples. `mic` is one of
+/// [[red.microphones]], or "" for the usual one.
+pub fn request_recorder(mic: str) -> std.sys.Command needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
     let rate = "${HEARING_RATE}"
     let long = "${LONGEST_REQUEST}"
     let mac = std.os.target() is .MacOs
-    if !mac && std.sys.which("arecord", .AllowScripts) is .Some(_) {
+    if mic.is_empty() && !mac && std.sys.which("arecord", .AllowScripts) is .Some(_) {
         let cmd = std.sys.command("arecord")
         cmd.args = ["-q", "-t", "raw", "-f", "S16_LE", "-r", rate, "-c", "1", "-d", long]
         return cmd
     }
     let cmd = std.sys.command("ffmpeg")
     cmd.args = ["-hide_banner", "-nostdin", "-loglevel", "error"]
-    for a in if mac { ["-f", "avfoundation", "-i", ":default"] } else { ["-f", "pulse", "-i", "default"] } { cmd.args.push(a.clone()) }
+    let cut = mic.find(" ") ?? 0
+    for a in if cut > 0 { ["-f", mic[0..cut].clone(), "-i", mic[cut + 1..].clone()] } else if mac { ["-f", "avfoundation", "-i", ":default"] } else { ["-f", "pulse", "-i", "default"] } { cmd.args.push(a.clone()) }
     for a in ["-t", long, "-ar", rate, "-ac", "1", "-f", "s16le", "-flush_packets", "1", "pipe:1"] { cmd.args.push(a.clone()) }
     cmd
 }

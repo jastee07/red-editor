@@ -521,10 +521,19 @@ priv fn sound_words() -> Vec<Term> {
             what: "Someone talks over the pictures without being seen."
             when: "To explain what we see, or tell the story after filming."
             like: "A narrator."
-            ask: "Put my recording under these shots as a voice-over"
-            how: "`place` the recording on a sound track that is not music, turn the shots' own sound down, and cut the pictures to what is said"
+            ask: "Write lines for me to read here as a voice-over"
+            how: "`write_script` for the lines; then they press Record voice, and the recording lands on the track Voice by itself. A file they already have: `place` it on a sound track that is not music and `set_track` voice_over"
             also: ["narration", "narrator", "talk over it", "voice on top", "commentary"]
             misheard: ["voice over", "voiceover", "boys over"]
+        }
+        Term {
+            word: "Retake", topic: .Sound
+            what: "Another try at saying or filming the same thing."
+            when: "Record a few, then keep the best. Nobody gets it right the first time."
+            like: "Take 1 has a stumble, take 2 is clean."
+            ask: "Which of my retakes is best? Use that one"
+            how: "`look` lists the takes of each recording. Read each with `transcript`, put the best in with `use_take`, and say why. Takes that were filmed: compare the transcripts and `place` the best"
+            also: ["try", "another try", "attempt", "best version of what I said", "say it again", "take two"]
         }
     ]
 }
@@ -546,7 +555,7 @@ priv fn text_words() -> Vec<Term> {
             when: "When someone speaks for the first time, or to name a place."
             like: "\"Ana, baker\" in a dark box, low on the screen."
             ask: "Add a lower third with my name here"
-            how: "`text` with look label, 3 to 5 seconds. Use the name they gave; ask if you do not know it"
+            how: "`text` with look label, 3 to 5 seconds; it takes their style. Use the name they gave; ask if you do not know it"
             also: ["name tag", "name on screen", "who is talking", "label", "show my name", "name at the bottom"]
             misheard: ["lower 3rd", "lower bird", "lower thirst"]
         }
@@ -569,6 +578,25 @@ priv fn text_words() -> Vec<Term> {
             how: "in `vertical`, keep words between 12 and 78 percent of the height (`set` y) and off the right edge"
             also: ["text is covered", "behind the buttons", "text cut off", "safe area", "safe margins"]
             misheard: ["save zone", "say zone"]
+        }
+        Term {
+            word: "Watermark", topic: .Text
+            what: "Your logo, small and a little see-through, in a corner of the whole video."
+            when: "So people know a video is yours when it is shared."
+            like: "A small badge that stays in the corner while everything else changes."
+            ask: "Put my logo in the corner as a watermark"
+            how: "`my_style` with add_logo for every video, or the `logo` action of `edit` for this one. They can choose the picture in the Style tab"
+            also: ["logo", "bug", "badge in the corner", "channel logo", "my logo"]
+            misheard: ["water mark", "what a mark"]
+        }
+        Term {
+            word: "Branding", topic: .Text
+            what: "The same fonts, colours and logo in every video you make."
+            when: "From your second video on, so people recognise you."
+            like: "You know whose video it is before anyone speaks."
+            ask: "Make this look like my other videos, with my branding"
+            how: "`my_style`: `learn` takes it from the open video, `change` sets it, `use` puts it on the open video"
+            also: ["brand", "my style", "my look", "same look every time", "brand kit", "my fonts", "my colours"]
         }
         Term {
             word: "Animated text", topic: .Text

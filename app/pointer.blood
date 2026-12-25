@@ -99,6 +99,8 @@ pub fn Model.point_do(mut s: Model, what: PointDo) {
         .Speak => {
             s.playing = false
             s.starting = false
+            // One recorder at a time.
+            s.booth.open = false
             s.point.voice = match s.point.voice { .Off => .Begin, .Listening | .Begin => .Finish, _ => .Off }
         }
         .Idea { word } => if find_term(s.lesson.all, word) is .Some(i) { s.draft = s.lesson.all[i].ask.clone(); s.notice = "" }
@@ -272,7 +274,7 @@ pub fn words_used(s: Model, text: str, mut v: ui.View<Msg>) {
 /// A word inside a question: "a jump cut", "an L-cut", "ducking".
 pub fn named(word: str) -> str {
     let low = if word.len < 7 && word.contains("-") || word == "EQ" || word == "LUT" { word.clone() } else { std.text.lower(word) }
-    let one = ["Jump cut", "Hard cut", "J-cut", "Cutaway", "Match cut", "Crossfade", "Fade", "Dip to black", "Split", "Trim", "Ripple delete", "Wipe", "Punch in", "Slow zoom", "Pan", "Picture in picture", "Speed ramp", "Freeze frame", "Blurred background", "Tint", "Grade", "LUT", "Sound effect", "Voice-over", "Title", "Lower third", "Safe zone", "Hook", "Montage", "Cold open", "Call to action"]
+    let one = ["Jump cut", "Hard cut", "J-cut", "Cutaway", "Match cut", "Crossfade", "Fade", "Dip to black", "Split", "Trim", "Ripple delete", "Wipe", "Punch in", "Slow zoom", "Pan", "Picture in picture", "Speed ramp", "Freeze frame", "Blurred background", "Tint", "Grade", "LUT", "Sound effect", "Voice-over", "Retake", "Watermark", "Title", "Lower third", "Safe zone", "Hook", "Montage", "Cold open", "Call to action"]
     if word == "L-cut" || word == "Establishing shot" { "an ${low}" } else if one.find_index({ w => w == word }) is .Some(_) { "a ${low}" } else { low }
 }
 
@@ -287,9 +289,11 @@ pub struct Hearer {
     /// When listening began, and when to stop after Done was pressed: the last word is still on its way.
     since: u64
     until: u64
+    /// It listens to the microphone the person chose, which may have been unplugged since.
+    chosen: bool
 }
 
-pub fn Hearer.new() -> Hearer { Hearer { kid: Kid.empty(), pcm: std.bytes.Bytes.new(), writer: Kid.empty(), said: std.bytes.Bytes.new(), since: 0, until: 0 } }
+pub fn Hearer.new() -> Hearer { Hearer { kid: Kid.empty(), pcm: std.bytes.Bytes.new(), writer: Kid.empty(), said: std.bytes.Bytes.new(), since: 0, until: 0, chosen: false } }
 
 pub fn Hearer.end(move m: Hearer) needs { std.sys.Process } {
     let Hearer { kid, writer, .. } = move m
@@ -321,7 +325,9 @@ pub fn Hearer.tend(mut m: Hearer, mut s: Model, red: str, now: u64) -> bool need
             s.point.loud = 0
             s.notice = ""
             s.point.voice = .Listening
-            if (try m.kid.start(request_recorder(), "", false)) is .Err(_) { s.point.voice = .Off; s.notice = no_microphone() }
+            let mic = chosen_mic()
+            m.chosen = !mic.is_empty()
+            if (try m.kid.start(request_recorder(mic), "", false)) is .Err(_) { s.point.voice = .Off; s.notice = no_microphone() }
             return true
         }
         .Listening | .Finish => {
@@ -335,6 +341,12 @@ pub fn Hearer.tend(mut m: Hearer, mut s: Model, red: str, now: u64) -> bool need
             }
             if s.point.voice == .Finish && m.until == 0 { m.until = now + 250_000_000 }
             let mute = m.pcm.is_empty() && now > m.since + 4_000_000_000
+            if m.chosen && m.pcm.is_empty() && (ended || mute) && s.point.voice == .Listening {
+                m.chosen = false
+                m.since = now
+                m.kid.stop()
+                if (try m.kid.start(request_recorder(""), "", false)) is .Ok(_) { return true }
+            }
             if !ended && !mute && (m.until == 0 || now < m.until) { return m.pcm.len() > before }
             m.kid.stop()
             // Less than a third of a second is no request.

@@ -223,6 +223,8 @@ pub fn demo_words(word: str, t: i64) -> Option<Laid> {
         "Safe zone" => .Some(Laid { text: "Words here", look: .Caption })
         "Hook" => if t < 24 { .Some(Laid { text: "Never buy bread again", look: .Hook }) } else { .None }
         "Cold open" => if t >= 18 && t < 30 { .Some(Laid { text: "How it began", look: .Title }) } else { .None }
+        // The usual words first, then the person's own.
+        "Branding" => .Some(Laid { text: "Bread in ten minutes", look: if t < 24 { .Caption } else { .Hook } })
         "Call to action" => .Some(Laid { text: "Follow for part two", look: .Hook })
         _ => .None
     }
@@ -447,6 +449,25 @@ pub fn demo_frame(word: str, t: i64, r: Reel) -> Sheet {
             let start: i64 = if word == "Hook" { 24 } else { 18 }
             if t < start { s.lay(r, View { shot: 1, k: t, zoom: 125 }) } else if word == "Cold open" && t < 30 { s.box(0, 0, DEMO_W, DEMO_H, (0u8, 0u8, 0u8)) } else { s.lay(r, first) }
             on = if word == "Hook" { [p(0, 0, 24, MARK), p(0, 24, 48, a)] } else { [p(0, 0, 18, MARK), p(0, 18, 30, WORDS), p(0, 30, 48, a)] }
+        }
+        "Watermark" => {
+            s.lay(r, if t < 16 { first } else if t < 32 { second } else { View { shot: 2, k: t % DEMO_SHOT, zoom: 130 } })
+            // A round badge that stays while the shots change.
+            s.disc(290, 28, 17, INK)
+            s.disc(290, 28, 13, MARK)
+            s.box(284, 26, 13, 5, INK)
+            on = [p(0, 0, 16, a), p(0, 16, 32, b), p(0, 32, 48, c), p(1, 0, 48, WORDS)]
+        }
+        "Branding" => {
+            s.lay(r, first)
+            if t >= half { s.disc(290, 28, 17, INK); s.disc(290, 28, 13, MARK) }
+            on = [p(0, 0, 24, a), p(0, 24, 48, WORDS)]
+        }
+        "Retake" => {
+            // Two tries at the same line; the second one is kept.
+            let two = t >= half
+            s.lay(r, View { shot: 0, k: if two { t - half } else { t / 2 }, zoom: if two { 104 } else { 100 } })
+            on = [p(0, 0, 24, MARK), p(0, 24, 48, a), p(1, 0, 8, MARK), p(1, 12, 18, MARK), p(1, 24, 48, talk)]
         }
         "Pacing" => {
             // One long shot, then short ones.

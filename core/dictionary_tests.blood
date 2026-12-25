@@ -27,7 +27,7 @@ test "every entry is whole, short and named once" {
 }
 
 test "what the agent is told to use exists" {
-    let known = " detach_sound split trim cut remove set place text follow set_track clean voice like vertical from to dictionary "
+    let known = " detach_sound split trim cut remove set place text follow set_track clean voice like vertical from to dictionary logo use_take learn change use "
     let bad = ""
     for (name, _, _) in red.tool_list() { known.push("${name} ") }
     for t in red.dictionary() {
@@ -46,7 +46,7 @@ test "plain words find the right entry" {
         ("jump cut", "Jump cut"), ("skip the boring bit", "Jump cut"), ("jcut", "J-cut"), ("j cut", "J-cut"), ("broll", "B-roll"), ("b roll", "B-roll")
         ("too green", "Tint"), ("shaky", "Stabilise"), ("subtitles", "Captions"), ("dissolve", "Crossfade"), ("ken burns", "Slow zoom"), ("make it warmer", "Warmth")
         ("name on screen", "Lower third"), ("fan noise", "Noise reduction"), ("washed out", "Contrast"), ("ums", "Filler words"), ("be roll", "B-roll")
-        ("too dark", "Exposure"), ("black bars", "Blurred background"), ("music too loud", "Ducking"), ("zoom in slowly", "Slow zoom"), ("wipe", "Wipe")
+        ("too dark", "Exposure"), ("black bars", "Blurred background"), ("music too loud", "Ducking"), ("zoom in slowly", "Slow zoom"), ("wipe", "Wipe"), ("my logo", "Watermark"), ("same look every time", "Branding"), ("take two", "Retake"), ("narration", "Voice-over")
     ] {
         if best(question) != word { bad.push(" ${question}: ${best(question)}") }
     }

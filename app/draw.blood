@@ -49,8 +49,9 @@ priv fn side(s: Model, h: f32, mut v: ui.View<Msg>) {
             press(mut v, "footage", "Footage", if s.tab == 1 { .Plain } else { .Quiet }, .Tab { choice: 1 })
             press(mut v, "style", "Style", if s.tab == 3 { .Plain } else { .Quiet }, .Tab { choice: 3 })
             press(mut v, "words", "Words", if s.tab == WORDS_TAB { .Plain } else { .Quiet }, .Tab { choice: WORDS_TAB })
+            // Files that were dropped on the window are read while any tab is open.
             v.space()
-            if s.adding { v.text("adding", "Adding", words(mut v, 12.0, ui.FACE_REGULAR, c_soft())) } else { press(mut v, "add", "Add", if s.shown.media.is_empty() { .Main } else { .Plain }, .AddFiles) }
+            if s.adding { ui.kit.spinner(mut v, "adding", 14.0, c_soft()) }
         }
         if s.tab == WORDS_TAB { words_tab(s, mut v) } else if s.tab == 1 { footage(s, mut v) } else if s.tab == 2 || s.tab == 3 {
             if s.tab == 2 { script(s, mut v) } else { style_tab(s, mut v) }
@@ -108,7 +109,10 @@ priv fn welcome(s: Model, mut v: ui.View<Msg>) {
     if s.shown.media.is_empty() {
         v.text("w1", "Start with your footage", big)
         v.text("w2", "Add clips, photos and music, or drop them in the footage folder. Then say what you want to make, and your editor builds it.", body)
-        press(mut v, "folder", "Open the footage folder", .Plain, .ShowFootage)
+        v.row("begin", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            files_button(s, .Main, mut v)
+            press(mut v, "folder", "Open the footage folder", .Plain, .ShowFootage)
+        }
         return
     }
     v.text("w1", "What are we making?", big)
@@ -199,10 +203,14 @@ priv fn version_row(s: Model, mut v: ui.View<Msg>) {
     }
 }
 
+priv fn files_button(s: Model, weight: Weight, mut v: ui.View<Msg>) {
+    if s.adding { v.text("adding", "Adding your files", words(mut v, 13.0, ui.FACE_REGULAR, c_soft())) } else { press(mut v, "add", "Add files", weight, .AddFiles) }
+}
+
 priv fn footage(s: Model, mut v: ui.View<Msg>) {
     let list = v.style(ui.Style { pad: ui.Insets.xy(14.0, 8.0) })
     v.scroll("files", ui.Box { w: .Fill, h: .Fill, gap: 10.0, style: list }) { mut v =>
-        if s.shown.media.is_empty() { welcome(s, mut v) }
+        if s.shown.media.is_empty() { welcome(s, mut v) } else { files_button(s, .Plain, mut v) }
         for m in s.shown.media {
             // Footage Red made from other footage is not something to add.
             if m.of != 0 { continue }
