@@ -188,9 +188,12 @@ priv fn gap(levels: Vec<u8>, a: i64, b: i64, quiet: i64) -> (i64, i64) {
 @derive(Eq, Show)
 pub struct Spoken { pub text: str, pub from: i64, pub to: i64 }
 
-/// The words heard on the timeline, in order. `t` gives each file's transcript.
+/// The words heard on the timeline, in order. `t` gives each file's transcript. Under a recorded
+/// voice the footage is turned down, so what is said in it there does not count: two people's words
+/// would be mixed into one sentence.
 pub fn spoken(e: Edit, t: Map<u64, Transcript>) -> Vec<Spoken> {
     let out: Vec<Spoken> = []
+    let over = voiced(e)
     for track in e.tracks {
         if track.muted || track.music || track.kind == .Text { continue }
         for c in track.clips {
@@ -206,6 +209,8 @@ pub fn spoken(e: Edit, t: Map<u64, Transcript>) -> Vec<Spoken> {
                 if middle < first || middle >= last { continue }
                 let a = std.num.max<i64>(c.start + (from - first) * 100 / c.speed, c.start)
                 let b = std.num.min<i64>(c.start + (to - first) * 100 / c.speed, c.end())
+                let half = (a + b) / 2
+                if !track.voice_over && over.find_index({ o => half >= o.0 && half < o.1 }) is .Some(_) { continue }
                 out.push(Spoken { text: w.text.clone(), from: a, to: std.num.max<i64>(b, a + 1) })
             }
         }
@@ -315,6 +320,7 @@ pub fn Edit.tighten(mut e: Edit, quiet: Map<u64, Vec<(i64, i64)>>, keep: i64, al
 /// [[red.Edit.tighten]], in the stretch `only`.
 pub fn Edit.tighten_in(mut e: Edit, quiet: Map<u64, Vec<(i64, i64)>>, keep: i64, also: Vec<(i64, i64)>, only: Span) -> (u64, i64) {
     let holes = also.clone()
+    let over = voiced(e)
     let .Some(ti) = e.tracks.find_index({ t => t.kind == .Video }) else { return (0, 0) }
     for c in e.tracks[ti].clips {
         let .Some(found) = quiet.get_view(c.media) else { continue }
@@ -323,7 +329,14 @@ pub fn Edit.tighten_in(mut e: Edit, quiet: Map<u64, Vec<(i64, i64)>>, keep: i64,
             let from = if a <= c.src_in { c.start } else { c.start + (a - c.src_in) * 100 / c.speed + keep }
             let to = if b >= c.src_in + c.source_len(c.len) { c.end() } else { c.start + (b - c.src_in) * 100 / c.speed - keep }
             if from >= c.end() || to <= c.start || to - from < 3 { continue }
-            holes.push((from, to))
+            // Quiet footage under a recorded voice is not a pause: someone is talking over it.
+            let at = from
+            for (start, end) in over {
+                if end <= at || start >= to { continue }
+                if start - at >= 3 { holes.push((at, start)) }
+                at = std.num.max<i64>(at, end)
+            }
+            if to - at >= 3 { holes.push((at, to)) }
         }
     }
     holes.sort_by({ a, b => a.0.cmp(b.0) })

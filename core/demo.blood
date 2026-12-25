@@ -455,7 +455,7 @@ pub fn demo_frame(word: str, t: i64, r: Reel) -> Sheet {
             // A round badge that stays while the shots change.
             s.disc(290, 28, 17, INK)
             s.disc(290, 28, 13, MARK)
-            s.box(284, 26, 13, 5, INK)
+            s.disc(290, 28, 5, INK)
             on = [p(0, 0, 16, a), p(0, 16, 32, b), p(0, 32, 48, c), p(1, 0, 48, WORDS)]
         }
         "Branding" => {

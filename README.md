@@ -4,6 +4,8 @@ A video editor for people who don't edit. You talk to an agent, it does the cutt
 
 - **Talk.** Say what you want: "Make a first cut from my footage", "Take out the pauses and add captions".
 - **Comment.** Stop the video where something is off and pin a comment there. It stays with that moment when the edit changes. Collect a few, then send them together.
+- **Point and say.** Highlight part of the timeline and ask for a change there, typed or spoken: "Add a jump cut here". Only that part changes, and Red marks what did.
+- **Learn the words.** The Words tab explains jump cuts, colour terms and the rest in plain language, with moving examples and a sentence you can use.
 - **Draw.** Press Draw and mark the picture. The agent sees the frame with your marks on it.
 - **Edit yourself, if you like.** Drag clips and their edges, split, delete. Every change can be undone, yours and the agent's.
 - **Cut by reading.** The Script tab shows what is said. Strike out words and that part of the video goes. One button takes out the ums and long pauses.
@@ -48,12 +50,22 @@ You need Clang 16 or newer, ffmpeg, Claude Code, a Vulkan driver, and [wgpu-nati
 ./red "$HOME/Red/Bread reel"   # opens or starts another one
 ```
 
-1. Press **Add files**, or put files in the project's `footage` folder.
+1. Press **Add files** (later you find it in the **Footage** tab), or put files in the project's `footage` folder.
 2. Say what you are making, who it is for and how long it should be.
 3. Watch it. Comment and draw where you want changes, then send.
 4. Press **Export**. The finished video goes in the project's `exports` folder.
 
 Click the picture or the timeline first to use these keys: Space plays, the arrows step one frame (one second with Shift), S splits, D draws, Delete removes the selected clip, and Cmd+Z undoes.
+
+## Point and say
+
+1. Press **Highlight** and drag over the part you mean. A click highlights a whole clip.
+2. Type what you want, or press **Speak**, say it and press **Done**. Your words appear in the chat box, so you can put them right before you press Send.
+3. Red shows the first thing that changed and marks the rest on the timeline. One **Undo** takes the whole change back.
+
+Not sure what something is called? Press **Words for cuts** by the timeline, or open the **Words** tab and search the way you would say it: "too orange", "skip the boring bit", "name on screen". Each word has an example, often made from your own footage, and a request to try. When Red cannot do something, the entry says so and gives the closest thing.
+
+Speak needs the same speech recognition as captions. It uses the microphone you picked under Record voice.
 
 ## Your style
 
@@ -83,6 +95,7 @@ Recordings are in the project's `recordings` folder, and Red never deletes one. 
 
 ## Things to ask for
 
+- "Add a jump cut here" or "Punch in on this", with part of the timeline highlighted.
 - "Save this look as my style."
 - "Write lines for me to read over this video, and tell me when to record."
 - "Which of my takes is best? Use that one and cut the bit where I stumble."

@@ -195,3 +195,29 @@ test "footage with only wind in it has no talking, and a voice over a loud room 
     }
     assert red.no_talking(red.judge(wind)) && !red.no_talking(red.judge(talk))
 }
+
+test "where a recorded voice talks over someone, only the recorded words count" {
+    let e = film()
+    let c = record(mut e, 1, take(0, 60), 30, 0)
+    let t = Map.new<u64, red.Transcript>()
+    let (film_words, own) = (red.Transcript {}, red.Transcript {})
+    for (text, from) in [("First", 0.2f64), ("mix", 1.5f64), ("flour", 2.5f64), ("then", 4.0f64)] { film_words.words.push(red.Word { text: text.clone(), from, to: from + 0.3 }) }
+    for (text, from) in [("Best", 0.3f64), ("coffee", 1.2f64)] { own.words.push(red.Word { text: text.clone(), from, to: from + 0.3 }) }
+    t.insert(10, move film_words)
+    t.insert(c.media, move own)
+    let said = ""
+    for w in red.spoken(e, t) { said.push("${w.text} ") }
+    assert said == "First Best coffee then "
+}
+
+test "quiet footage under a recorded voice is not a pause" {
+    let e = film()
+    let c = record(mut e, 1, take(0, 100), 150, 0)
+    let quiet = Map.new<u64, Vec<(i64, i64)>>()
+    quiet.insert(10, [(120i64, 300i64)])
+    let (cuts, saved) = e.tighten(quiet, 5, [])
+    // Quiet from 125 to 295, with a voice from 150 to 250.
+    assert cuts == 2 && saved == 70
+    assert voice(e) == [(125, 225, c.media)]
+    assert e.fault() == .None
+}
