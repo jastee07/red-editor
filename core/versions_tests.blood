@@ -49,3 +49,58 @@ test "invalid, missing and damaged versions leave the project unchanged" {
         } catch { red.Refused { why } => { assert why == "" } }
     }
 }
+
+priv fn compared(a: red.CompareArgs) -> red.CutReport needs { std.sys.Fs } fails { red.Refused } {
+    let text = red.compare_versions("/v", a)?
+    try { std.json.decode<red.CutReport>(text)? } catch { std.json.Bad { .. } => fail red.Refused { why: "not a report: ${text}" } }
+}
+
+test "saved cuts compare with each other and the timeline without changing either" {
+    provide { std.sys.MemFs } {
+        try {
+            red.open_project("/v", .Youtube)?
+            let first = red.change("/v", .Editor, "Opening", { mut e => try e.apply(.Text { text: "Hello", start: 0.0, duration: 2.0 }) })?
+            let _ = red.save_version("/v", red.VersionArgs { name: "One", expected_revision: first.revision })?
+            let same = compared(red.CompareArgs { from: " One " })?
+            assert same.changes.is_empty() && same.total == 0 && same.revision == .Some(first.revision) && !same.format_changed
+            let p = red.change("/v", .You, "More", { mut e =>
+                e.format = .Vertical
+                for i in 0..60i64 {
+                    if (try e.apply(.Text { text: "Word ${i}", start: 2.0 + i.to_f64(), duration: 1.0 })) is .Err(bad) { return .Err(bad.clone()) }
+                }
+                .Ok(())
+            })?
+            let _ = red.save_version("/v", red.VersionArgs { name: "Two", expected_revision: p.revision })?
+            let now = compared(red.CompareArgs { from: "One" })?
+            assert now.total == 60 && now.changes.len() == 50 && now.format_changed && now.revision == .Some(p.revision)
+            assert now.from == red.CutSide { cut: .Some("One"), seconds: 2.0, format: .Youtube }
+            assert now.to == red.CutSide { seconds: 62.0, format: .Vertical }
+            let rest = compared(red.CompareArgs { from: "One", to: .Some("Two"), offset: 50 })?
+            assert rest.changes.len() == 10 && rest.changes[9].what == "Word 59" && rest.revision is .None
+            assert (try red.compare_versions("/v", red.CompareArgs { from: "Three" })) is .Err(_)
+            assert (try red.compare_versions("/v", red.CompareArgs { from: "One", to: .Some("") })) is .Err(_)
+            red.write_file("/v/.red/versions/${red.name_of("Two")}.json", "{")?
+            assert (try red.compare_versions("/v", red.CompareArgs { from: "One", to: .Some("Two") })) is .Err(bad) && bad.why.contains("damaged")
+            assert red.load("/v")? == p
+        } catch { red.Refused { why } => { assert why == "" } }
+    }
+}
+
+test "a cut saved by a newer Red is refused, and one from before the stamp still opens" {
+    provide { std.sys.MemFs } {
+        try {
+            red.open_project("/v", .Youtube)?
+            let p = red.change("/v", .Editor, "Opening", { mut e => try e.apply(.Text { text: "Hello", start: 0.0, duration: 2.0 }) })?
+            let _ = red.save_version("/v", red.VersionArgs { name: "One", expected_revision: p.revision })?
+            let path = "/v/.red/versions/${red.name_of("One")}.json"
+            let text = try { std.sys.Fs.read_text(path)? } catch { _ => "" }
+            assert text.starts_with("{\"schema\":1,")
+            red.write_file(path, text.replace("{\"schema\":1,", "{"))?
+            assert compared(red.CompareArgs { from: "One" })?.total == 0
+            red.write_file(path, text.replace("{\"schema\":1,", "{\"schema\":2,"))?
+            assert (try red.compare_versions("/v", red.CompareArgs { from: "One" })) is .Err(bad) && bad.why.contains("newer Red")
+            assert (try red.restore_version("/v", red.VersionArgs { name: "One", expected_revision: p.revision })) is .Err(old) && old.why.contains("newer Red")
+            assert red.load("/v")? == p
+        } catch { red.Refused { why } => { assert why == "" } }
+    }
+}

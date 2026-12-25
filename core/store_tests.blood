@@ -101,3 +101,305 @@ test "a stale agent cannot overwrite or undo a manual change" {
         } catch { red.Refused { why } => { assert why == "" } }
     }
 }
+
+/// The text on the timeline, which is all these tests change.
+priv fn words(e: red.Edit) -> str {
+    let out: Vec<str> = []
+    for t in e.tracks { for c in t.clips { out.push(c.text.clone()) } }
+    std.text.join(out, " ")
+}
+
+priv fn add(text: str) -> red.Project needs { std.sys.Fs } fails { red.Refused } {
+    let at = red.seconds(red.load("/v")?.edit.length())
+    red.change("/v", .You, "Added ${text}", { mut e => try e.apply(.Text { text: text.clone(), start: at, duration: 1.0 }) })?
+}
+
+priv fn raw(path: str) -> str needs { std.sys.Fs } { try { std.sys.Fs.read_text(path)? } catch { _ => "" } }
+
+const FILE: str = "/v/.red/project.json"
+
+/// Why `r` was refused, or "" when it was not.
+priv fn why<T>(r: Result<T, red.Refused>) -> str { match r { .Ok(_) => "", .Err(red.Refused { why }) => why.clone() } }
+
+/// Every step the project names can be reached, there and back, and it can be edited after that.
+priv fn whole() needs { std.sys.Fs } fails { red.Refused } {
+    let p = red.load("/v")?
+    while red.load("/v")?.can_undo() { let _ = red.travel("/v", true)? }
+    assert words(red.load("/v")?.edit) == ""
+    while red.load("/v")?.can_redo() { let _ = red.travel("/v", false)? }
+    while red.load("/v")?.at > p.at { let _ = red.travel("/v", true)? }
+    assert words(red.load("/v")?.edit) == words(p.edit)
+    let q = add("more")?
+    assert q.revision > p.revision && !q.can_redo() && words(q.edit) == "${words(p.edit)} more".trim()
+    let _ = red.travel("/v", true)?
+    assert words(red.load("/v")?.edit) == words(p.edit)
+}
+
+test "a project from before files had a schema keeps its history, and opening does not rewrite it" {
+    provide { std.sys.MemFs } {
+        try {
+            red.open_project("/v", .Youtube)?
+            let start = std.json.encode<red.Edit>(red.load("/v")?.edit)
+            let edit = std.json.encode<red.Edit>(add("One")?.edit)
+            let old = "{\"revision\":7,\"edit\":${edit},\"steps\":[{\"id\":1,\"who\":\"you\",\"what\":\"New video\"},{\"id\":2,\"who\":\"editor\",\"what\":\"Title\"}],\"at\":2,\"next_step\":3}"
+            red.write_file("/v/.red/history/1.json", start)?
+            red.write_file("/v/.red/history/2.json", edit)?
+            red.write_file(FILE, old)?
+            red.write_file("/v/.red/talk.json", r#"{"revision":1,"notes":[{"id":1,"who":"you","text":"hi"}],"next_id":2}"#)?
+            red.open_project("/v", .Youtube)?
+            let p = red.load("/v")?
+            assert p.revision == 7 && p.steps.len() == 2 && words(p.edit) == "One" && red.load_talk("/v")?.notes.len() == 1
+            assert raw(FILE) == old
+            // A change that comes to nothing does not rewrite it either.
+            let _ = red.change("/v", .You, "x", { mut _e => .Ok(()) })?
+            assert raw(FILE) == old
+            assert red.travel("/v", true)? == "Title" && raw(FILE).starts_with("{\"schema\":1,")
+            assert red.travel("/v", false)? == "Title"
+            whole()?
+        } catch { red.Refused { why } => { assert why == "" } }
+    }
+}
+
+test "files saved by a newer Red are refused and left as they are" {
+    provide { std.sys.MemFs } {
+        try {
+            red.open_project("/v", .Youtube)?
+            let _ = add("One")?
+            let good = raw(FILE)
+            // The second one has lost its end, and the third no longer means anything to this Red.
+            let newer = good.replace("{\"schema\":1,", "{\"schema\":2,\"mood\":\"blue\",")
+            for text in [newer.clone(), newer[0..newer.len / 2].clone(), r#"{"schema":2,"reels":[]}"#] {
+                red.write_file(FILE, text)?
+                assert why(try red.load("/v")).contains("newer Red")
+                assert why(try red.change("/v", .You, "x", { mut e => try e.apply(.Text { text: "x", start: 1.0, duration: 1.0 }) })).contains("newer Red")
+                assert why(try red.travel("/v", true)).contains("newer Red")
+                assert why(try red.recover("/v")).contains("newer Red")
+                red.open_project("/v", .Youtube)?
+                assert raw(FILE) == text && std.sys.Fs.list("/v/.red/history")?.len() == 2
+            }
+            // Nothing is left of the project file, but a step says who wrote it.
+            red.write_file(FILE, "")?
+            let step = raw("/v/.red/history/2.json").replace("{\"schema\":1,", "{\"schema\":2,")
+            red.write_file("/v/.red/history/2.json", step)?
+            assert why(try red.recover("/v")).contains("newer Red") && raw(FILE) == ""
+            red.write_file(FILE, good)?
+            let _ = red.travel("/v", true)?
+            let undone = raw(FILE)
+            assert why(try red.travel("/v", false)).contains("newer Red") && raw(FILE) == undone
+            let talk = r#"{"schema":2,"notes":[]}"#
+            red.write_file("/v/.red/talk.json", talk)?
+            assert why(try red.change_talk("/v", { mut t => t.session = "s"; .Ok(()) })).contains("newer Red")
+            assert raw("/v/.red/talk.json") == talk
+        } catch {
+            red.Refused { why } => { assert why == "" }
+            std.sys.IoError { .. } => { assert false }
+        }
+    }
+}
+
+test "stopping after any one write of a change leaves a project that opens, undoes and redoes" {
+    provide { std.sys.MemFs } {
+        try {
+            red.open_project("/v", .Youtube)?
+            let _ = add("One")?
+            let _ = add("Two")?
+            let _ = red.travel("/v", true)?
+            let before = raw(FILE)
+            let undone = raw("/v/.red/history/3.json")
+            let _ = add("Three")?
+            let after = raw(FILE)
+            assert !red.there("/v/.red/history/3.json")
+            let new = raw("/v/.red/history/4.json")
+
+            // The new step is written, the project is not: as if the change was never made.
+            red.write_file("/v/.red/history/3.json", undone)?
+            red.write_file(FILE, before)?
+            assert words(red.load("/v")?.edit) == "One"
+            assert red.travel("/v", false)? == "Added Two" && red.travel("/v", true)? == "Added Two"
+            whole()?
+
+            // The project is written, the undone step is not deleted yet.
+            red.write_file("/v/.red/history/3.json", undone)?
+            red.write_file("/v/.red/history/4.json", new)?
+            red.write_file(FILE, after)?
+            // A half-written file from write_durable, which is never read.
+            red.write_file("/v/.red/.project.json.blood-tmp-1-1", "{")?
+            assert words(red.load("/v")?.edit) == "One Three" && !red.load("/v")?.can_redo()
+            whole()?
+        } catch { red.Refused { why } => { assert why == "" } }
+    }
+}
+
+test "a damaged project is rebuilt from its steps, and only when asked" {
+    provide { std.sys.MemFs } {
+        try {
+            red.open_project("/v", .Youtube)?
+            let _ = add("One")?
+            let p = add("Two")?
+            for _ in 0..3 { let _ = red.travel("/v", true)?; let _ = red.travel("/v", false)? }
+            let was = red.load("/v")?
+            assert was.revision == p.revision + 6
+            assert why(try red.recover("/v")).contains("nothing to recover")
+
+            let good = raw(FILE)
+            let cut = good[0..good.len - 60].clone()
+            red.write_file(FILE, cut)?
+            assert why(try red.load("/v")).contains("red recover \"/v\"")
+            assert (try add("x")) is .Err(_) && raw(FILE) == cut
+            let said = red.recover("/v")?
+            assert said.contains("Added Two") && said.contains("project.damaged-1.json")
+            assert raw("/v/.red/project.damaged-1.json") == cut
+            let back = red.load("/v")?
+            assert back.edit == was.edit && back.steps == was.steps && back.at == was.at
+            assert back.revision == was.revision + 1 && back.next_step >= was.next_step
+            assert (try red.change_at("/v", .Some(was.revision), .Editor, "x", { mut _e => .Ok(()) })) is .Err(_)
+            whole()?
+
+            // With nothing left of it the revision is not known, but still has to pass the old one.
+            let last = red.load("/v")?
+            red.write_file(FILE, "")?
+            let _ = red.recover("/v")?
+            assert raw("/v/.red/project.damaged-1.json") == cut && red.there("/v/.red/project.damaged-2.json")
+            let again = red.load("/v")?
+            assert again.revision > last.revision && again.next_step > last.next_step
+            whole()?
+
+            // A number cut short is not the revision.
+            red.write_file(FILE, "{\"schema\":1,\"revision\":1")?
+            let _ = red.recover("/v")?
+            assert red.load("/v")?.revision > again.revision
+            whole()?
+
+            // The file is gone. Opening the folder must not start a new video over the old steps.
+            std.sys.Fs.remove(FILE)?
+            assert why(try red.open_project("/v", .Youtube)).contains("red recover")
+            assert !red.there(FILE)
+            let _ = red.recover("/v")?
+            whole()?
+        } catch {
+            red.Refused { why } => { assert why == "" }
+            std.sys.IoError { .. } => { assert false }
+        }
+    }
+}
+
+test "recovery passes over steps it cannot read, says so, and gives out no id again" {
+    provide { std.sys.MemFs } {
+        try {
+            red.open_project("/v", .Youtube)?
+            let _ = add("One")?
+            let p = add("Two")?
+            red.write_file(FILE, "{")?
+            red.write_file("/v/.red/history/3.json", "")?
+            let said = red.recover("/v")?
+            assert said.contains("Added One") && said.contains("could not be read (1)")
+            let q = red.load("/v")?
+            assert words(q.edit) == "One" && q.steps.len() == 2
+            assert q.edit.next_id > p.edit.next_id && q.next_step > p.next_step && q.revision > p.revision
+            whole()?
+
+            for f in std.sys.Fs.list("/v/.red/history")? { red.write_file("/v/.red/history/${f.name}", "{")? }
+            red.write_file(FILE, "{")?
+            assert why(try red.recover("/v")).contains("None of the undo steps") && raw(FILE) == "{"
+            assert !red.there("/v/.red/project.damaged-2.json")
+            assert why(try red.recover("/w")).contains("not a Red project")
+        } catch {
+            red.Refused { why } => { assert why == "" }
+            std.sys.IoError { .. } => { assert false }
+        }
+    }
+}
+
+/// The sweeps below stop an operation before and after each thing it does to the disk, drop or tear
+/// whatever was not flushed, and check what is left. They speak in disk errors.
+priv fn swept<T>(move r: Result<T, red.Refused>) -> T fails { std.sys.IoError } {
+    match move r { .Ok(x) => x, .Err(red.Refused { why }) => fail std.sys.IoError { kind: .Other { code: 5 }, path: why.clone() } }
+}
+
+/// "One" on the timeline, and "Two" undone.
+priv fn one_and_an_undo() needs { std.sys.Fs } fails { red.Refused } {
+    red.open_project("/v", .Youtube)?
+    let _ = add("One")?
+    let _ = add("Two")?
+    let _ = red.travel("/v", true)?
+}
+
+priv layer ChangeSweep: std.sim.CutSweepTarget needs { std.sys.Fs } {
+    fn setup() fails { std.sys.IoError } { swept(try one_and_an_undo())? }
+    fn run() fails { std.sys.IoError } { let _ = swept(try add("Three"))? }
+    fn verify() -> bool fails { std.sys.IoError } {
+        swept(try whole())?
+        let now = words(swept(try red.load("/v"))?.edit)
+        now == "One" || now == "One Three"
+    }
+}
+
+/// As many steps as are kept, of which only the ones looked at have files.
+priv layer OldestStepSweep: std.sim.CutSweepTarget needs { std.sys.Fs } {
+    fn setup() fails { std.sys.IoError } {
+        swept(try red.open_project("/v", .Youtube))?
+        let p = swept(try red.load("/v"))?
+        for id in 2..301 { p.steps.push(red.Step { id, who: .You, what: "Step" }) }
+        p.at = 300
+        p.next_step = 301
+        for id in ["2", "300"] { swept(try red.write_file("/v/.red/history/${id}.json", std.json.encode<red.Edit>(p.edit)))? }
+        swept(try red.write_file(FILE, std.json.encode<red.Project>(p)))?
+    }
+    fn run() fails { std.sys.IoError } { let _ = swept(try add("One"))? }
+    fn verify() -> bool fails { std.sys.IoError } {
+        let p = swept(try red.load("/v"))?
+        let ends = [p.steps[0].id, p.steps[p.steps.len() - 1].id]
+        p.steps.len() == 300 && (ends == [1, 300] || ends == [2, 301])
+            && red.there("/v/.red/history/${ends[0]}.json") && red.there("/v/.red/history/${ends[1]}.json")
+    }
+}
+
+priv layer TravelSweep: std.sim.CutSweepTarget needs { std.sys.Fs } {
+    fn setup() fails { std.sys.IoError } { swept(try one_and_an_undo())? }
+    fn run() fails { std.sys.IoError } { let _ = swept(try red.travel("/v", false))? }
+    fn verify() -> bool fails { std.sys.IoError } {
+        swept(try whole())?
+        let now = words(swept(try red.load("/v"))?.edit)
+        now == "One" || now == "One Two"
+    }
+}
+
+priv layer NewSweep: std.sim.CutSweepTarget needs { std.sys.Fs } {
+    fn setup() fails { std.sys.IoError } { std.sys.Fs.make_dir_all("/v")? }
+    fn run() fails { std.sys.IoError } { swept(try red.open_project("/v", .Square))? }
+    fn verify() -> bool fails { std.sys.IoError } {
+        swept(try red.open_project("/v", .Square))?
+        swept(try whole())?
+        true
+    }
+}
+
+priv layer RecoverSweep: std.sim.CutSweepTarget needs { std.sys.Fs } {
+    fn setup() fails { std.sys.IoError } {
+        swept(try one_and_an_undo())?
+        swept(try red.write_file(FILE, "{\"schema\":1,"))?
+    }
+    fn run() fails { std.sys.IoError } { let _ = swept(try red.recover("/v"))? }
+    fn verify() -> bool fails { std.sys.IoError } {
+        // Either it is still damaged and can be recovered again, or it is done and the copy is there.
+        if (try red.load("/v")) is .Err(_) { let _ = swept(try red.recover("/v"))? }
+        if raw("/v/.red/project.damaged-1.json") != "{\"schema\":1," { return false }
+        swept(try whole())?
+        words(swept(try red.load("/v"))?.edit) == "One Two"
+    }
+}
+
+test "a power cut at any moment of a change, an undo, a new project or a recovery loses nothing saved" {
+    let sweeps = [
+        provide { std.sim.SimDisk, std.sys.SimFs, ChangeSweep } { std.sim.sim_fs_cut_sweep()? }
+        provide { std.sim.SimDisk, std.sys.SimFs, OldestStepSweep } { std.sim.sim_fs_cut_sweep()? }
+        provide { std.sim.SimDisk, std.sys.SimFs, TravelSweep } { std.sim.sim_fs_cut_sweep()? }
+        provide { std.sim.SimDisk, std.sys.SimFs, NewSweep } { std.sim.sim_fs_cut_sweep()? }
+        provide { std.sim.SimDisk, std.sys.SimFs, RecoverSweep } { std.sim.sim_fs_cut_sweep()? }
+    ]
+    for s in sweeps {
+        assert s.baseline() && s.edges() >= 4
+        assert s.first_bad() == (0, false)
+        assert s.passed()
+    }
+}

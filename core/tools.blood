@@ -8,22 +8,24 @@ pub const GUIDE: str = """
 
     How to work
     - Start with `look`. It lists the files, every clip with its id and times, and the comments waiting for you.
-    - When asked to keep a cut, use `save_version` with a name and expected_revision. Use `list_versions` to find it. Only `restore_version` when asked, using the current expected_revision.
+    - When asked to keep a cut, use `save_version` with a name and expected_revision. Use `list_versions` to find it. Only `restore_version` when asked, using the current expected_revision. To say how a saved cut differs from the video now or from another cut, use `compare_versions` and tell the person what they would see and hear, not the list.
     - Pass the latest revision as expected_revision to `edit`, `captions`, `tighten` and `undo`. Refresh with `look` after a conflict or when unsure. Reconsider the change before retrying.
     - For a story driven by a creative brief on an empty timeline, read the transcripts and translate the request into an ordered outline for `plan_story`. Each section selects one spoken thought. Use source vocabulary and give each a purpose and a soft duration in seconds. Start with the viewer’s question or a reveal, then give the context, demonstration and payoff where appropriate. Include only claims the footage supports.
     - Compare the hook alternatives and take reasons with the surrounding transcript and filmstrip. Keyword overlap cannot establish intent, delivery, or truth. Preserve qualifications and avoid misleading reordered quotes. Change a section’s pick or keywords and replan if needed. If there are missing beats or substantial timing differences, explain them. Respect requests for an outline only. Otherwise apply reviewed actions in one revision-guarded edit, validate the cut and mention important choices with timestamps.
     - For a first cut that follows recording order on an empty timeline, use `plan_first_cut` with one talking-head video or media_ids in story order. Compare words and repeated_words in context at both source times. Keep intentional repetition. Pass the reviewed actions, expected_revision and a summary to `edit` together.
     - Use `analyze_media` to find scene starts in source seconds. Inspect candidates with `filmstrip` using the media id.
     - For text edits, call `transcript` with words true and no media. Give `cut_words` the timeline revision, inclusive word numbers and exact selected words. It cuts the entire time range across non-music tracks.
+    - To tidy speech, `find_fillers` lists hesitations, stutters and repeated sentences, ready for `cut_words`. Judge each by its evidence, because repetition can be deliberate. After each cut, call it again for new word numbers.
     - Use `find_moments` to locate a quote in transcribed files, even in unused takes.
     - Look before you cut: `filmstrip` for a file or a stretch of the video, `see` for one frame, `transcript` for what is said. Judge from what you saw and heard, not from file names.
     - A comment with a drawing marks a spot on the picture. Call `see` with that comment's id: the drawing is painted on in red.
     - Make changes with `edit`, several at once when they belong together. The person sees them at once and can undo each `edit` as one step, so `summary` should name the change in their words ("Cut the slow start").
-    - After cutting or adding text, run `validate_edit` and inspect warnings. A gap may be intentional, such as a title over black.
+    - After cutting or adding text, run `validate_edit` and inspect warnings. A gap may be intentional, such as a title over black. So may a graphic near text: `see` it before you change it.
     - Afterwards check your work with `see` or `filmstrip`: is text readable, inside the frame, and not over a face? Fix it before you reply.
     - When a comment is dealt with, call `answer_comment` for it.
     - Pick a sensible option and say what you picked. Ask only when a wrong guess would waste their time, such as which take to use.
     - Export only when they ask.
+    - Before you present an export, run `check_export` when it matters that the file is right, and look into what it finds.
 
     Making it good
     - The first three seconds decide whether people stay. Open on the most interesting moment or a clear promise; cut greetings and warm-up.
@@ -111,17 +113,19 @@ pub fn tool_list() -> Vec<(str, str, str)> {
     ]}}"#.replace("\n", "").replace("CLIP", clip).replace("STYLE", STYLE_SCHEMA).replace("DESIGN", DESIGN_SCHEMA.replace("\n", "").replace("    ", "")).replace("FIELDS", FIELDS_SCHEMA)
     [
         ("look", "The whole project as text: files, tracks, every clip with its id and times, and the person's open comments.", schema("", "")),
-        ("validate_edit", "Read-only timeline warnings in JSON, 50 per page. Times are frames [from,to) at fps. Clip 0 means no specific clip. Checks for an empty timeline, gaps across visible video tracks, empty text, missing media used by the edit, overlapping captions (clip and related_clip), captions under half a second and estimated text bounds outside the frame or vertical safe area (12–78%). Inspect warnings with see. No audio or pixel analysis.", schema(r#""offset":{"type":"integer","minimum":0,"description":"Number of findings to skip. Default 0. Restart if revision changes."}"#, "")),
+        ("validate_edit", "Read-only timeline warnings in JSON, 50 per page. Times are frames [from,to) at fps. Clip 0 means no specific clip. Checks for an empty timeline, gaps across visible video tracks, empty text, captions under half a second, captions shown at the same time, and text or graphics at rest outside the frame or vertical safe area (12–78%). Also for graphics that run into text, files missing from disk, and clips that start or stop inside a spoken word, in files that already have a transcript. `other` is the second clip when two are involved, else 0. Inspect warnings with see. No audio or pixel analysis.", schema(r#""offset":{"type":"integer","minimum":0,"description":"Number of findings to skip. Default 0. Restart if revision changes."}"#, "")),
         ("see", "One finished frame of the video as a picture. With `comment`, the moment that comment is about, with the person's drawing on it.", schema(r#""at":{"type":"number","description":"Seconds"},"comment":{"type":"integer"}"#, "")),
         ("filmstrip", "Frames spread evenly over a stretch, in one picture, read left to right then down. With `media`, frames of that file; without, frames of the finished video.", schema(r#""media":{"type":"integer"},"from":{"type":"number"},"to":{"type":"number"},"count":{"type":"integer","minimum":2,"maximum":16,"description":"Default 9"}"#, "")),
         ("save_version", "Save a named cut without changing history. Existing names cannot be overwritten.", revision_schema(r#""name":{"type":"string"}"#, r#""name","expected_revision""#)),
         ("list_versions", "List saved cuts with source revisions and durations.", schema("", "")),
         ("restore_version", "Restore a saved cut as one undoable edit. Keeps files imported since.", revision_schema(r#""name":{"type":"string"}"#, r#""name","expected_revision""#)),
+        ("compare_versions", "Read-only JSON of how saved cut `from` differs from saved cut `to`, or from the current timeline without `to`. Times are seconds, 50 changes per page of total. Kinds: added, removed, moved, trimmed, changed (values before and after), split (part of was_clip is now its own clip), joined (was_clip went back into clip), shifted (count clips moved together by that many seconds, usually because of a cut earlier on), and track and media kinds. A clip can have several entries.", schema(r#""from":{"type":"string","description":"Name of a saved cut"},"to":{"type":"string","description":"Name of another saved cut. Left out: the current timeline"},"offset":{"type":"integer","minimum":0,"description":"Number of changes to skip. Default 0. Restart if revision changes."}"#, r#""from""#)),
         ("plan_story", "Preview a brief-driven edit on an empty timeline. One complete passage per section, first section ranked as a hook. Review up to three choices per section in source seconds. Revise pick and rerun. Missing choices withhold the edit batch.", schema(r#""media_ids":{"type":"array","items":{"type":"integer"},"minItems":1,"uniqueItems":true},"brief":{"type":"string","description":"What the viewer should learn or feel, using concrete topic words."},"sections":{"type":"array","minItems":1,"maxItems":32,"items":{"type":"object","additionalProperties":false,"required":["purpose","keywords","seconds"],"properties":{"purpose":{"type":"string"},"keywords":{"type":"string","description":"Specific words spoken in this passage. At least one must match."},"seconds":{"type":"number","exclusiveMinimum":0,"maximum":3600},"pick":{"type":"integer","minimum":1,"maximum":3,"description":"One-based choice, default 1."}}}}"#, r#""media_ids","brief","sections""#)),
         ("plan_first_cut", "Preview talking-head videos on an empty timeline. Give exactly one of media or media_ids. Transcribes locally as needed. Returns proposed place actions, duration and possible restarts with both source ids, quotes and times in seconds. Review before applying. No timeline changes.", schema(r#""media":{"type":"integer"},"media_ids":{"type":"array","items":{"type":"integer"},"minItems":1,"uniqueItems":true,"description":"Recordings in story order."}"#, "")),
         ("find_moments", "Find a whole word or phrase in cached source transcripts, including unused footage. Optional media id. Returns up to 20 matches in source seconds. Use transcript on missing files first.", schema(r#""query":{"type":"string"},"media":{"type":"integer"}"#, r#""query""#)),
         ("analyze_media", "Analyze one file locally or reuse its cache. Returns word count, word gaps of at least 0.5s (pauses), scene starts and representative scene midpoints (keyframe_seconds) in source seconds and any warnings.", schema(r#""media":{"type":"integer"}"#, r#""media""#)),
         ("cut_words", "Ripple delete across non-music tracks from first through last timeline word, inclusive, as one undo step. Use transcript with words true and no media. Join selected words with single spaces for quote.", revision_schema(r#""first":{"type":"integer","minimum":1},"last":{"type":"integer","minimum":1},"quote":{"type":"string"}"#, r#""expected_revision","first","last","quote""#)),
+        ("find_fillers", "Read-only list of passages heard on the timeline that may be worth cutting, 50 per page, with a total. Uses cached transcripts, never listens. Kinds: filler (um, uh), maybe_filler (like, you know, so, only when set off by commas or pauses), repeated_word (the the) and repeated_sentence (the earlier attempt; again quotes the later one, which stays). Pass an item's first, last and quote to cut_words with this revision as expected_revision. Every cut changes the revision and shifts the numbers, so call this again after each cut.", schema(r#""offset":{"type":"integer","minimum":0}"#, "")),
         ("transcript", "What is said, as phrases with start and end times. With `media`, times are in that file and every word can be asked for; without, times are in the video.", schema(r#""media":{"type":"integer"},"words":{"type":"boolean","description":"Give each word its own time, for exact cuts"}"#, "")),
         ("save_transcript", "Store a transcript of a file that was made with another service, with a time for each word in seconds of the file.", schema(r#""media":{"type":"integer"},"words":{"type":"array","items":{"type":"object","required":["text","from","to"],"properties":{"text":{"type":"string"},"from":{"type":"number"},"to":{"type":"number"}}}}"#, r#""media","words""#)),
         ("edit", "Change the video. All the actions happen, or none do. One call is one undo step.", revision_schema("\"summary\":{\"type\":\"string\",\"description\":\"What changed, in the person's words, under 60 characters\"},\"actions\":${actions}", r#""summary","actions""#)),
@@ -135,6 +139,7 @@ pub fn tool_list() -> Vec<(str, str, str)> {
         ("undo", "Take back the last change to the video. With `redo` true, bring it back.", revision_schema(r#""redo":{"type":"boolean"}"#, "")),
         ("answer_comment", "Mark a comment as dealt with and tell the person what you did about it, in one sentence.", schema(r#""comment":{"type":"integer"},"text":{"type":"string"},"done":{"type":"boolean","description":"False when you still need something from them. Default true."}"#, r#""comment","text""#)),
         ("export", "Write the finished video to the project's exports folder. Takes a while.", schema("", "")),
+        ("check_export", "Play an exported video through and report problems in JSON: a missing or damaged file, a length that no longer matches the timeline, black the timeline does not explain, and sound that is silent, clipping or far from -14 LUFS. Also gives loudness and true peak. Frames are [from,to) at fps. Takes a while on long videos. Changes nothing. A clean result does not prove the export shows the latest edit: see project_changed_since.", schema(r#""file":{"type":"string","description":"Name of a file in the exports folder. Left out: the newest export"}"#, "")),
     ]
 }
 
@@ -228,6 +233,7 @@ pub fn call_tool(root: str, name: str, args: str) -> Reply
             let _ = read_args<NoArgs>(args)?
             .Text(list_versions(root)?)
         }
+        "compare_versions" => .Text(compare_versions(root, read_args<CompareArgs>(args)?)?)
         "plan_story" => {
             let a = read_args<StoryArgs>(args)?
             let p = load(root)?
@@ -256,6 +262,7 @@ pub fn call_tool(root: str, name: str, args: str) -> Reply
             let p = cut_words(root, .Editor, read_args<CutWordsArgs>(args)?)?
             .Text("Removed the passage. Revision ${p.revision}. Read transcript again before the next cut.")
         }
+        "find_fillers" => .Text(std.json.encode<FillerReport>(find_fillers(root, read_args<FillerArgs>(args)?)?))
         "transcript" => {
             let a = read_args<TranscriptArgs>(args)?
             let p = load(root)?
@@ -353,6 +360,7 @@ pub fn call_tool(root: str, name: str, args: str) -> Reply
             export_video(root, e, out, { _ => () })?
             .Text("Saved ${out}, ${clock(e.length())} long.")
         }
+        "check_export" => .Text(std.json.encode<ExportReport>(check_export(root, read_args<CheckExportArgs>(args)?.file)?))
         _ => fail Refused { why: "There is no tool called ${name}." }
     }
 }

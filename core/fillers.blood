@@ -1,0 +1,379 @@
+/// Passages heard on the timeline that the editor may want to cut. Nothing is removed here:
+/// repetition can be deliberate, so each passage comes with the evidence for it.
+/// A false alarm costs more trust than a miss, so doubtful cases are left out.
+namespace red
+
+@derive(Copy, std.Json) @std.Json(deny_unknown_fields)
+pub struct FillerArgs { pub offset: u64 = 0 }
+
+/// The later time the same words are said, which stays.
+@derive(Eq, Show, std.Json)
+pub struct Again { pub quote: str, pub from: f64, pub to: f64 }
+
+@derive(Eq, Show, std.Json)
+pub struct Filler {
+    pub kind: str
+    /// One-based inclusive word numbers and the exact quote, as `cut_words` takes them.
+    pub first: u64
+    pub last: u64
+    pub quote: str
+    pub from: f64
+    pub to: f64
+    pub why: str
+    pub again: Option<Again> = .None
+}
+
+@derive(Eq, Show, std.Json)
+pub struct FillerReport {
+    pub revision: u64
+    pub total: u64 = 0
+    /// Passages left out because they share their time with other words, so cannot be cut alone.
+    pub overlapping: u64 = 0
+    pub note: str
+    pub items: Vec<Filler> = []
+}
+
+/// A pause as long as the one between two breath groups in a first cut.
+const PAUSE: i64 = FPS / 2
+
+/// A transcript entry with any punctuation that was given entries of its own. The entry can
+/// hold several words, but they share one time, so it is cut whole or not at all.
+priv struct Piece {
+    /// Zero-based inclusive positions in the transcript.
+    first: u64
+    last: u64
+    from: i64
+    to: i64
+    text: str
+    terms: Vec<str>
+    hesitation: bool = false
+}
+
+priv struct Hunt {
+    e: Edit
+    ws: Vec<Spoken>
+    pieces: Vec<Piece> = []
+    /// Pieces already in an item, so that no two items overlap.
+    taken: Vec<bool> = []
+    items: Vec<Filler> = []
+    overlapping: u64 = 0
+}
+
+priv fn pieces(ws: Vec<Spoken>) -> Vec<Piece> {
+    let out: Vec<Piece> = []
+    for i in 0..ws.len() {
+        let w = ws[i]
+        let terms = search_terms(w.text)
+        let n = out.len()
+        if !terms.is_empty() {
+            out.push(Piece { first: i, last: i, from: w.from, to: w.to, text: w.text.trim(), terms: move terms })
+        } else if n > 0 {
+            out[n - 1].last = i
+            out[n - 1].to = std.num.max<i64>(out[n - 1].to, w.to)
+            out[n - 1].text.push(w.text.trim())
+        }
+    }
+    out
+}
+
+priv fn ends_any(text: str, marks: Vec<str>) -> bool {
+    for mark in marks { if text.ends_with(mark) { return true } }
+    false
+}
+
+/// A dash is how a transcript shows a sentence that was given up.
+priv fn broken_off(text: str) -> bool { ends_any(text, ["-", "–", "—"]) }
+
+/// The speaker trails off or breaks off, but the sentence may go on.
+priv fn trails(text: str) -> bool { broken_off(text) || ends_any(text, ["...", "…"]) }
+
+priv fn finished(text: str) -> bool { sentence_end(text) && !trails(text) }
+
+/// The word lists are English. "Um" is "a" in Portuguese, "er" is "he" in German, and French
+/// doubles "nous nous", so stay away from single words when another language is spoken.
+priv fn in_english(ps: Vec<Piece>) -> bool {
+    let ours: Vec<str> = ["the", "and", "of", "it", "you", "that", "this", "with", "i", "my", "have", "to"]
+    let others: Vec<str> = ["und", "der", "die", "das", "ist", "nicht", "ich", "ein", "que", "de", "não", "uma", "para", "eu", "o", "el", "la", "los", "le", "les", "et", "est", "il", "di", "che", "het", "een", "van", "ik", "en"]
+    let score: i64 = 0
+    for p in ps {
+        for t in p.terms {
+            if ours.contains(t) { score += 1 } else if others.contains(t) { score -= 1 }
+        }
+    }
+    score >= 0
+}
+
+/// "Ummm" and "um" are the same sound. "Err" is a verb, "ER" a hospital, and a quoted "um" is
+/// being talked about.
+priv fn hesitates(p: Piece) -> bool {
+    if ends_any(p.text, ["\"", "”", "'", "’"]) { return false }
+    let sounds: Vec<str> = ["um", "uh", "uhm", "er", "erm", "ah", "hm"]
+    let small = false
+    for c in p.text.chars() { if c >= 'a' && c <= 'z' { small = true } }
+    if !small { return false }
+    for t in p.terms {
+        let sound = ""
+        let last = std.text.Char(32)
+        for c in t.chars() {
+            if c != last { sound.push_char(c) }
+            last = c
+        }
+        if t == "err" || !sounds.contains(sound) { return false }
+    }
+    true
+}
+
+/// Whether two words are one moment of a recording that is used twice on the timeline.
+/// Words do not say which clip they came from, so any audible clip under both counts.
+priv fn same_moment(e: Edit, a: Piece, b: Piece) -> bool {
+    let places: Vec<(u64, i64, i64)> = []
+    for t in e.tracks {
+        if t.muted || t.music || t.kind == .Text { continue }
+        for c in t.clips {
+            if c.volume == 0 || a.from < c.start || a.from >= c.end() { continue }
+            places.push((c.media, c.src_in + c.source_len(a.from - c.start), c.src_in + c.source_len(a.to - c.start)))
+        }
+    }
+    for t in e.tracks {
+        if t.muted || t.music || t.kind == .Text { continue }
+        for c in t.clips {
+            if c.volume == 0 || b.from < c.start || b.from >= c.end() { continue }
+            let from = c.src_in + c.source_len(b.from - c.start)
+            let to = c.src_in + c.source_len(b.to - c.start)
+            for (media, x, y) in places.view_of() {
+                if media == c.media && x < to && from < y { return true }
+            }
+        }
+    }
+    false
+}
+
+/// The same test `cut_words` makes: a cut may not take part of another word with it.
+priv fn stands_alone(ws: Vec<Spoken>, first: u64, last: u64) -> bool {
+    let from = ws[first].from
+    let to = ws[last].to
+    for i in 0..ws.len() {
+        if i >= first && i <= last {
+            if ws[i].to > to { return false }
+        } else if ws[i].from < to && ws[i].to > from { return false }
+    }
+    true
+}
+
+/// Lists pieces `a` to `b`, inclusive, unless part of them is in an item already.
+priv fn Hunt.add(mut h: Hunt, kind: str, a: u64, b: u64, why: str, again: Option<Again>) {
+    for i in a..b + 1 { if h.taken[i] { return } }
+    let first = h.pieces[a].first
+    let last = h.pieces[b].last
+    if !stands_alone(h.ws, first, last) { h.overlapping += 1; return }
+    for i in a..b + 1 { h.taken[i] = true }
+    h.items.push(Filler {
+        kind: kind.clone(), first: first + 1, last: last + 1, quote: passage(h.ws, first, last + 1)
+        from: seconds(h.ws[first].from), to: seconds(h.ws[last].to), why: why.clone(), again: again.clone()
+    })
+}
+
+priv fn Hunt.quote(h: Hunt, a: u64, b: u64) -> Option<Again> {
+    let first = h.pieces[a].first
+    let last = h.pieces[b].last
+    .Some(Again { quote: passage(h.ws, first, last + 1), from: seconds(h.pieces[a].from), to: seconds(h.pieces[b].to) })
+}
+
+/// The words of the timeline in one row, without hesitations. `of` is the piece each came from.
+priv struct Row { terms: Vec<str> = [], of: Vec<u64> = [] }
+
+priv fn Row.opens(r: Row, i: u64) -> bool { i == 0 || r.of[i - 1] != r.of[i] }
+
+/// Whether the first `n` words from `i` end where a piece ends.
+priv fn Row.closes(r: Row, i: u64, n: u64) -> bool { i + n == r.of.len() || r.of[i + n] != r.of[i + n - 1] }
+
+/// "Round and round and round and round" is a figure of speech, not a second attempt.
+priv fn Row.varied(r: Row, i: u64, n: u64) -> bool {
+    let seen = Set.new<str>()
+    for k in i..i + n { let _ = seen.insert(r.terms[k].clone()) }
+    seen.len() >= 3
+}
+
+priv fn Hunt.starts(h: Hunt, r: Row, i: u64) -> bool {
+    if i == 0 { return true }
+    if !r.opens(i) { return false }
+    let before = h.pieces[r.of[i - 1]]
+    sentence_end(before.text) || broken_off(before.text) || h.pieces[r.of[i]].from - before.to >= PAUSE
+}
+
+/// Whether the `n` words at `s` are given up for those at `t`, of which the first `k` are the same.
+priv fn Hunt.retry(mut h: Hunt, r: Row, s: u64, n: u64, t: u64, k: u64, longest: i64) -> bool {
+    if !r.opens(s) || !r.closes(s, n) || !r.varied(s, k) { return false }
+    let a = r.of[s]
+    let b = r.of[s + n - 1]
+    let c = r.of[t]
+    let gap = h.pieces[c].from - h.pieces[b].to
+    if c <= b || gap < 0 || gap > longest { return false }
+    for i in 0..k { if same_moment(h.e, h.pieces[r.of[s + i]], h.pieces[r.of[t + i]]) { return false } }
+    // Show the later attempt to the end of its sentence, for comparison.
+    let d = r.of[t + k - 1]
+    while d + 1 < h.pieces.len() && d < c + 40 && !finished(h.pieces[d].text) && h.pieces[d + 1].from - h.pieces[d].to < PAUSE { d += 1 }
+    let same = if k == n { "The same words come" } else { "Broken off, and the same opening comes" }
+    h.add("repeated_sentence", a, b, "${same} again ${decimal(seconds(gap), 1)}s later.", h.quote(c, d))
+    true
+}
+
+/// Like the restarts of a first cut, but on the timeline, and also after a short aside
+/// such as "sorry, again".
+priv fn Hunt.sentences(mut h: Hunt) {
+    let r = Row {}
+    for i in 0..h.pieces.len() {
+        if h.pieces[i].hesitation { continue }
+        for t in h.pieces[i].terms { r.terms.push(t.clone()); r.of.push(i) }
+    }
+    let len = r.terms.len()
+    let s: u64 = 0
+    while s < len {
+        let step: u64 = 1
+        // Four or more words said twice in a row need no other evidence.
+        for n in 4..31 {
+            if s + 2 * n > len { break }
+            let k: u64 = 0
+            while k < n && r.terms[s + k] == r.terms[s + n + k] { k += 1 }
+            if k == n && h.retry(r, s, n, s + n, n, 4 * FPS) { step = n; break }
+        }
+        if step == 1 && h.starts(r, s) {
+            for t in s + 5..std.num.min<u64>(s + 43, len) {
+                if !h.starts(r, t) { continue }
+                let k: u64 = 0
+                while k < t - s && t + k < len && r.terms[s + k] == r.terms[t + k] { k += 1 }
+                // A sentence broken off in a word or two that the next attempt changes.
+                if k >= 4 && k < t - s && t - s <= k + 2 && broken_off(h.pieces[r.of[t - 1]].text) && h.retry(r, s, t - s, t, k, 4 * FPS) {
+                    step = t - s
+                    break
+                }
+                // With something said in between, ask for more: a whole sentence of six words.
+                let n = std.num.min<u64>(k, 30)
+                while n >= 6 && !(r.closes(s, n) && (finished(h.pieces[r.of[s + n - 1]].text) || broken_off(h.pieces[r.of[s + n - 1]].text))) { n -= 1 }
+                if n >= 6 && n < t - s && t - s - n <= 12 && h.retry(r, s, n, t, n, 10 * FPS) { step = n; break }
+            }
+        }
+        s += step
+    }
+}
+
+/// Only words that never double in a finished sentence. "Had had", "that that", "very very",
+/// "no no", "what it is is" and "I love it, it works" are all fine as they stand.
+priv fn Hunt.stutters(mut h: Hunt) {
+    let plain: Vec<str> = ["the", "a", "an", "and", "but", "or", "i", "we", "he", "she", "they", "our", "your", "their", "because", "if"]
+    // These can end one clause and open the next, so a comma between them clears them.
+    let joined: Vec<str> = ["to", "of", "for", "with", "from"]
+    let said: Vec<u64> = []
+    for i in 0..h.pieces.len() { if !h.pieces[i].hesitation { said.push(i) } }
+    let i: u64 = 0
+    while i < said.len() {
+        let a = h.pieces[said[i]].clone()
+        let j = i
+        let tight = a.terms.len() == 1 && joined.contains(a.terms[0])
+        // "An A, a B and a C" is a list of marks.
+        if a.terms.len() == 1 && (tight || plain.contains(a.terms[0])) && !a.text.starts_with("A,") && a.text != "A" {
+            while j + 1 < said.len() {
+                let x = h.pieces[said[j]]
+                let y = h.pieces[said[j + 1]]
+                if y.terms != a.terms || finished(x.text) || (tight && x.text.ends_with(",")) { break }
+                if y.from < x.to || y.from - x.to > 4 * FPS || same_moment(h.e, x, y) { break }
+                j += 1
+            }
+        }
+        // "He he!" is a laugh. A stutter leads on to something.
+        if j > i && !finished(h.pieces[said[j]].text) {
+            h.add("repeated_word", said[i], said[j - 1], "\"${a.terms[0]}\" is said ${j - i + 1} times in a row.", h.quote(said[j], said[j]))
+        }
+        i = j + 1
+    }
+}
+
+priv fn Hunt.hesitations(mut h: Hunt) {
+    let i: u64 = 0
+    while i < h.pieces.len() {
+        let j = i
+        if h.pieces[i].hesitation && !h.taken[i] {
+            while j + 1 < h.pieces.len() && h.pieces[j + 1].hesitation && !h.taken[j + 1] && h.pieces[j + 1].from - h.pieces[j].to < PAUSE { j += 1 }
+            h.add("filler", i, j, "A sound of hesitation.", .None)
+        }
+        i = j + 1
+    }
+}
+
+/// These words usually mean something. Report them only when they are set off on both sides.
+priv fn Hunt.asides(mut h: Hunt) {
+    for i in 0..h.pieces.len() {
+        for wanted in ["like", "you know", "i mean", "sort of", "kind of", "basically", "actually", "so"] {
+            // The phrase may be one entry or one entry a word, with nothing between them.
+            let j = i
+            let text = std.text.join(h.pieces[i].terms, " ")
+            while text.len() < wanted.len() && j + 1 < h.pieces.len() && h.pieces[j + 1].from - h.pieces[j].to < PAUSE && !set_off(h.pieces[j].text) {
+                j += 1
+                text.push(" ")
+                text.push(std.text.join(h.pieces[j].terms, " "))
+            }
+            // The last word of a sentence is an answer or a question: "Kind of." "You know?"
+            if text != wanted || j + 1 == h.pieces.len() || finished(h.pieces[j].text) { continue }
+            let pause = h.pieces[j + 1].from - h.pieces[j].to >= PAUSE
+            if !pause && !set_off(h.pieces[j].text) { continue }
+            let opening = i == 0 || finished(h.pieces[i - 1].text)
+            let comma = !opening && set_off(h.pieces[i - 1].text)
+            if !opening && !comma && h.pieces[i].from - h.pieces[i - 1].to < PAUSE { continue }
+            // "Kind of, but not really" is an answer.
+            if (wanted == "sort of" || wanted == "kind of") && !comma { continue }
+            // "Actually, it broke" is good English. The pause after it is what makes it a filler.
+            if opening && !pause && wanted != "you know" && wanted != "i mean" { continue }
+            if wanted == "like" && h.asks(i) { continue }
+            let before = if opening { "the start of a sentence" } else if comma { set_off_by(h.pieces[i - 1].text) } else { "a pause" }
+            h.add("maybe_filler", i, j, "Before it: ${before}. After it: ${if pause { "a pause" } else { set_off_by(h.pieces[j].text) }}.", .None)
+        }
+    }
+}
+
+priv fn set_off(text: str) -> bool { text.ends_with(",") || trails(text) }
+
+priv fn set_off_by(text: str) -> str { if text.ends_with(",") { "a comma" } else { "a break" } }
+
+/// "Comment, like, and subscribe" asks for a like.
+priv fn Hunt.asks(h: Hunt, at: u64) -> bool {
+    let calls: Vec<str> = ["subscribe", "share", "comment", "follow"]
+    for i in (if at > 4 { at - 4 } else { 0 })..std.num.min<u64>(at + 5, h.pieces.len()) {
+        for t in h.pieces[i].terms { if calls.contains(t) { return true } }
+    }
+    false
+}
+
+pub fn fillers(p: Project, ws: Vec<Spoken>, offset: u64) -> FillerReport {
+    let h = Hunt { e: p.edit.clone(), ws: ws.clone(), pieces: pieces(ws) }
+    let english = in_english(h.pieces)
+    // "Uh huh" and "uh oh" are words.
+    let answers: Vec<str> = ["huh", "oh", "ha"]
+    for i in 0..h.pieces.len() {
+        h.taken.push(false)
+        if !english || !hesitates(h.pieces[i]) { continue }
+        if i + 1 < h.pieces.len() && answers.contains(h.pieces[i + 1].terms[0]) { continue }
+        h.pieces[i].hesitation = true
+    }
+    // The longest passages come first, and shorter ones inside them are not listed again.
+    h.sentences()
+    if english {
+        h.stutters()
+        h.hesitations()
+        h.asides()
+    }
+    h.items.sort_by({ a, b => a.first.cmp(b.first) })
+    let note = "Word numbers are for this revision only. After each cut, call find_fillers again."
+    if !english { note.push(" The speech does not seem to be English, so only repeated sentences were looked for.") }
+    let report = FillerReport { revision: p.revision, total: h.items.len(), overlapping: h.overlapping, note: move note }
+    for i in offset..h.items.len() {
+        if report.items.len() == 50 { break }
+        report.items.push(h.items[i].clone())
+    }
+    report
+}
+
+/// Reads only transcripts that are already there, so the numbers are those `transcript` shows.
+pub fn find_fillers(root: str, a: FillerArgs) -> FillerReport needs { std.sys.Fs } fails { Refused } {
+    let p = load(root)?
+    fillers(p, cached_spoken(root, p.edit)?, a.offset)
+}

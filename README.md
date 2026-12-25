@@ -111,6 +111,16 @@ Open **Transcript** once there is speech on the timeline. Search for a phrase an
 
 Ask Red to **save this cut as Opening A**, **list my saved cuts**, or **restore Opening A**. Each name is unique within a project. A saved cut stores the timeline, not copies of footage, transcripts or comments. Keep the original files in place. Restoring keeps later imports and can be undone. The MCP tools are `save_version`, `list_versions` and `restore_version`. Both save and restore need a name and the current `expected_revision` from `look`.
 
+Ask how a saved cut differs from another one, or from the video as it is now. `compare_versions` matches the two clip by clip and changes nothing. Everything that only moved because of an earlier cut is reported once, as one shift.
+
+### Fillers and repeats
+
+Ask Red to **tidy the speech**. `find_fillers` lists the ums, stutters and repeated sentences heard in the current cut, with the evidence for each. Nothing is removed until you or the agent choose it, because repetition can be deliberate. Single words are only looked for in English.
+
+### If a project will not open
+
+Every change is on disk before Red says it is done, so a crash or power cut loses at most the change being saved. If the project file is ever damaged, `red recover FOLDER` rebuilds it from the undo steps and keeps the damaged file beside it. A project saved by a newer Red is refused and left alone: update Red to open it.
+
 ## Other agents
 
 `red mcp FOLDER` serves the same editing tools over MCP, so another agent can work on a project, even while the window is open. `red help` lists the other commands.
@@ -121,7 +131,9 @@ Ask Red to **save this cut as Opening A**, **list my saved cuts**, or **restore 
 - Use `transcript` with `{"words":true}` and no media ID for numbered timeline words. Send `cut_words` the number from the revision header as `expected_revision`, one-based inclusive `first` and `last` numbers, and the exact `quote` joined with spaces. Refresh after each edit.
 - Call `transcript` with a media ID first. Then `find_moments` with `{"query":"first attempt"}` searches cached transcripts, including unused takes. Results are source seconds, up to 20 matches. Narrow by `media` to search one file. Matching ignores ASCII case and splits on ASCII punctuation.
 - Read the revision from `look` and send it as `expected_revision` with `edit`, `captions`, `tighten` and `undo`. On conflict, read the new timeline and reconsider the request. Older clients can omit this field, so their edits may still apply to a changed timeline.
-- Run `validate_edit` to check for gaps in visible video, missing source files, empty text, short or overlapping captions (identified by `clip` and `related_clip` for overlaps) and estimated text placement issues. Times are frame ranges with an exclusive end. Pass `offset` in steps of 50 for more findings. Inspect warnings before changing anything. A title over black can be deliberate.
+- Run `validate_edit` to check for gaps in visible video, empty text, short captions and estimated text placement issues. Times are frame ranges with an exclusive end. Pass `offset` in steps of 50 for more findings. It also reports captions shown at the same time, graphics that run into text or leave the safe area, files missing from disk, and clips that start or stop inside a spoken word, using only transcripts Red already has. `other` names the second clip when two are involved. Inspect warnings before changing anything. A title over black can be deliberate.
+- Run `check_export` after an export to play the finished file through once. It reports damage, a length that no longer matches the timeline, black the timeline does not explain, and sound that is silent, clipping or far from -14 LUFS. Name a `file` in `exports`, or leave it out for the newest. It changes nothing.
+- Pass an item from `find_fillers` to `cut_words` as it is, with the same revision. Call `find_fillers` again after each cut, because the word numbers change.
 
 ## Work on Red
 
@@ -130,3 +142,5 @@ Ask Red to **save this cut as Opening A**, **list my saved cuts**, or **restore 
 For a headless test of agent tools and concurrent edits, run `blood build red.cli.main -o /tmp/red-cli` and `python3 tools/test_agent.py /tmp/red-cli`. The test uses FFmpeg to create a temporary silent clip.
 
 Run `python3 tools/test_recordings.py /tmp/red-cli` for a two-recording evaluation. It uses a local Whisper test double, real FFmpeg scene changes and an exported MP4 whose frame count is checked against the proposed edit.
+
+The other scripts take the same binary and can run side by side: `tools/test_checks.py` (timeline checks), `tools/test_export.py` (finished files), `tools/test_fillers.py`, `tools/test_compare.py` and `tools/test_recovery.py` (old, newer and damaged projects, and saves killed half-way).

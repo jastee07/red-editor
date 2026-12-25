@@ -1,0 +1,306 @@
+/// Plays a finished file through once and says what is wrong with it. Slow, so it only runs when
+/// asked for. Nothing is rendered or changed.
+///
+/// Red cannot know that dark footage was meant, so black is judged against the timeline. A frame is
+/// black when at least 99% of it is within 3% of pure black: night footage with anything visible in
+/// it does not count. Gaps in the picture, fades and graphics that fill the frame explain black.
+/// Any other black is reported, footage that is itself black included, for someone to look at.
+namespace red
+
+/// Frames an export may be off by before its length counts as wrong.
+const LENGTH_SLACK: i64 = 2
+
+/// The shortest unexplained black worth reporting, in frames. Less is the edge of a fade or gap.
+const SHORTEST_BLACK: i64 = 3
+
+/// YouTube, Instagram and TikTok all play at about -14 LUFS, and exports are mixed to it.
+const TARGET_LUFS: f64 = -14.0
+
+/// How far from the target is still fine. Short or sparse videos land well away from it.
+const LOUDNESS_SLACK: f64 = 6.0
+
+/// Exports are limited to -1.5 dBTP, but AAC can lift sharp sounds to about +0.6 in a good file, and
+/// exporting again would not change that. Only more than that is a fault. The peak is always given.
+const HIGHEST_PEAK: f64 = 1.0
+
+/// A file whose loudest moment is below this cannot be heard.
+const SILENT_PEAK: f64 = -60.0
+
+const MOST_FINDINGS: u64 = 50
+
+/// `from` and `to` are frames [from,to), the whole file when the problem has no one place.
+@derive(Eq, Show, std.Json)
+pub struct ExportFinding {
+    pub code: str
+    pub from: i64
+    pub to: i64
+    pub detail: str
+}
+
+@derive(Eq, Show, std.Json)
+pub struct ExportReport {
+    pub file: str
+    /// The timeline the file was compared with.
+    pub revision: u64
+    pub fps: i64 = FPS
+    pub timeline_frames: i64 = 0
+    pub file_frames: i64 = 0
+    /// The project was saved after the file was, so the file may not show the latest edit.
+    pub project_changed_since: bool = false
+    pub has_sound: bool = false
+    /// Both are null when there is nothing to measure.
+    pub loudness_lufs: Option<f64> = .None
+    pub true_peak_dbtp: Option<f64> = .None
+    pub total: u64 = 0
+    pub findings: Vec<ExportFinding> = []
+}
+
+@derive(std.Json) @std.Json(deny_unknown_fields)
+priv struct CheckExportArgs { file: str = "" }
+
+/// What ffmpeg said while it played a file.
+@derive(Eq, Show)
+pub struct Playback {
+    pub opened: bool = false
+    /// Frames of picture at [[red.FPS]].
+    pub frames: i64 = 0
+    pub black: Vec<(i64, i64)> = []
+    pub sound: bool = false
+    pub loudness: Option<f64> = .None
+    pub peak: Option<f64> = .None
+    pub errors: u64 = 0
+    pub first_error: str = ""
+}
+
+/// Splits a line of ffmpeg's log, `[part @ 0x1] [level] text`, into its part, level and text.
+/// The level is looked for only at the front, because file names and titles can hold anything.
+priv fn log_line(line: str) -> (str, str, str) {
+    let levels: Vec<str> = ["info", "warning", "error", "fatal", "panic"]
+    let part = ""
+    let rest = line.clone()
+    while rest.starts_with("[") {
+        let end = try { rest.find("] ")? } catch { _ => break }
+        let tag = rest[1..end].clone()
+        rest = rest[end + 2..].clone()
+        if levels.contains(tag) { return (part, tag, rest) }
+        part = tag
+    }
+    ("", "", line.clone())
+}
+
+/// The number after `key` at the front of a line. ffmpeg writes `-inf` and `nan` when there was
+/// nothing to measure, and neither can go in JSON.
+priv fn measured(line: str, key: str) -> Option<f64> {
+    if !line.starts_with(key) { return .None }
+    let x = try { std.num.parse_f64(line[key.len..].trim().split(" ")[0])? } catch { _ => return .None }
+    if std.f64.is_finite(x) { .Some(x) } else { .None }
+}
+
+/// `said` is ffmpeg's log with levels, `progress` what `-progress` wrote.
+pub fn parse_playback(said: str, progress: str) -> Playback {
+    let b = Playback {}
+    let summary = false
+    for line in said.lines() {
+        let (part, level, words) = log_line(line)
+        let text = words.trim()
+        if level == "error" || level == "fatal" || level == "panic" {
+            if b.errors == 0 { b.first_error = text.clone() }
+            b.errors += 1
+        }
+        if level == "info" && part.is_empty() && text.starts_with("Input #0") { b.opened = true }
+        if part.contains("blackdetect") {
+            if number_after(text, "black_start:") is .Some(s) && number_after(text, "black_end:") is .Some(t) {
+                b.black.push((frames(s), frames(t)))
+            }
+        }
+        if !level.is_empty() { summary = part.contains("ebur128") && text.starts_with("Summary:") }
+        if !summary { continue }
+        b.sound = true
+        // -70 is the bottom of the scale: nothing was loud enough to count.
+        if measured(text, "I:") is .Some(x) && x > -70.0 { b.loudness = .Some(x) }
+        if measured(text, "Peak:") is .Some(x) { b.peak = .Some(x) }
+    }
+    for line in progress.lines() {
+        if line.starts_with("frame=") { b.frames = std.num.parse_i64(line[6..].trim()) ?? b.frames }
+    }
+    b
+}
+
+/// Stretches where the timeline itself makes the frame black, or takes it towards black.
+priv fn explained_black(p: Project) -> Vec<(i64, i64)> {
+    let out: Vec<(i64, i64)> = []
+    let offset: u64 = 0
+    loop {
+        let page = validate_edit(p, offset)
+        for f in page.findings { if f.code == "picture_gap" { out.push((f.from, f.to)) } }
+        offset += page.findings.len()
+        if page.findings.is_empty() || offset >= page.total { break }
+    }
+    for t in p.edit.tracks {
+        if t.hidden || t.kind == .Audio { continue }
+        for c in t.clips {
+            if c.graphic is .Some(g) {
+                if g.layers.find_index({ l => l.kind == .Fill }) is .Some(_) { out.push((c.start, c.end())) }
+            } else if t.kind == .Video {
+                if c.fade_in > 0 { out.push((c.start, c.start + c.fade_in)) }
+                if c.fade_out > 0 { out.push((c.end() - c.fade_out, c.end())) }
+            }
+        }
+    }
+    out.sort_by({ a, b => a.0.cmp(b.0) })
+    out
+}
+
+/// The parts of `black` that no stretch of `explained` covers. `explained` is in order of start.
+pub fn unexplained(black: Vec<(i64, i64)>, explained: Vec<(i64, i64)>) -> Vec<(i64, i64)> {
+    let out: Vec<(i64, i64)> = []
+    for (from, to) in black {
+        let at = from
+        for (a, b) in explained {
+            if a >= to { break }
+            if a - at >= SHORTEST_BLACK { out.push((at, a)) }
+            at = std.num.max<i64>(at, b)
+        }
+        if to - at >= SHORTEST_BLACK { out.push((at, to)) }
+    }
+    out
+}
+
+/// Whether anything on the timeline should be heard, by the same rules as [[red.sound]].
+priv fn has_audible(e: Edit) -> bool {
+    let total = e.length()
+    for t in e.tracks {
+        if t.muted || t.kind == .Text { continue }
+        for c in t.clips {
+            if c.volume == 0 || c.start >= total { continue }
+            if e.find_media(c.media) is .Some(i) && e.media[i].sound { return true }
+        }
+    }
+    false
+}
+
+/// What is wrong with a file that played as `b`, for the timeline in `p`.
+pub fn judge_export(p: Project, file: str, b: Playback, changed_since: bool) -> ExportReport {
+    let length = p.edit.length()
+    let r = ExportReport {
+        file: file.clone(), revision: p.revision, timeline_frames: length, file_frames: b.frames
+        project_changed_since: changed_since, has_sound: b.sound, loudness_lufs: b.loudness, true_peak_dbtp: b.peak
+    }
+    if !b.opened || (b.frames == 0 && !b.sound) {
+        r.report("unreadable", 0, 0, "The file cannot be played: ${b.first_error}. It is damaged or was not finished. Export again.")
+        return r
+    }
+    let all = b.frames
+    if b.errors > 0 {
+        r.report("decode_errors", 0, all, "The file is damaged: playing it gave ${b.errors} errors, the first being \"${b.first_error}\". Export again.")
+    }
+    if all == 0 {
+        r.report("no_picture", 0, 0, "The file has no picture that can be shown.")
+    } else {
+        if (all - length).abs() > LENGTH_SLACK {
+            r.report("wrong_length", 0, all, "The file is ${decimal(seconds(all), 2)}s and the timeline is ${decimal(seconds(length), 2)}s. Most likely the edit changed after this export, so the file is out of date; otherwise it was cut short. Other findings compare it with the current timeline, so export again before acting on them.")
+        }
+        for (from, to) in unexplained(b.black, explained_black(p)) {
+            r.report("unexpected_black", from, to, "The picture is black from ${decimal(seconds(from), 2)}s to ${decimal(seconds(to), 2)}s and no gap, fade or full-frame graphic explains it. Look there: the footage itself may be black.")
+        }
+    }
+    let quiet = if b.peak is .Some(x) { x < SILENT_PEAK } else { true }
+    if quiet {
+        if has_audible(p.edit) {
+            r.report("silent", 0, all, "${if b.sound { "Nothing can be heard in the file" } else { "The file has no sound" }}, but clips with sound are on the timeline. Check whether their own sound is silent.")
+        }
+        return r
+    }
+    if b.peak is .Some(x) && x > HIGHEST_PEAK {
+        r.report("clipping", 0, all, "The sound peaks at ${decimal(x, 1)} dBTP, so it clips and may crackle.")
+    }
+    if b.loudness is .Some(x) {
+        if x < TARGET_LUFS - LOUDNESS_SLACK {
+            r.report("too_quiet", 0, all, "The sound is ${decimal(x, 1)} LUFS, far below the usual ${decimal(TARGET_LUFS, 0)} online.")
+        }
+        if x > TARGET_LUFS + LOUDNESS_SLACK {
+            r.report("too_loud", 0, all, "The sound is ${decimal(x, 1)} LUFS, far above the usual ${decimal(TARGET_LUFS, 0)} online. Sites will turn it down.")
+        }
+    }
+    r
+}
+
+/// Counts every finding but keeps only the first ones, so flickering footage cannot flood a reply.
+priv fn ExportReport.report(mut r: ExportReport, code: str, from: i64, to: i64, detail: str) {
+    r.total += 1
+    if r.findings.len() < MOST_FINDINGS { r.findings.push(ExportFinding { code: code.clone(), from, to, detail: detail.clone() }) }
+}
+
+/// The newest finished video in `dir`. A name ending in `.part.mp4` is an export still being written.
+priv fn newest_export(dir: str) -> Option<str> needs { std.sys.Fs } {
+    let best: Option<str> = .None
+    let when: i64 = 0
+    for f in try { std.sys.Fs.list(dir)? } catch { _ => [] } {
+        if f.name.starts_with(".") || !f.name.ends_with(".mp4") || f.name.ends_with(".part.mp4") { continue }
+        let stat = try { std.sys.Fs.lstat(std.path.join(dir, f.name))? } catch { _ => continue }
+        if stat.kind != .File || (best is .Some(_) && stat.modified.ns <= when) { continue }
+        when = stat.modified.ns
+        best = .Some(f.name.clone())
+    }
+    best
+}
+
+/// Where export `name` really is, or `None` when there is no such file. Refuses a name or a link
+/// that leads out of the exports folder.
+pub fn find_export(root: str, name: str) -> Option<str> needs { std.sys.Fs } fails { Refused } {
+    if name.is_empty() || name == "." || name == ".." || name.contains("/") || name.contains("\\") {
+        fail Refused { why: "Give only the name of a file in the exports folder, such as \"My video - youtube.mp4\"." }
+    }
+    let dir = std.path.join(root, "exports")
+    let path = std.path.join(dir, name)
+    if !there(path) { return .None }
+    let found = try {
+        let real = std.sys.Fs.resolve(path)?
+        if std.path.parent(real)? != std.sys.Fs.resolve(dir)? { fail Refused { why: "\"${name}\" leads outside the exports folder." } }
+        if std.sys.Fs.lstat(real)?.kind != .File { fail Refused { why: "\"${name}\" is not a file." } }
+        real
+    } catch {
+        std.sys.IoError { kind, path } => fail trouble("Could not read the export", std.sys.IoError { kind, path: path.clone() })
+        NotFound { .. } => fail Refused { why: "\"${name}\" is not a file." }
+        Refused { why } => fail Refused { why: why.clone() }
+    }
+    .Some(found)
+}
+
+/// Checks export `file`, or the newest one when `file` is empty.
+pub fn check_export(root: str, file: str) -> ExportReport needs { std.sys.Fs, std.sys.Process } fails { Refused } {
+    let p = load(root)?
+    let name = file.clone()
+    if name.is_empty() {
+        let .Some(newest) = newest_export(std.path.join(root, "exports")) else {
+            fail Refused { why: "There is no exported video to check yet." }
+        }
+        name = newest
+    }
+    let .Some(path) = find_export(root, name)? else {
+        let r = ExportReport { file: name.clone(), revision: p.revision, timeline_frames: p.edit.length() }
+        r.report("missing_file", 0, 0, "There is no \"${name}\" in the exports folder. Leave out file to check the newest export.")
+        return r
+    }
+    let saved = try { std.sys.Fs.lstat(path)?.modified.ns } catch { _ => 0 }
+    let (changed, _) = stamp(root)
+    let cmd = std.sys.command("ffmpeg")
+    // One pass for everything. Either stream may be missing, and that is for the report to say.
+    cmd.args = [
+        "-hide_banner", "-nostdin", "-nostats", "-loglevel", "repeat+level+info", "-progress", "pipe:1", "-i", path.clone()
+        "-map", "0:V:0?", "-map", "0:a:0?", "-vf", "fps=${FPS},blackdetect=d=0:pic_th=0.99:pix_th=0.03"
+        "-af", "ebur128=peak=true:framelog=verbose", "-f", "null", "-"
+    ]
+    let out = try { std.sys.run_bytes(cmd, 32_000_000)? } catch {
+        std.sys.IoError { kind, .. } => fail Refused {
+            why: if kind == .NotFound { "`ffmpeg` is not installed. Run `red doctor` to see what is missing." } else { "`ffmpeg` could not start." }
+        }
+    }
+    let b = parse_playback(std.text.from_utf8_lossy(out.stderr), std.text.from_utf8_lossy(out.stdout))
+    let worked = match out.status { .Code { code } => code == 0u8, _ => false }
+    if b.errors == 0 && (out.truncated || !worked) {
+        b.errors = 1
+        b.first_error = "ffmpeg stopped before the end"
+    }
+    judge_export(p, name, b, changed > saved)
+}
