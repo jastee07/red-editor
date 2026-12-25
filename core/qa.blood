@@ -1,0 +1,71 @@
+/// Timeline checks only. No rendering, transcription or changes to the project.
+namespace red
+
+@derive(Eq, Show, std.Json)
+pub struct Finding {
+    pub code: str
+    pub from: i64
+    pub to: i64
+    pub clip: u64 = 0
+}
+
+@derive(Eq, Show, std.Json)
+pub struct EditReport {
+    pub revision: u64
+    pub fps: i64 = FPS
+    pub total: u64 = 0
+    pub findings: Vec<Finding> = []
+}
+
+priv struct PictureSpan { from: i64, to: i64 }
+
+/// A title over black may be deliberate. Report uncovered stretches for inspection,
+/// taking the union of all visible video layers so cutaways can cover the main track.
+pub fn validate_edit(p: Project, offset: u64) -> EditReport {
+    let spans: Vec<PictureSpan> = []
+    let issues: Vec<Finding> = []
+    let (w, h) = p.edit.format.size()
+    for t in p.edit.tracks {
+        if t.hidden || t.kind == .Audio { continue }
+        for c in t.clips {
+            if t.kind == .Video {
+                spans.push(PictureSpan { from: c.start, to: c.end() })
+                continue
+            }
+            if c.graphic is .Some(_) { continue }
+            let setting = set_words(c, w, h)
+            if setting.lines.is_empty() {
+                issues.push(Finding { code: "empty_text", from: c.start, to: c.end(), clip: c.id })
+                continue
+            }
+            if c.look == .Caption && c.len < FPS / 2 {
+                issues.push(Finding { code: "short_caption", from: c.start, to: c.end(), clip: c.id })
+            }
+            // Estimate the text block using the same cap height as set_words.
+            let top = if p.edit.format == .Vertical { h * 12 / 100 } else { 0 }
+            let bottom = if p.edit.format == .Vertical { h * 78 / 100 } else { h }
+            for line in setting.lines {
+                if line.w > w || line.base - setting.size * 69 / 100 < top || line.base > bottom {
+                    issues.push(Finding { code: "unsafe_text", from: c.start, to: c.end(), clip: c.id })
+                    break
+                }
+            }
+        }
+    }
+    spans.sort_by({ a, b => a.from.cmp(b.from) })
+    let end: i64 = 0
+    for span in spans {
+        if span.from > end { issues.push(Finding { code: "picture_gap", from: end, to: span.from }) }
+        end = std.num.max<i64>(end, span.to)
+    }
+    let length = p.edit.length()
+    if length > end { issues.push(Finding { code: "picture_gap", from: end, to: length }) }
+    if length == 0 { issues.push(Finding { code: "empty_timeline", from: 0, to: 0 }) }
+    issues.sort_by({ a, b => a.from.cmp(b.from) })
+    let report = EditReport { revision: p.revision, total: issues.len() }
+    for i in offset..issues.len() {
+        if report.findings.len() == 50 { break }
+        report.findings.push(issues[i].clone())
+    }
+    report
+}

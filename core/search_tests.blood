@@ -1,0 +1,27 @@
+namespace red.search_tests
+
+test "source search finds unused takes without listening to other files or changing the project" {
+    provide { std.sys.MemFs } {
+        try {
+            red.open_project("/v", .Youtube)?
+            let p = red.change("/v", .You, "Import", { mut e =>
+                e.media = red.action_tests.sample().media
+                e.next_id = 20
+                .Ok(())
+            })?
+            red.save_transcript("/v", p.edit.media[0], red.Transcript { words: [
+                red.Word { text: "The RED,", from: 0.125, to: 0.5 },
+                red.Word { text: "car!", from: 0.5, to: 1.0 },
+                red.Word { text: "carpet", from: 1.2, to: 1.6 },
+            ] })?
+            let found = red.find_moments("/v", red.SearchArgs { query: " red   Car " })?
+            assert found.contains("media 10 [0.125-1] The RED, car!\n")
+            assert found.contains("No transcript yet for media 11 13")
+            assert red.find_moments("/v", red.SearchArgs { query: "car", media: .Some(10) })? == "media 10 [0.5-1] car!\n"
+            assert red.find_moments("/v", red.SearchArgs { query: "car", media: .Some(11) })?.starts_with("No matches")
+            assert (try red.find_moments("/v", red.SearchArgs { query: "..." })) is .Err(_)
+            assert (try red.find_moments("/v", red.SearchArgs { query: "car", media: .Some(99) })) is .Err(_)
+            assert red.load("/v")? == p && !red.has_transcript("/v", 11)
+        } catch { red.Refused { why } => { assert why == "" } }
+    }
+}

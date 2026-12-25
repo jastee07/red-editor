@@ -83,3 +83,21 @@ test "a project from before there were graphics still opens" {
         } catch { red.Refused { why } => { assert why == "" } }
     }
 }
+
+test "a stale agent cannot overwrite or undo a manual change" {
+    provide { std.sys.MemFs } {
+        try {
+            red.open_project("/v", .Youtube)?
+            let old = red.load("/v")?.revision
+            let manual = red.change("/v", .You, "Title", { mut e => try e.apply(.Text { text: "Keep", start: 0.0, duration: 2.0 }) })?
+            let stale = try red.change_at("/v", .Some(old), .Editor, "New", { mut e => try e.apply(.Text { text: "Other", start: 2.0, duration: 2.0 }) })
+            assert stale is .Err(red.Refused { why }) && why.contains("look")
+            assert (try red.travel_at("/v", .Some(old), true)) is .Err(_)
+            assert red.load("/v")? == manual
+            assert red.travel_at("/v", .Some(manual.revision), true)? == "Title"
+            let fresh = red.load("/v")?.revision
+            let p = red.change_at("/v", .Some(fresh), .Editor, "New", { mut e => try e.apply(.Text { text: "Other", start: 0.0, duration: 2.0 }) })?
+            assert p.revision == fresh + 1
+        } catch { red.Refused { why } => { assert why == "" } }
+    }
+}

@@ -1,0 +1,61 @@
+/// Find quotes in the source material, even in takes that have not been used yet.
+namespace red
+
+@derive(std.Json) @std.Json(deny_unknown_fields)
+pub struct SearchArgs { pub query: str, pub media: Option<u64> = .None }
+
+/// Fold ASCII case and treat punctuation as boundaries in both queries and transcripts.
+/// A single Whisper entry can contain multiple words with one shared time range.
+priv fn search_terms(text: str) -> Vec<str> {
+    let terms: Vec<str> = []
+    let word = ""
+    for c in text.chars() {
+        if c >= 'A' && c <= 'Z' { word.push_char(std.text.Char(c + 32)) }
+        else if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c >= 128 { word.push_char(c) }
+        else if !word.is_empty() { terms.push(move word); word = "" }
+    }
+    if !word.is_empty() { terms.push(move word) }
+    terms
+}
+
+/// Never trigger recognition during a search. Tell the editor which sources still need it.
+pub fn find_moments(root: str, a: SearchArgs) -> str needs { std.sys.Fs } fails { Refused } {
+    let query = search_terms(a.query)
+    if query.is_empty() { fail Refused { why: "Give a word or phrase to look for." } }
+    let e = load(root)?.edit
+    if a.media is .Some(id) && e.find_media(id) is .None {
+        fail Refused { why: "There is no file ${id}. `look` lists the files." }
+    }
+    let out = ""
+    let missing = ""
+    let count: i64 = 0
+    for m in e.media {
+        if a.media is .Some(id) && id != m.id { continue }
+        if !has_transcript(root, m.id) {
+            if m.sound { missing.push(" ${m.id}") }
+            continue
+        }
+        let t = read_transcript(root, m.id)?
+        let terms: Vec<str> = []
+        let source: Vec<u64> = []
+        for i in 0..t.words.len() {
+            for term in search_terms(t.words[i].text) { terms.push(term.clone()); source.push(i) }
+        }
+        for i in 0..terms.len() {
+            if i + query.len() > terms.len() { break }
+            let j: u64 = 0
+            while j < query.len() && terms[i + j] == query[j] { j += 1 }
+            if j != query.len() { continue }
+            if count == 20 { return "${out}More matches available. Narrow the query or select a media id." }
+            let first = source[i]
+            let last = source[i + j - 1]
+            out.push("media ${m.id} [${decimal(t.words[first].from, 3)}-${decimal(t.words[last].to, 3)}]")
+            for k in first..(last + 1) { out.push(" ${t.words[k].text}") }
+            out.push("\n")
+            count += 1
+        }
+    }
+    if count == 0 { out.push("No matches in cached transcripts.\n") }
+    if !missing.is_empty() { out.push("No transcript yet for media${missing}. Use `transcript` with each media id to include it.\n") }
+    out
+}

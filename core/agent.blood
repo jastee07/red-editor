@@ -69,6 +69,8 @@ pub fn agent_said(line: str) -> Option<Said> {
             "mcp__red__look" => "Reading the timeline"
             "mcp__red__see" | "mcp__red__filmstrip" => "Watching the video"
             "mcp__red__transcript" => "Listening to what is said"
+            "mcp__red__find_moments" => "Finding matching words"
+            "mcp__red__validate_edit" => "Checking the timeline"
             "mcp__red__edit" => "Making the edit"
             "mcp__red__templates" | "mcp__red__graphic" => "Looking through your graphics"
             "mcp__red__save_template" => "Saving the graphic"
