@@ -259,6 +259,9 @@ pub fn Edit.caption(mut e: Edit, words: Vec<Spoken>, per_line: i64, style: Style
                 if style.y is .None { e.tracks[ti].clips[last].y = o.y }
                 if style.scale is .None { e.tracks[ti].clips[last].scale = o.scale }
                 e.tracks[ti].clips[last].look = o.look
+                if style.font is .None { e.tracks[ti].clips[last].font = o.font.clone() }
+                if style.ink is .None { e.tracks[ti].clips[last].ink = o.ink.clone() }
+                if style.paper is .None { e.tracks[ti].clips[last].paper = o.paper.clone() }
             }
             made += 1
         }

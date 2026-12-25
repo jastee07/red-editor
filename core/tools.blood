@@ -16,6 +16,13 @@ pub const GUIDE: str = """
     - Pick a sensible option and say what you picked. Ask only when a wrong guess would waste their time, such as which take to use.
     - Export only when they ask.
 
+    Their style
+    - `look` ends with the person's style: their fonts, colours, captions, logo and pace, the same for every video. New words and music follow it by themselves, so leave font, ink, paper and scale out unless this one should differ. Cut at their pace, and pass their mood to `edit` for pictures you have corrected.
+    - "From now on", "always" and "my captions" mean the style: change it with `my_style`, with `use` true so the open video follows too. "This caption" or "this title" means one clip: use `edit`, and leave the style alone.
+    - "Save this look as my style" is `my_style` with `learn`. "Make this look like my videos" is `use`. Say in a sentence what was saved or changed.
+    - Colours are #RRGGBB. Red keeps words readable by itself, with an edge or by changing letters that would vanish on their box, so check with `see` and say so if a colour had to give way.
+    - A logo goes on every new video. To take it off or move it in one video only, use the `logo` action.
+
     Making it good
     - The first three seconds decide whether people stay. Open on the most interesting moment or a clear promise; cut greetings and warm-up.
     - Cut on speech: between sentences, never inside a word. `tighten` takes out pauses. Leave small breaths in longer videos; go tighter for reels.
@@ -42,7 +49,11 @@ pub const GUIDE: str = """
     Times are seconds. x, y, focus_x and focus_y are percent of the frame from the top left. Pictures on later tracks cover earlier ones.
     """
 
-const STYLE_SCHEMA: str = r#"{"type":"object","additionalProperties":false,"description":"Leave out what should not change.","properties":{"volume":{"type":"integer","minimum":0,"maximum":400,"description":"Percent"},"speed":{"type":"integer","minimum":25,"maximum":400,"description":"Percent. The same part of the file plays, so the clip gets shorter or longer."},"fade_in":{"type":"number","description":"Seconds, picture and sound"},"fade_out":{"type":"number"},"fit":{"enum":["cover","contain","blur"],"description":"How a picture of another shape fills the frame: cropped, with bars, or with a blurred copy behind"},"x":{"type":"integer","description":"Centre, percent of the width"},"y":{"type":"integer","description":"Centre, percent of the height"},"scale":{"type":"integer","minimum":5,"maximum":400,"description":"Pictures: percent of the frame, over 100 zooms in, about 30 makes picture-in-picture. Words: percent of the normal size."},"focus_x":{"type":"integer","minimum":0,"maximum":100,"description":"Which part stays when cropped"},"focus_y":{"type":"integer","minimum":0,"maximum":100},"brightness":{"type":"integer","minimum":0,"maximum":200,"description":"100 is as shot"},"contrast":{"type":"integer","minimum":0,"maximum":200},"saturation":{"type":"integer","minimum":0,"maximum":300},"warmth":{"type":"integer","minimum":-100,"maximum":100,"description":"Blue to orange"},"tint":{"type":"integer","minimum":-100,"maximum":100,"description":"Green to pink"},"shadows":{"type":"integer","minimum":-100,"maximum":100,"description":"Over 0 opens up the dark parts"},"highlights":{"type":"integer","minimum":-100,"maximum":100,"description":"Under 0 calms the bright parts"},"zoom_from":{"type":"integer","minimum":100,"maximum":300,"description":"A slow zoom goes from zoom_from to zoom_to over the clip, towards focus_x and focus_y"},"zoom_to":{"type":"integer","minimum":100,"maximum":300},"follow":{"type":"array","maxItems":40,"description":"Where the crop looks over time, for a subject that moves. Replaces focus. [] stops it.","items":{"type":"object","additionalProperties":false,"required":["at","x"],"properties":{"at":{"type":"number","description":"Seconds of the video"},"x":{"type":"integer","minimum":0,"maximum":100},"y":{"type":"integer","minimum":0,"maximum":100}}}},"crossfade":{"type":"number","minimum":0,"maximum":3,"description":"Seconds to blend, picture and sound, with the clip that ends where this one starts"},"level":{"type":"integer","minimum":-30,"maximum":40,"description":"Decibels added before cleaning, so every voice is equally loud. fix_sound sets it; use volume for taste."},"clean":{"type":"integer","minimum":0,"maximum":100,"description":"Takes out steady background noise"},"voice":{"type":"integer","minimum":0,"maximum":100,"description":"Makes speech clearer and more even"},"bass":{"type":"integer","minimum":-12,"maximum":12},"treble":{"type":"integer","minimum":-12,"maximum":12}}}"#
+const STYLE_SCHEMA: str = r#"{"type":"object","additionalProperties":false,"description":"Leave out what should not change.","properties":{"volume":{"type":"integer","minimum":0,"maximum":400,"description":"Percent"},"speed":{"type":"integer","minimum":25,"maximum":400,"description":"Percent. The same part of the file plays, so the clip gets shorter or longer."},"fade_in":{"type":"number","description":"Seconds, picture and sound"},"fade_out":{"type":"number"},"fit":{"enum":["cover","contain","blur"],"description":"How a picture of another shape fills the frame: cropped, with bars, or with a blurred copy behind"},"x":{"type":"integer","description":"Centre, percent of the width"},"y":{"type":"integer","description":"Centre, percent of the height"},"scale":{"type":"integer","minimum":5,"maximum":400,"description":"Pictures: percent of the frame, over 100 zooms in, about 30 makes picture-in-picture. Words: percent of the normal size."},"focus_x":{"type":"integer","minimum":0,"maximum":100,"description":"Which part stays when cropped"},"focus_y":{"type":"integer","minimum":0,"maximum":100},"brightness":{"type":"integer","minimum":0,"maximum":200,"description":"100 is as shot"},"contrast":{"type":"integer","minimum":0,"maximum":200},"saturation":{"type":"integer","minimum":0,"maximum":300},"warmth":{"type":"integer","minimum":-100,"maximum":100,"description":"Blue to orange"},"tint":{"type":"integer","minimum":-100,"maximum":100,"description":"Green to pink"},"shadows":{"type":"integer","minimum":-100,"maximum":100,"description":"Over 0 opens up the dark parts"},"highlights":{"type":"integer","minimum":-100,"maximum":100,"description":"Under 0 calms the bright parts"},"zoom_from":{"type":"integer","minimum":100,"maximum":300,"description":"A slow zoom goes from zoom_from to zoom_to over the clip, towards focus_x and focus_y"},"zoom_to":{"type":"integer","minimum":100,"maximum":300},"follow":{"type":"array","maxItems":40,"description":"Where the crop looks over time, for a subject that moves. Replaces focus. [] stops it.","items":{"type":"object","additionalProperties":false,"required":["at","x"],"properties":{"at":{"type":"number","description":"Seconds of the video"},"x":{"type":"integer","minimum":0,"maximum":100},"y":{"type":"integer","minimum":0,"maximum":100}}}},"crossfade":{"type":"number","minimum":0,"maximum":3,"description":"Seconds to blend, picture and sound, with the clip that ends where this one starts"},"level":{"type":"integer","minimum":-30,"maximum":40,"description":"Decibels added before cleaning, so every voice is equally loud. fix_sound sets it; use volume for taste."},"clean":{"type":"integer","minimum":0,"maximum":100,"description":"Takes out steady background noise"},"voice":{"type":"integer","minimum":0,"maximum":100,"description":"Makes speech clearer and more even"},"bass":{"type":"integer","minimum":-12,"maximum":12},"treble":{"type":"integer","minimum":-12,"maximum":12},"font":{"type":"string","description":"Words: clean, bold, or a font from the person's style. \"\" is the usual one."},"ink":{"type":"string","description":"Colour of the letters, #RRGGBB"},"paper":{"type":"string","description":"Colour of the box behind hook and label words, #RRGGBB"}}}"#
+
+const BRAND_SCHEMA: str = r#""back":{"type":"boolean","description":"Go back to the style before its last change"},"learn":{"type":"boolean","description":"Take the look of the open video into the style"},"add_font":{"type":"string","description":"Full path of a .ttf or .otf file. Its name is then a font to choose."},"add_logo":{"type":"string","description":"Full path of a picture, best a PNG with a clear background"},"change":{"type":"object","additionalProperties":false,"description":"Leave out what should not change","properties":{"title":LETTERS,"caption":LETTERS,"words_per_caption":{"type":"integer","minimum":0,"maximum":12},"seconds_per_shot":{"type":"number"},"music":{"type":"integer","minimum":0,"maximum":400,"description":"Percent; 40 is usual"},"mood":{"type":"object","additionalProperties":false,"description":"Colours for every picture, as in style. {} for none.","properties":{"brightness":{"type":"integer"},"contrast":{"type":"integer"},"saturation":{"type":"integer"},"warmth":{"type":"integer"},"tint":{"type":"integer"},"shadows":{"type":"integer"},"highlights":{"type":"integer"}}},"logo":{"type":"boolean","description":"False takes the logo out"},"logo_corner":{"enum":["top_left","top_right","bottom_left","bottom_right"]},"logo_size":{"type":"integer","minimum":3,"maximum":25,"description":"Percent of the short side, 9 is usual"},"logo_opacity":{"type":"integer","minimum":10,"maximum":100}}},"use":{"type":"boolean","description":"Make the open video follow the style, as one undo step"}"#
+
+const LETTER_SCHEMA: str = r#"{"type":"object","additionalProperties":false,"properties":{"look":{"enum":["title","hook","caption","label"]},"font":{"type":"string","description":"clean, bold or an added font. \"\" is the usual one."},"ink":{"type":"string","description":"A colour as #RRGGBB, or \"\" for the usual one"},"paper":{"type":"string","description":"The box behind hook and label words"},"scale":{"type":"integer","minimum":40,"maximum":200},"y":{"type":"integer","minimum":0,"maximum":95,"description":"0 is the usual place"}}}"#
 
 /// Every tool with its description and the JSON Schema of its arguments.
 pub fn tool_list() -> Vec<(str, str, str)> {
@@ -60,7 +71,8 @@ pub fn tool_list() -> Vec<(str, str, str)> {
         {"type":"object","additionalProperties":false,"required":["do","format"],"properties":{"do":{"const":"format"},"format":{"enum":["youtube","vertical","square","portrait"],"description":"16:9, 9:16 for reels, shorts and TikTok, 1:1, 4:5"}}},
         {"type":"object","additionalProperties":false,"required":["do","name","kind"],"description":"Video tracks go above the other video tracks","properties":{"do":{"const":"add_track"},"name":{"type":"string"},"kind":{"enum":["video","text","audio"]},"music":{"type":"boolean","description":"Dips under speech and ends with the video"}}},
         {"type":"object","additionalProperties":false,"required":["do","track"],"properties":{"do":{"const":"set_track"},"track":{"type":"integer"},"name":{"type":"string"},"hidden":{"type":"boolean"},"muted":{"type":"boolean"},"music":{"type":"boolean"}}},
-        {"type":"object","additionalProperties":false,"required":["do","track"],"properties":{"do":{"const":"remove_track"},"track":{"type":"integer"}}}
+        {"type":"object","additionalProperties":false,"required":["do","track"],"properties":{"do":{"const":"remove_track"},"track":{"type":"integer"}}},
+        {"type":"object","additionalProperties":false,"required":["do"],"description":"The logo in this video only","properties":{"do":{"const":"logo"},"show":{"type":"boolean"},"corner":{"enum":["top_left","top_right","bottom_left","bottom_right"]},"size":{"type":"integer","minimum":3,"maximum":25}}}
     ]}}"#.replace("\n", "").replace("CLIP", clip).replace("STYLE", STYLE_SCHEMA)
     [
         ("look", "The whole project as text: files, tracks, every clip with its id and times, and the person's open comments.", schema("", "")),
@@ -78,6 +90,7 @@ pub fn tool_list() -> Vec<(str, str, str)> {
         ("steady", "Take the shake out of a handheld clip. Takes about as long as the clip.", schema(clip, r#""clip""#)),
         ("versions", "List the versions of this video. With `new`, copy the open one under that name and open the copy; with `open`, open another. Use it for a reel cut from a longer video.", schema(r#""new":{"type":"string","description":"A short name, such as Reel 1"},"open":{"type":"integer"}"#, "")),
         ("import_media", "Add a video, sound or picture file that is on this computer.", schema(r#""path":{"type":"string"}"#, r#""path""#)),
+        ("my_style", "Read or change how all of the person's videos look, now and later. With nothing, it only reads. The steps happen in the order they are listed here.", schema(BRAND_SCHEMA.replace("LETTERS", LETTER_SCHEMA), "")),
         ("undo", "Take back the last change to the video. With `redo` true, bring it back.", schema(r#""redo":{"type":"boolean"}"#, "")),
         ("answer_comment", "Mark a comment as dealt with and tell the person what you did about it, in one sentence.", schema(r#""comment":{"type":"integer"},"text":{"type":"string"},"done":{"type":"boolean","description":"False when you still need something from them. Default true."}"#, r#""comment","text""#)),
         ("save_cover", "Save one moment of the video as a full-size picture beside the finished videos, for a thumbnail or cover. For words on it, make a version for the cover first.", schema(r#""at":{"type":"number","description":"Seconds"}"#, r#""at""#)),
@@ -112,7 +125,7 @@ priv struct SaveArgs { media: u64, words: Vec<Word> }
 priv struct EditArgs { summary: str, actions: Vec<Action> }
 
 @derive(std.Json) @std.Json(deny_unknown_fields)
-priv struct CaptionArgs { words_per_caption: i64 = 4, style: Style = Style {} }
+priv struct CaptionArgs { words_per_caption: Option<i64> = .None, style: Style = Style {} }
 
 @derive(std.Json) @std.Json(deny_unknown_fields)
 priv struct TightenArgs { shortest_pause: f64 = 0.6, keep: f64 = 0.12, quieter_than: i64 = -35, fillers: bool = false }
@@ -150,6 +163,16 @@ priv struct UndoArgs { redo: bool = false }
 @derive(std.Json) @std.Json(deny_unknown_fields)
 priv struct AnswerArgs { comment: u64, text: str, done: bool = true }
 
+@derive(std.Json) @std.Json(deny_unknown_fields)
+priv struct BrandArgs {
+    back: bool = false
+    learn: bool = false
+    add_font: Option<str> = .None
+    add_logo: Option<str> = .None
+    change: Option<BrandChange> = .None
+    @std.Json(rename: "use") wear: bool = false
+}
+
 /// Reads a tool's arguments, saying which one is wrong when they do not fit.
 priv fn read_args<T: std.Json>(args: str) -> T fails { Refused } {
     try { std.json.decode<T>(args)? } catch {
@@ -166,7 +189,7 @@ pub fn call_tool(root: str, name: str, args: str) -> Reply
     match name {
         "look" => {
             let _ = read_args<NoArgs>(args)?
-            .Text(overview(root)?)
+            .Text("${overview(root)?}${load_brand(style_home())?.describe()}")
         }
         "see" => see(root, read_args<SeeArgs>(args)?)?
         "filmstrip" => filmstrip(root, read_args<StripArgs>(args)?)?
@@ -195,16 +218,38 @@ pub fn call_tool(root: str, name: str, args: str) -> Reply
         "edit" => {
             let a = read_args<EditArgs>(args)?
             let what = if a.summary.trim().is_empty() { "Edited the video" } else { a.summary.trim() }
-            let p = change(root, .Editor, what, { mut e => try e.apply_all(a.actions) })?
+            let dir = style_home()
+            let b = load_brand(dir)?
+            pack(dir, root, b)?
+            let p = change(root, .Editor, what, { mut e =>
+                e.bring_fonts(b)
+                try e.apply_all(b.dress(e, a.actions))
+            })?
             .Text("Done. The video now:\n${timeline(p.edit)}")
         }
         "captions" => {
             let a = read_args<CaptionArgs>(args)?
             let words = spoken(load(root)?.edit, transcripts(root, load(root)?.edit)?)
             let made: u64 = 0
+            let dir = style_home()
+            let b = load_brand(dir)?
+            pack(dir, root, b)?
+            let count = a.words_per_caption ?? (if b.words_per_caption > 0 { b.words_per_caption } else { 4 })
             let _ = change(root, .Editor, "Captioned the video", { mut e =>
-                match try e.caption(words, std.num.clamp<i64>(a.words_per_caption, 1, 12), a.style) {
-                    .Ok(n) => { made = n; .Ok(()) }
+                e.bring_fonts(b)
+                // Captions made again keep their look. The first ones get the person's.
+                let first = e.tracks.find_index({ t => t.name == "Captions" && !t.clips.is_empty() }) is .None
+                match try e.caption(words, std.num.clamp<i64>(count, 1, 12), if first { b.captions(a.style, e.format) } else { a.style.clone() }) {
+                    .Ok(n) => {
+                        made = n
+                        if first {
+                            for t in mut e.tracks { if t.name == "Captions" { for c in mut t.clips {
+                                if c.y == look_y(c.look) { c.y = look_y(b.caption.look) }
+                                c.look = b.caption.look
+                            } } }
+                        }
+                        .Ok(())
+                    }
                     .Err(bad) => .Err(bad)
                 }
             })?
@@ -255,6 +300,19 @@ pub fn call_tool(root: str, name: str, args: str) -> Reply
             if !a.path.starts_with("/") { fail Refused { why: "Give the full path of the file, starting with /." } }
             let id = import_file(root, .Editor, a.path)?
             .Text(media_line(media_named(load(root)?.edit, id)?))
+        }
+        "my_style" => {
+            let a = read_args<BrandArgs>(args)?
+            let dir = style_home()
+            let said = ""
+            if a.back { let _ = brand_back(dir)? }
+            if a.learn { said.push("Learned ${std.text.join(learn_brand(dir, root)?, ", ")}.\n") }
+            for p in [a.add_font ?? "/", a.add_logo ?? "/"] { if !p.starts_with("/") { fail Refused { why: "Give the full path of the file, starting with /." } } }
+            if a.add_font is .Some(p) { said.push("Added the font \"${add_font(dir, p)?}\".\n") }
+            if a.add_logo is .Some(p) { add_logo(dir, root, p)?; said.push("Saved the logo.\n") }
+            if a.change is .Some(c) { let _ = change_brand(dir, { mut b => try b.alter(c) })? }
+            if a.wear { let _ = wear_brand(dir, root, .Editor)?; said.push("The open video follows the style now. Check it with `see`.\n") }
+            .Text("${said}${load_brand(dir)?.describe()}")
         }
         "undo" => {
             let a = read_args<UndoArgs>(args)?
@@ -395,6 +453,7 @@ priv fn media_line(m: Media) -> str {
 pub fn timeline(e: Edit) -> str {
     let (w, h) = e.format.size()
     let out = "Video: ${e.format.label()}, ${w}x${h}, ${decimal(seconds(e.length()), 2)}s\n"
+    if e.badge is .Some(l) { out.push("logo ${corner_words(l.corner)}, size ${l.size}${if l.hidden { ", hidden" } else { "" }}\n") }
     for i in 0..e.tracks.len() {
         let t = e.tracks[e.tracks.len() - 1 - i]
         let kind = match t.kind { .Video => "video", .Text => "text", .Audio => if t.music { "music" } else { "sound" } }
@@ -416,6 +475,7 @@ priv fn clip_line(e: Edit, c: Clip) -> str {
             out.push(" from ${decimal(seconds(c.src_in), 2)} to ${decimal(seconds(c.src_in + c.source_len(c.len)), 2)}")
         }
     }
+    for (name, v) in [("font", c.font.clone()), ("ink", c.ink.clone()), ("paper", c.paper.clone())] { if !v.is_empty() { out.push(", ${name} ${v}") } }
     let plain = Clip { id: c.id, start: c.start, len: c.len }
     if c.speed != 100 { out.push(", speed ${c.speed}") }
     if c.volume != 100 { out.push(", volume ${c.volume}") }

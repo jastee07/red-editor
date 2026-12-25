@@ -4,7 +4,7 @@ namespace red
 
 /// Something for `main.blood` to do after the click has been handled.
 @derive(Eq)
-pub enum Want { Agent { text: str, drawing: u64 }, StopAgent, PickFiles, OpenFolder { path: str }, Export, StopExport, Fix { what: str, clips: Vec<u64> } }
+pub enum Want { Agent { text: str, drawing: u64 }, StopAgent, PickFiles, OpenFolder { path: str }, Export, StopExport, Fix { what: str, clips: Vec<u64> }, PickStyle { what: str } }
 
 pub enum Msg {
     Tick
@@ -51,6 +51,7 @@ pub enum Msg {
     CutWords { whole: bool }
     NewVersion
     OpenVersion { id: u64 }
+    House { what: StyleDo }
 }
 
 /// A drag on the timeline: what is held, and where the pointer went down.
@@ -104,6 +105,9 @@ pub struct Model {
     struck: Vec<u64> = []
     versions: Vec<(u64, str)> = []
     wants: Vec<Want> = []
+    /// The person's style, and the folder it is kept in.
+    brand: Brand = Brand {}
+    home: str = ""
 }
 
 pub fn Model.open(root: str, project: Project, talk: Talk) -> Model {
@@ -421,6 +425,7 @@ pub fn update(mut s: Model, move m: Msg, mut c: ui.Cmds<Msg>) needs { std.sys.Fs
             if word < s.script.len() { s.at = s.script[word].from }
         }
         .CutWords { whole } => s.cut_words(whole)
+        .House { what } => s.house(what)
         .NewVersion => {
             try {
                 let name = "Version ${versions(s.root)?.len() + 1}"

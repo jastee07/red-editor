@@ -46,6 +46,8 @@ pub enum Action {
     /// Puts a clip's sound on a track of its own, so it can be cut apart from the picture.
     DetachSound { clip: u64 },
     Set { clip: u64, text: Option<str> = .None, look: Option<Look> = .None, style: Style = Style {} },
+    /// The logo in this video only.
+    Logo { show: Option<bool> = .None, corner: Option<Corner> = .None, size: Option<i64> = .None },
 }
 
 /// What can be set on a clip. A field left out keeps its value.
@@ -79,6 +81,10 @@ pub struct Style {
     pub voice: Option<i64> = .None
     pub bass: Option<i64> = .None
     pub treble: Option<i64> = .None
+    /// For words. "" goes back to the look's own.
+    pub font: Option<str> = .None
+    pub ink: Option<str> = .None
+    pub paper: Option<str> = .None
 }
 
 @derive(Copy, Eq, Show, std.Json)
@@ -86,7 +92,7 @@ pub struct Style {
 pub struct Follow { pub at: f64, pub x: i64, pub y: i64 = 50 }
 
 /// Where words sit before anyone moves them, as percent of the frame.
-priv fn look_y(look: Look) -> i64 {
+pub fn look_y(look: Look) -> i64 {
     match look { .Title => 50, .Caption => 76, .Label => 84, .Hook => 20 }
 }
 
@@ -197,6 +203,13 @@ priv fn step(mut e: Edit, a: Action) fails { Refused } {
             let _ = lift(mut e, ti, ci)
             settle(mut e, ti, move c)?
         }
+        .Logo { show, corner, size } => {
+            let .Some(l) = e.badge.clone() else { fail Refused { why: "This video has no logo. `my_style` adds one." } }
+            if show is .Some(v) { l.hidden = !v }
+            if corner is .Some(v) { l.corner = v }
+            if size is .Some(v) { l.size = in_range("size", v, 3, 25)? }
+            e.badge = .Some(l)
+        }
     }
 }
 
@@ -244,7 +257,10 @@ priv fn settle(mut e: Edit, ti: u64, move c: Clip) fails { Refused } {
 priv fn check_clip(e: Edit, c: Clip) fails { Refused } {
     if c.start < 0 { fail Refused { why: "A clip cannot start before the video does." } }
     if c.len < 1 { fail Refused { why: "That would leave clip ${c.id} with no length." } }
-    if c.media == 0 { return }
+    if c.media == 0 {
+        if !e.has_font(c.font) { fail Refused { why: "There is no font \"${c.font}\" in this video." } }
+        return
+    }
     let .Some(mi) = e.find_media(c.media) else { fail Refused { why: "There is no file ${c.media}." } }
     let m = e.media[mi]
     if m.kind == .Image { return }
@@ -259,6 +275,10 @@ priv fn check_clip(e: Edit, c: Clip) fails { Refused } {
 priv fn in_range(name: str, v: i64, lo: i64, hi: i64) -> i64 fails { Refused } {
     if v < lo || v > hi { fail Refused { why: "${name} must be between ${lo} and ${hi}, not ${v}." } }
     v
+}
+
+priv fn color_or_none(name: str, v: str) -> str fails { Refused } {
+    if v.is_empty() || color_of(v) is .Some(_) { v.clone() } else { fail Refused { why: "${name} must be a colour such as #FFD400, not \"${v}\"." } }
 }
 
 priv fn restyle(mut c: Clip, s: Style) fails { Refused } {
@@ -292,6 +312,9 @@ priv fn restyle(mut c: Clip, s: Style) fails { Refused } {
     if s.voice is .Some(v) { c.voice = in_range("voice", v, 0, 100)? }
     if s.bass is .Some(v) { c.bass = in_range("bass", v, -12, 12)? }
     if s.treble is .Some(v) { c.treble = in_range("treble", v, -12, 12)? }
+    if s.font is .Some(v) { c.font = v.clone() }
+    if s.ink is .Some(v) { c.ink = color_or_none("ink", v)? }
+    if s.paper is .Some(v) { c.paper = color_or_none("paper", v)? }
     if s.follow is .Some(points) {
         if points.len() > 40 { fail Refused { why: "follow takes 40 points at most." } }
         c.follow = []

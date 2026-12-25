@@ -19,6 +19,8 @@ struct Crew {
     helper: Kid
     helper_said: std.bytes.Bytes
     picking: bool
+    /// What the files being picked are for: "" for footage, "font" or "logo".
+    pick_for: str
     poster: Kid
     poster_bytes: std.bytes.Bytes
     poster_for: u64
@@ -47,7 +49,7 @@ const POSTER_H: i64 = 81
 fn crew(me: str) -> Crew {
     Crew {
         player: Player.new(), agent: Kid.empty(), heard: std.bytes.Bytes.new(), grumble: "", asked: "", export: Kid.empty(), export_said: std.bytes.Bytes.new()
-        helper: Kid.empty(), helper_said: std.bytes.Bytes.new(), picking: false, poster: Kid.empty(), poster_bytes: std.bytes.Bytes.new(), poster_for: 0
+        helper: Kid.empty(), helper_said: std.bytes.Bytes.new(), picking: false, pick_for: "", poster: Kid.empty(), poster_bytes: std.bytes.Bytes.new(), poster_for: 0
         fixer: Kid.empty(), fixer_said: std.bytes.Bytes.new(), ear: Kid.empty(), ear_said: std.bytes.Bytes.new(), ear_for: 0
         seen: [], failed: [], stamp: (0, 0), look_at: 0, footage_at: 0, me: me.clone(), version: 0, calm_at: 0
     }
@@ -78,7 +80,7 @@ pub fn main() -> u8 {
         if red.cli.run(args) is .Some(code) { return code }
         let root = folder(args)
         try {
-            open_project(root, .Youtube)?
+            open_styled(style_home(), root, .Youtube)?
             ready(root)?
             run(root, load(root)?, load_talk(root)?)?
             0u8
@@ -95,6 +97,7 @@ fn run(root: str, project: Project, talk: Talk) needs { std.sys.Env, std.sys.Fs,
     let r = ui.app.Runner.open<Win, Msg>()
     defer r.close()
     let s = Model.open(root, project, talk)
+    s.home = style_home()
     let me = try { std.sys.Process.self_path()? } catch { e => fail trouble("Could not find Red itself", e) }
     let c = crew(me)
     let title = "${file_name(root)}"
@@ -139,6 +142,9 @@ fn tend(mut s: Model, mut c: Crew, now: u64) -> Found needs { std.sys.Env, std.s
     // The agent changes the project from its own program, so watch the files.
     if now >= c.look_at {
         c.look_at = now + 200_000_000
+        // The agent may have changed the style, or another window.
+        let brand = try { load_brand(s.home)? } catch { Refused { .. } => s.brand.clone() }
+        if brand != s.brand { s.brand = move brand; found.changed = true }
         let mark = stamp(s.root)
         if mark != c.stamp && s.hold is .None && !s.sliding {
             c.stamp = mark
@@ -231,6 +237,24 @@ fn grant(mut s: Model, mut c: Crew, move w: Want) needs { std.sys.Env, std.sys.F
         }
         .StopExport => { c.export.stop(); s.percent = .None }
         .OpenFolder { path } => open_folder(mut c, path)?
+        .PickStyle { what } => {
+            if c.helper.busy() { return }
+            let prompt = if what == "font" { "Choose a font file" } else { "Choose your logo" }
+            let cmd = std.sys.command(if std.os.target() is .MacOs { "osascript" } else { "zenity" })
+            if std.os.target() is .MacOs {
+                cmd.args = ["-e", "POSIX path of (choose file with prompt \"${prompt}\")"]
+            } else {
+                if std.sys.which("zenity", .AllowScripts) is .None {
+                    s.notice = "Red cannot open a file chooser here. In Talk, tell your editor where the file is."
+                    return
+                }
+                cmd.args = ["--file-selection", "--title=${prompt}"]
+            }
+            c.helper_said.clear()
+            c.pick_for = what.clone()
+            c.picking = true
+            c.helper.start(cmd, "", false)?
+        }
         .PickFiles => {
             if c.helper.busy() { return }
             let cmd = if std.os.target() is .MacOs {
@@ -248,6 +272,7 @@ fn grant(mut s: Model, mut c: Crew, move w: Want) needs { std.sys.Env, std.sys.F
                 zen
             }
             c.helper_said.clear()
+            c.pick_for = ""
             c.picking = true
             c.helper.start(cmd, "", false)?
         }
@@ -351,7 +376,15 @@ fn hear_helper(mut s: Model, mut c: Crew) -> bool needs { std.sys.Process } fail
     let picked = c.picking
     c.picking = false
     s.adding = false
-    if picked && !paths.is_empty() { add_files(mut s, mut c, paths)? }
+    if picked && !paths.is_empty() {
+        if c.pick_for.is_empty() { add_files(mut s, mut c, paths)? } else {
+            let cmd = std.sys.command(c.me)
+            cmd.args = ["style", s.root.clone(), c.pick_for.clone(), paths[0].clone()]
+            c.helper_said.clear()
+            s.adding = true
+            c.helper.start(cmd, "", true)?
+        }
+    }
     true
 }
 

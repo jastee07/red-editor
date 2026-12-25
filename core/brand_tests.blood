@@ -1,0 +1,158 @@
+/// The person's style: applying it, learning it, keeping it, and words that can always be read.
+namespace red.brand_tests
+
+priv fn mine() -> red.Brand {
+    let b = red.Brand { words_per_caption: 3, music: 25 }
+    b.title = red.Lettering { look: .Hook, ink: "#FFFFFF", paper: "#E5392E", scale: 110 }
+    b.caption = red.Lettering { look: .Caption, font: "Round", ink: "#FFD400", y: 88 }
+    b.mood = red.Style { warmth: .Some(15) }
+    let widths: Vec<i64> = Vec.filled(95, 500i64)
+    b.fonts = [red.Font { name: "Round", file: "font-1.ttf", widths }]
+    b.logo = .Some(red.Badge { file: "logo-1.png" })
+    b
+}
+
+test "new words and music follow the style, and what is asked for wins" {
+    let b = mine()
+    let e = red.action_tests.sample()
+    e.format = .Vertical
+    e.bring_fonts(b)
+    let actions: Vec<red.Action> = [
+        .Text { text: "Hi", start: 0.0, duration: 1.0 }
+        .Text { text: "low", start: 1.0, duration: 1.0, look: .Caption }
+        .Text { text: "blue", start: 2.0, duration: 1.0, look: .Caption, style: red.Style { ink: .Some("#3DA5FF") } }
+        .Place { media: 13 }
+    ]
+    red.action_tests.done(mut e, b.dress(e, actions))
+    let t = e.tracks[2].clips.clone()
+    assert t[0].look == .Hook && t[0].paper == "#E5392E" && t[0].scale == 110
+    // An upright video keeps captions clear of the app's buttons.
+    assert t[1].ink == "#FFD400" && t[1].font == "Round" && t[1].y == 76
+    assert t[2].ink == "#3DA5FF" && t[2].font == "Round"
+    assert e.tracks[3].clips[0].volume == 25
+}
+
+test "an empty style changes nothing" {
+    let b = red.Brand {}
+    let e = red.action_tests.sample()
+    let actions: Vec<red.Action> = [.Text { text: "Hi", start: 0.0, duration: 1.0 }, .Text { text: "low", start: 1.0, duration: 1.0, look: .Caption }]
+    assert b.dress(e, actions) == actions
+}
+
+test "a style learned from one video dresses another the same way" {
+    let a = red.action_tests.sample()
+    red.action_tests.done(mut a, [
+        .Place { media: 10, to: .Some(4.0), style: red.Style { warmth: .Some(15) } }
+        .Place { media: 13, style: red.Style { volume: .Some(30) } }
+        .Text { text: "one two three", start: 0.0, duration: 1.0, look: .Caption, style: red.Style { ink: .Some("#FFD400"), y: .Some(70) } }
+        .Text { text: "four five six", start: 1.0, duration: 1.0, look: .Caption, style: red.Style { ink: .Some("#FFD400"), y: .Some(70) } }
+        .Text { text: "odd one", start: 2.0, duration: 1.0, look: .Caption }
+    ])
+    let b = red.Brand {}
+    let learned = b.learn(a)
+    assert learned.contains("the captions") && !learned.contains("the titles")
+    assert b.caption.ink == "#FFD400" && b.caption.y == 70 && b.words_per_caption == 3
+    assert b.music == 30 && b.mood.warmth == .Some(15)
+
+    let c = red.action_tests.sample()
+    red.action_tests.done(mut c, [
+        .Place { media: 10, to: .Some(4.0) }, .Place { media: 10, to: .Some(4.0), style: red.Style { brightness: .Some(130) } }
+        .Text { text: "low", start: 0.0, duration: 1.0, look: .Caption }
+    ])
+    c.wear(b)
+    assert c.fault() == .None
+    assert c.tracks[2].clips[0].ink == "#FFD400" && c.tracks[2].clips[0].y == 70
+    // A corrected picture keeps its correction.
+    assert c.tracks[0].clips[0].warmth == 15 && c.tracks[0].clips[1].warmth == 0
+    let once = c.clone()
+    c.wear(b)
+    assert c == once
+}
+
+test "words can be read whatever colours are chosen" {
+    for r in [0i64, 90, 128, 200, 255] { for g in [0i64, 90, 128, 200, 255] { for b in [0i64, 90, 128, 200, 255] {
+        let digits = "0123456789ABCDEF"
+        let c = "#"
+        for v in [r, g, b] { c.push(digits[(v / 16).to_u64()..(v / 16 + 1).to_u64()]); c.push(digits[(v % 16).to_u64()..(v % 16 + 1).to_u64()]) }
+        assert red.contrast(c, red.against(c)) >= 4.5
+        assert red.contrast(red.readable("#808080", c), c) >= 4.5
+    } } }
+    assert red.readable("#FFD400", "#141414") == "#FFD400"
+    assert red.color_of("yellow") == .None && red.color_of("#12345G") == .None
+}
+
+test "the logo keeps clear of the edges and of the buttons on reels" {
+    for f in [red.Format.Youtube, .Vertical, .Square, .Portrait] {
+        let (w, h) = f.size()
+        for corner in [red.Corner.TopLeft, .TopRight, .BottomLeft, .BottomRight] {
+            for size in [3i64, 9, 25] {
+                let (bw, bh, x, y) = red.badge_place(red.Badge { file: "l.png", corner, size }, f, w, h)
+                assert x > 0 && y > 0 && bw + x * 2 <= w && bh + y * 2 <= h
+                if f != .Vertical { continue }
+                assert y * 100 >= h * 12
+                if corner == .BottomRight { assert x * 100 >= w * 15 }
+                if corner == .BottomLeft || corner == .BottomRight { assert y * 100 >= h * 32 }
+            }
+        }
+    }
+}
+
+test "the logo and the colours are in the picture that is previewed and exported" {
+    let e = red.action_tests.sample()
+    red.action_tests.done(mut e, [.Place { media: 10, to: .Some(2.0) }, .Text { text: "low", start: 0.0, duration: 1.0, look: .Caption }])
+    let plain = red.picture(e, "/v", 0, 30, 640, 360)
+    e.wear(mine())
+    let j = red.picture(e, "/v", 0, 30, 640, 360)
+    assert j.count == plain.count + 1 && j.inputs.contains("/v/.red/style/logo-1.png")
+    assert j.filter.contains("fontcolor=0xFFD400") && j.filter.contains("fontfile=../style/font-1.ttf")
+    red.action_tests.done(mut e, [.Logo { show: .Some(false) }])
+    assert red.picture(e, "/v", 0, 30, 640, 360).count == plain.count
+}
+
+test "the style is kept between videos, and its last change can be taken back" {
+    provide { std.sys.MemFs } {
+        try {
+            assert red.load_brand("/home/.red")? == red.Brand {}
+            let yellow = red.BrandChange { caption: red.LetterChange { ink: .Some("#FFD400") } }
+            let _ = red.change_brand("/home/.red", { mut b => try b.alter(yellow) })?
+            red.open_styled("/home/.red", "/v", .Youtube)?
+            assert red.load_brand("/home/.red")?.caption.ink == "#FFD400"
+            let bad = red.BrandChange { caption: red.LetterChange { font: .Some("Nope") } }
+            assert (try red.change_brand("/home/.red", { mut b => try b.alter(bad) })) is .Err(_)
+            assert red.load_brand("/home/.red")?.caption.ink == "#FFD400"
+            assert red.brand_back("/home/.red")? == red.Brand {}
+            assert red.brand_back("/home/.red")?.caption.ink == "#FFD400"
+        } catch { red.Refused { why } => { assert why == "" } }
+    }
+}
+
+test "a style and a project from an older Red can be read" {
+    let b = try { std.json.decode<red.Brand>("{\"music\":30}")? } catch { std.json.Bad { .. } => red.Brand {} }
+    assert b.music == 30 && b.caption.look == .Caption
+    let old = "{\"format\":\"youtube\",\"tracks\":[{\"id\":1,\"name\":\"Text\",\"kind\":\"text\",\"clips\":[{\"id\":2,\"start\":0,\"len\":30,\"text\":\"Hi\"}]}],\"next_id\":3}"
+    let e = try { std.json.decode<red.Edit>(old)? } catch { std.json.Bad { .. } => red.Edit {} }
+    assert e.tracks.len() == 1 && e.tracks[0].clips[0].ink == "" && e.badge == .None && e.fault() == .None
+}
+
+test "using the style on a video is one step to undo" {
+    provide { std.sys.MemFs } {
+        try {
+            red.open_project("/v", .Youtube)?
+            let _ = red.change("/v", .You, "Words", { mut e => try e.apply(.Text { text: "low", start: 0.0, duration: 1.0, look: .Caption }) })?
+            let b = red.BrandChange { caption: red.LetterChange { ink: .Some("#FFD400") } }
+            let _ = red.change_brand("/s", { mut now => try now.alter(b) })?
+            let p = red.wear_brand("/s", "/v", .You)?
+            assert p.at == 3 && p.edit.tracks[2].clips[0].ink == "#FFD400"
+            assert red.travel("/v", true)? == "Used your style"
+            assert red.load("/v")?.edit.tracks[2].clips[0].ink == ""
+        } catch { red.Refused { why } => { assert why == "" } }
+    }
+}
+
+test "the letters of the bundled font are measured as the build measured them" {
+    let bytes = try { std.enc.base64_decode_vec(std.bytes.of_str(red.SEMIBOLD_BASE64), .Standard)? } catch { _ => [] }
+    let w = red.font_widths(bytes) ?? []
+    assert w.len() == 95
+    for i in 0..95u64 { assert (w[i] - red.SEMIBOLD_WIDTHS[i]).abs() <= 1 }
+    assert red.font_widths([1u8, 2u8, 3u8]) is .None
+}

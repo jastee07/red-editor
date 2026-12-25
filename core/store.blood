@@ -10,6 +10,7 @@
 ///   .red/history/       the edit after each step
 ///   .red/versions/      other versions of the video, such as a reel cut from it
 ///   .red/made/          steadied footage
+///   .red/style/         the fonts and logo this video uses
 ///   .red/words/         transcripts, one per file
 ///   .red/cache/         everything that can be made again
 /// ```
@@ -111,8 +112,11 @@ pub fn load(root: str) -> Project needs { std.sys.Fs } fails { Refused } {
 
 /// Waits until no other program is changing the project or the talk. Closing the file gives the
 /// turn to the next one.
-priv fn take_turn(root: str) -> std.os.Fd needs { std.sys.Fs } fails { Refused } {
-    let fd = try { std.sys.Fs.open(std.path.join(red_dir(root), "lock"), .ReadWriteCreateNoFollow)? } catch {
+priv fn take_turn(root: str) -> std.os.Fd needs { std.sys.Fs } fails { Refused } { turn_in(red_dir(root))? }
+
+/// The same for any folder of Red's own.
+pub fn turn_in(dir: str) -> std.os.Fd needs { std.sys.Fs } fails { Refused } {
+    let fd = try { std.sys.Fs.open(std.path.join(dir, "lock"), .ReadWriteCreateNoFollow)? } catch {
         e => fail trouble("Could not lock the project", e)
     }
     let problem: Option<Refused> = try { std.sys.Fs.lock(fd, .Exclusive)?; .None } catch {

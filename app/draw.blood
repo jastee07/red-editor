@@ -40,11 +40,12 @@ priv fn side(s: Model, h: f32, mut v: ui.View<Msg>) {
             press(mut v, "talk", "Talk", if s.tab == 0 { .Plain } else { .Quiet }, .Tab { choice: 0 })
             press(mut v, "script", "Script", if s.tab == 2 { .Plain } else { .Quiet }, .Tab { choice: 2 })
             press(mut v, "footage", "Footage", if s.tab == 1 { .Plain } else { .Quiet }, .Tab { choice: 1 })
+            press(mut v, "style", "Style", if s.tab == 3 { .Plain } else { .Quiet }, .Tab { choice: 3 })
             v.space()
-            if s.adding { v.text("adding", "Adding files", words(mut v, 12.0, ui.FACE_REGULAR, c_soft())) } else { press(mut v, "add", "Add files", if s.shown.media.is_empty() { .Main } else { .Plain }, .AddFiles) }
+            if s.adding { v.text("adding", "Adding files", words(mut v, 12.0, ui.FACE_REGULAR, c_soft())) } else { press(mut v, "add", "Add", if s.shown.media.is_empty() { .Main } else { .Plain }, .AddFiles) }
         }
-        if s.tab == 1 { footage(s, mut v) } else if s.tab == 2 {
-            script(s, mut v)
+        if s.tab == 1 { footage(s, mut v) } else if s.tab >= 2 {
+            if s.tab == 2 { script(s, mut v) } else { style_tab(s, mut v) }
             if !s.notice.is_empty() {
                 let st = v.style(ui.Style { pad: ui.Insets.all(14.0) })
                 v.col("told", ui.Box { style: st }) { mut v => told_you(s, mut v) }

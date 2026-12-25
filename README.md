@@ -10,6 +10,7 @@ A video editor for people who don't edit. You talk to an agent, it does the cutt
 - **Fix the sound.** Click a clip and press Fix the sound: less background noise, a clearer voice, and every voice at about the same loudness. Exports are set to the loudness YouTube, Instagram and TikTok play at.
 - **Fix the colour.** Fix the colour corrects dark, flat or tinted shots. Sliders do the rest, and the agent can match one shot to another.
 - **Versions.** Make a reel from a finished video, or try an idea, without touching the original.
+- **Your style.** Red remembers your fonts, colours, captions, logo, music level and pace, and starts every new video with them.
 - **Layers.** Text, b-roll, main footage and music each have their own tracks.
 - **Shapes.** YouTube (16:9), Reel (9:16, also for Shorts and TikTok), Square (1:1) and Portrait (4:5). Switch at any time. Text wraps to fit; ask the agent to check the framing.
 
@@ -53,8 +54,20 @@ You need Clang 16 or newer, ffmpeg, Claude Code, a Vulkan driver, and [wgpu-nati
 
 Click the picture or the timeline first to use these keys: Space plays, the arrows step one frame (one second with Shift), S splits, D draws, Delete removes the selected clip, and Cmd+Z undoes.
 
+## Your style
+
+The **Style** tab shows how your videos look: fonts, colours, captions and logo. New videos, titles and captions follow it.
+
+- **Copy from this video** learns your style from a video you already like. **Use on this video** gives an older video your style, and Undo takes it back.
+- **Add a font** takes a .ttf or .otf file. **Choose a logo** takes a picture, best a PNG with a clear background. On reels the logo keeps clear of the buttons Instagram and TikTok draw on top.
+- Or just ask: "Make my captions yellow from now on" changes your style. "Make this caption yellow" changes only that one.
+- Letters get a dark or light edge so they can be read on any picture. On a box, a colour that would vanish turns black or white.
+
+It is kept in `~/.red/style.json`, with your fonts and logo in `~/.red/style`. Each video keeps its own copy of the files it uses.
+
 ## Things to ask for
 
+- "Save this look as my style."
 - "Fix the sound and the colours, and take out the ums."
 - "Make a 30 second reel from this as a new version. Keep me in the frame."
 - "Cut the b-roll to the beat of the music."

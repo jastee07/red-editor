@@ -11,6 +11,7 @@ pub const HELP: str = """
     red frame FOLDER SECONDS OUT.jpg   save one frame
     red export FOLDER [OUT.mp4]        write the finished video
     red fix FOLDER sound|color|steady|pauses [CLIP...]   repair clips
+    red style FOLDER [use|learn|font FILE|logo FILE]   see or change your style
     red mcp FOLDER          serve the editing tools to an agent
     red doctor              check that everything Red needs is installed
     """
@@ -18,7 +19,7 @@ pub const HELP: str = """
 /// Runs one command and returns the exit status, or `None` when it is not one of these.
 pub fn run(args: Vec<str>) -> Option<u8> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     if args.is_empty() { return .None }
-    let known: Vec<str> = ["new", "add", "edit", "look", "frame", "export", "mcp", "mix", "levels", "fix", "doctor", "help", "--help", "-h"]
+    let known: Vec<str> = ["new", "add", "edit", "look", "frame", "export", "mcp", "mix", "levels", "fix", "style", "doctor", "help", "--help", "-h"]
     if !known.contains(args[0]) {
         // One name is a video to open. More than that is a mistyped command.
         if args.len() < 2 { return .None }
@@ -67,7 +68,7 @@ priv fn command(args: Vec<str>) needs { std.sys.Env, std.sys.Fs, std.sys.Process
     let root = full_path(need(args, 1, "which folder")?)
     if verb == "new" {
         let format: red.Format = if args.len() > 2 { format_named(args[2])? } else { .Youtube }
-        red.open_project(root, format)?
+        red.open_styled(red.style_home(), root, format)?
         say("Made ${root}. Put your footage in ${red.footage_dir(root)}.")
         return
     }
@@ -120,6 +121,20 @@ priv fn command(args: Vec<str>) needs { std.sys.Env, std.sys.Fs, std.sys.Process
                 "steady" => for id in ids { red.steady(root, .You, id)? }
                 _ => fail red.Refused { why: "Red can fix sound, color, steady or pauses, not ${what}." }
             }
+        }
+        // The window calls this for files that were picked.
+        "style" => {
+            let dir = red.style_home()
+            let what = if args.len() > 2 { args[2].clone() } else { "" }
+            match what {
+                "" => ()
+                "use" => { let _ = red.wear_brand(dir, root, .You)? }
+                "learn" => { let _ = red.learn_brand(dir, root)? }
+                "font" => { let _ = red.add_font(dir, full_path(need(args, 3, "which font file")?))? }
+                "logo" => red.add_logo(dir, root, full_path(need(args, 3, "which picture")?))?
+                _ => fail red.Refused { why: "Red cannot do \"${what}\" with your style. `red help` lists the commands." }
+            }
+            say(red.load_brand(dir)?.describe().trim())
         }
         "look" => say(red.overview(root)?.trim())
         "frame" => {

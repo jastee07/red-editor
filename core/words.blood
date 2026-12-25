@@ -31,28 +31,44 @@ priv fn look_size(l: Look, tall: bool) -> i64 {
     }
 }
 
+/// The font file a clip's words are drawn with, as ffmpeg finds it from the cache folder, and the
+/// widths of its letters. A font that is gone gives way to the look's own.
+pub fn face_of(e: Edit, c: Clip) -> (str, Vec<i64>) {
+    if e.fonts.find_index({ f => f.name == c.font && f.widths.len() == 95 }) is .Some(i) { return ("../style/${e.fonts[i].file}", e.fonts[i].widths.clone()) }
+    let stand: Look = match c.font { "clean" => .Title, "bold" => .Caption, _ => c.look }
+    (stand.font_file(), look_widths(stand))
+}
+
+priv fn look_widths(l: Look) -> Vec<i64> {
+    let out: Vec<i64> = []
+    for i in 0..95u64 { out.push(if l == .Caption || l == .Hook { EXTRABOLD_WIDTHS[i] } else { SEMIBOLD_WIDTHS[i] }) }
+    out
+}
+
 /// Width of `text` in thousandths of its size.
-pub fn text_width(l: Look, text: str) -> i64 {
-    let heavy = l == .Caption || l == .Hook
+pub fn text_width(l: Look, text: str) -> i64 { width_in(look_widths(l), text) }
+
+priv fn width_in(widths: Vec<i64>, text: str) -> i64 {
     let total: i64 = 0
     for ch in text.chars() {
         total += if ch < 32 || ch > 126 { 640 }
-            else if heavy { EXTRABOLD_WIDTHS[(ch - 32).to_u64()] }
-            else { SEMIBOLD_WIDTHS[(ch - 32).to_u64()] }
+            else { widths[(ch - 32).to_u64()] }
     }
     total
 }
 
 /// Breaks `text` into lines no wider than `limit` (thousandths of the size). Written line breaks
 /// stay; a single word wider than the line gets a line of its own.
-pub fn wrap(l: Look, text: str, limit: i64) -> Vec<str> {
+pub fn wrap(l: Look, text: str, limit: i64) -> Vec<str> { wrap_in(look_widths(l), text, limit) }
+
+priv fn wrap_in(widths: Vec<i64>, text: str, limit: i64) -> Vec<str> {
     let out: Vec<str> = []
     for para in text.lines() {
         let line = ""
         for word in para.split(" ") {
             if word.is_empty() { continue }
             let longer = if line.is_empty() { word.clone() } else { "${line} ${word}" }
-            if line.is_empty() || text_width(l, longer) <= limit { line = move longer }
+            if line.is_empty() || width_in(widths, longer) <= limit { line = move longer }
             else {
                 out.push(move line)
                 line = word.clone()
@@ -65,33 +81,38 @@ pub fn wrap(l: Look, text: str, limit: i64) -> Vec<str> {
 
 /// Wraps to as few lines as fit, then narrows them until they are about even, so no line is left
 /// with a single word.
-pub fn balanced(l: Look, text: str, limit: i64) -> Vec<str> {
-    let best = wrap(l, text, limit)
+pub fn balanced(l: Look, text: str, limit: i64) -> Vec<str> { balanced_in(look_widths(l), text, limit) }
+
+priv fn balanced_in(widths: Vec<i64>, text: str, limit: i64) -> Vec<str> {
+    let best = wrap_in(widths, text, limit)
     if best.len() < 2 { return best }
     let lo = limit / 3
     let hi = limit
     while hi - lo > 100 {
         let mid = (lo + hi) / 2
-        let tried = wrap(l, text, mid)
-        let fits = tried.len() == best.len() && tried.find_index({ t => text_width(l, t) > mid }) is .None
+        let tried = wrap_in(widths, text, mid)
+        let fits = tried.len() == best.len() && tried.find_index({ t => width_in(widths, t) > mid }) is .None
         if fits { best = move tried; hi = mid } else { lo = mid }
     }
     best
 }
 
-/// Where each line of `c`'s words goes in a `w` by `h` frame.
-pub fn set_words(c: Clip, w: i64, h: i64) -> Setting {
+/// Where each line of `c`'s words goes in a `w` by `h` frame, in the look's own font.
+pub fn set_words(c: Clip, w: i64, h: i64) -> Setting { set_in(c, look_widths(c.look), w, h) }
+
+/// The same with the letter widths of another font.
+pub fn set_in(c: Clip, widths: Vec<i64>, w: i64, h: i64) -> Setting {
     let short = std.num.min<i64>(w, h)
     let size = std.num.max<i64>(short * look_size(c.look, h > w) * c.scale / 100_000, 6)
     let limit = w * 860 / size
-    let lines = balanced(c.look, c.text, limit)
+    let lines = balanced_in(widths, c.text, limit)
     let pitch = size * (if c.look == .Hook { 142 } else { 116 }) / 100
     let n = lines.len().to_i64()
     // Capitals are about 0.69 of the size tall, so the block looks centred on them.
     let first = h * c.y / 100 - pitch * (n - 1) / 2 + size * 34 / 100
     let out = Setting { size }
     for i in 0..lines.len() {
-        let px = text_width(c.look, lines[i]) * size / 1000
+        let px = width_in(widths, lines[i]) * size / 1000
         // Words stay inside the frame even when they are placed near its edge.
         let half = px / 2 + size / 2
         let x = w * c.x / 100

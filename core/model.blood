@@ -122,6 +122,11 @@ pub struct Clip {
     pub treble: i64 = 0
     pub text: str = ""
     pub look: Look = .Title
+    /// "" is the look's own. Fonts are "clean", "bold" or the name of one in `Edit.fonts`; colours are
+    /// `#RRGGBB`, `ink` for the letters and `paper` for the box behind them.
+    pub font: str = ""
+    pub ink: str = ""
+    pub paper: str = ""
 }
 
 /// Where a crop looks at one moment, in percent of the picture.
@@ -158,6 +163,9 @@ pub struct Edit {
     pub format: Format = .Youtube
     pub media: Vec<Media> = []
     pub tracks: Vec<Track> = []
+    /// Fonts the person added, and their logo. The files are in `.red/style`.
+    pub fonts: Vec<Font> = []
+    pub badge: Option<Badge> = .None
     pub next_id: u64 = 1
 }
 
