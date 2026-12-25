@@ -174,24 +174,19 @@ priv fn example(s: Model, t: Term, mut v: ui.View<Msg>) {
     v.stack("example", ui.Box { w: .Fixed(w), h: .Fixed(h), style: st }) { mut v =>
         if !s.lesson.picture.is_none() { v.image("p", ui.Size { w, h }, s.lesson.picture) }
         let (left, right) = demo_sides(t.word, s.lesson.tick)
-        v.col("sides", ui.Box { w: .Fill, h: .Fixed(DEMO_H.to_f32()), justify: .Start }) { mut v =>
-            v.spacer("air", .Fill, .Fixed(6.0))
-            v.row("r", ui.Box { w: .Fill }) { mut v =>
-                v.spacer("in", .Fixed(6.0), .Fixed(1.0))
-                if !left.is_empty() { tag(mut v, "a", left) }
-                if !right.is_empty() {
-                    v.spacer("mid", .Fixed(if left.is_empty() { 160.0 } else { 108.0 }), .Fixed(1.0))
-                    tag(mut v, "b", right)
+        for (key, x, side) in [("a", 6.0f32, left), ("b", DEMO_W.to_f32() / 2.0 + 6.0, right)] {
+            if side.is_empty() { continue }
+            v.col(key, ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                v.spacer("y", .Fill, .Fixed(6.0))
+                v.row("r", ui.Box { w: .Fill }) { mut v =>
+                    v.spacer("x", .Fixed(x), .Fixed(1.0))
+                    let st = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x000000, 0.6)), radius: 4.0, pad: ui.Insets.xy(6.0, 2.0) })
+                    v.row("tag", ui.Box { w: .Hug, h: .Hug, style: st }) { mut v => v.text("t", side, words(mut v, 11.0, ui.FACE_MEDIUM, c_ink())) }
                 }
             }
         }
         if demo_words(t.word, s.lesson.tick) is .Some(l) { laid(l, t.word == "Safe zone", mut v) }
     }
-}
-
-priv fn tag(mut v: ui.View<Msg>, key: str, text: str) {
-    let st = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x000000, 0.6)), radius: 4.0, pad: ui.Insets.xy(6.0, 2.0) })
-    v.row(key, ui.Box { style: st }) { mut v => v.text("t", text, words(mut v, 11.0, ui.FACE_MEDIUM, c_ink())) }
 }
 
 /// Words on the example, set about as they are in a video.
@@ -204,10 +199,10 @@ priv fn laid(l: Laid, small: bool, mut v: ui.View<Msg>) {
     }
     v.col("laid", ui.Box { w: .Fill, h: .Fill, align: if l.look == .Label { .Start } else { .Center } }) { mut v =>
         v.spacer("y", .Fill, .Fixed(down))
-        v.row("r", ui.Box {}) { mut v =>
+        v.row("r", ui.Box { w: if l.look == .Label { .Fill } else { .Hug }, h: .Hug }) { mut v =>
             if l.look == .Label { v.spacer("x", .Fixed(16.0), .Fixed(1.0)) }
             let st = v.style(ui.Style { bg: .Some(paper), radius: 3.0, pad: ui.Insets.xy(8.0, 3.0) })
-            v.row("b", ui.Box { style: st }) { mut v => v.text("t", l.text, words(mut v, size, ui.FACE_BOLD, ink)) }
+            v.row("b", ui.Box { w: .Hug, h: .Hug, style: st }) { mut v => v.text("t", l.text, words(mut v, size, ui.FACE_BOLD, ink)) }
         }
     }
 }

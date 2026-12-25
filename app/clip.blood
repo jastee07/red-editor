@@ -147,7 +147,7 @@ priv fn group(mut v: ui.View<Msg>, name: str, changed: bool, picture: bool) {
         v.text("n", name, words(mut v, 13.0, ui.FACE_SEMIBOLD, c_soft()))
         v.space()
         if changed { press(mut v, "back", "Reset", .Quiet, .Reset { picture }) }
-        topic_link(mut v, "words", "Words", if picture { .Colour } else { .Sound })
+        topic_link(mut v, "words", if picture { "Colour words" } else { "Sound words" }, if picture { .Colour } else { .Sound })
     }
 }
 

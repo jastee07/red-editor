@@ -166,6 +166,8 @@ pub fn pointing_marks(s: Model, all: Vec<Lane>, scale: Scale, mut v: ui.View<Msg
             if s.shown.tracks[l.track].id != t.track { continue }
             let (a, b) = (scale.x(t.from), scale.x(t.to))
             if b < 0.0 || a > scale.width { continue }
+            // A flag above the rows stays in sight when the playhead stands on the line.
+            laid_at(mut v, "flag${i}", std.f64.clamp(a - 4.0, 0.0, scale.width - 9.0), RULER - 5.0, 9.0, 5.0, fresh)
             // A cut is a line through its row, and a changed stretch a bar under it.
             if t.from == t.to { laid_at(mut v, "new${i}", std.f64.max(a - 1.5, 0.0), RULER + l.y, 3.0, l.h, fresh) } else {
                 let left = std.f64.max(a, 0.0)
@@ -218,7 +220,7 @@ pub fn pointing_card(s: Model, mut v: ui.View<Msg>) {
             let used: u64 = 0
             for i in 0..ideas.len() {
                 used += ideas[i].len + 3
-                if used > 33 { break }
+                if used > 35 { break }
                 let one = v.style(ui.Style {
                     bg: .Some(c_raised()), hover_bg: .Some(c_lit()), pressed_bg: .Some(c_lit()), color: .Some(c_ink()), hover_color: .Some(c_ink()), pressed_color: .Some(c_ink())
                     radius: 6.0, pad: ui.Insets.xy(8.0, 4.0), font: ui.Font.sized(12.0, ui.FACE_MEDIUM)
