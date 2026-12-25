@@ -36,6 +36,17 @@ pub enum Action {
         look: Look = .Title
         style: Style = Style {}
     },
+    /// Puts motion graphics on screen: a saved `template`, or a `design` made for this video.
+    /// `fields` changes some of its values. Without `duration` it stays long enough to be read.
+    Graphic {
+        start: f64
+        duration: Option<f64> = .None
+        template: str = ""
+        design: Option<Graphic> = .None
+        fields: Vec<Field> = []
+        track: Option<u64> = .None
+        style: Style = Style {}
+    },
     Split { clip: u64, at: f64 },
     /// New edges for a clip. `ripple` moves later clips on every track to close or open the gap.
     Trim { clip: u64, start: Option<f64> = .None, end: Option<f64> = .None, ripple: bool = false },
@@ -43,7 +54,16 @@ pub enum Action {
     Remove { clip: u64, ripple: bool = false },
     /// Takes a stretch of time out of the whole video and closes the gap.
     Cut { from: f64, to: f64 },
-    Set { clip: u64, text: Option<str> = .None, look: Option<Look> = .None, style: Style = Style {} },
+    Set {
+        clip: u64
+        text: Option<str> = .None
+        look: Option<Look> = .None
+        /// New values for a graphic, or a new design for it. A new design keeps the values that were
+        /// set for fields it still has.
+        fields: Vec<Field> = []
+        design: Option<Graphic> = .None
+        style: Style = Style {}
+    },
 }
 
 /// What can be set on a clip. A field left out keeps its value.
@@ -116,6 +136,23 @@ priv fn step(mut e: Edit, a: Action) fails { Refused } {
             restyle(mut c, style)?
             settle(mut e, ti, move c)?
         }
+        .Graphic { start, duration, template, design, fields, track, style } => {
+            let .Some(g) = design.clone() else {
+                fail Refused { why: if template.is_empty() { "Give the graphic a template or a design." } else { "There is no template \"${template}\"." } }
+            }
+            g.fill(fields)?
+            g.check()?
+            let at = frames(start)
+            let long = if duration is .Some(d) { frames(d) } else { g.reading_time()? }
+            let ti = match track {
+                .Some(id) => track_at(e, id)?
+                .None => graphics_track(mut e, at, at + long)
+            }
+            if e.tracks[ti].kind != .Text { fail Refused { why: "\"${e.tracks[ti].name}\" cannot hold graphics; a text track can." } }
+            let c = Clip { id: e.new_id(), start: at, len: long, graphic: .Some(move g) }
+            restyle(mut c, style)?
+            settle(mut e, ti, move c)?
+        }
         .Split { clip, at } => {
             let _ = split(mut e, clip, frames(at))?
         }
@@ -141,9 +178,18 @@ priv fn step(mut e: Edit, a: Action) fails { Refused } {
             if b <= a { fail Refused { why: "Nothing to cut between ${clock(frames(from))} and ${clock(frames(to))}." } }
             cut(mut e, a, b)
         }
-        .Set { clip, text, look, style } => {
+        .Set { clip, text, look, fields, design, style } => {
             let (ti, ci) = clip_at(e, clip)?
             let c = e.tracks[ti].clips[ci].clone()
+            if c.graphic.clone() is .Some(old) {
+                if text is .Some(_) || look is .Some(_) { fail Refused { why: "Clip ${clip} is a graphic. Change its words with `fields`: ${field_names(old)}." } }
+                let g = design.clone() ?? old.clone()
+                if design is .Some(_) {
+                    for f in old.fields { if g.fields.find_index({ o => o.name == f.name }) is .Some(i) { g.fields[i].value = f.value.clone() } }
+                }
+                g.fill(fields)?
+                c.graphic = .Some(move g)
+            } else if !fields.is_empty() || design is .Some(_) { fail Refused { why: "Clip ${clip} is not a graphic." } }
             if text is .Some(t) {
                 if c.media != 0 { fail Refused { why: "Clip ${clip} is not text." } }
                 if t.trim().is_empty() { fail Refused { why: "The text is empty." } }
@@ -176,12 +222,31 @@ priv fn add_track(mut e: Edit, name: str, kind: TrackKind, music: bool) {
     let _ = try e.tracks.insert(at, move t)
 }
 
-/// The lowest track of `kind`, made if there is none.
+/// The lowest track of `kind`, made if there is none. Tracks for graphics are left to graphics.
 priv fn first_track(mut e: Edit, kind: TrackKind, name: str) -> u64 {
-    if e.tracks.find_index({ t => t.kind == kind }) is .Some(ti) { return ti }
+    if e.tracks.find_index({ t => t.kind == kind && !t.for_graphics() }) is .Some(ti) { return ti }
     add_track(mut e, name, kind, false)
-    e.tracks.find_index({ t => t.kind == kind }) ?? 0
+    e.tracks.find_index({ t => t.kind == kind && !t.for_graphics() }) ?? 0
 }
+
+/// A track with nothing on it from `from` to `to`, for a graphic. Made if there is none: above the
+/// pictures and the graphics already there, and under every title and caption.
+priv fn graphics_track(mut e: Edit, from: i64, to: i64) -> u64 {
+    let at = e.tracks.find_index({ t => t.kind != .Video }) ?? e.tracks.len()
+    let n: u64 = 0
+    for ti in 0..e.tracks.len() {
+        if !e.tracks[ti].for_graphics() { continue }
+        n += 1
+        at = ti + 1
+        let taken = e.tracks[ti].clips.find_index({ c => c.start < to && from < c.end() }) is .Some(_)
+        if !taken && !e.tracks[ti].hidden { return ti }
+    }
+    let t = Track { id: e.new_id(), name: if n == 0 { GRAPHICS.clone() } else { "${GRAPHICS} ${n + 1}" }, kind: .Text }
+    let _ = try e.tracks.insert(at, move t)
+    at
+}
+
+pub fn field_names(g: Graphic) -> str { if g.fields.is_empty() { "it has none" } else { std.text.join([f.name.clone() for f in g.fields], ", ") } }
 
 priv fn lift(mut e: Edit, ti: u64, ci: u64) -> Clip {
     e.tracks[ti].clips.try_remove(ci) ?? Clip { id: 0, start: 0, len: 1 }
@@ -204,6 +269,10 @@ priv fn settle(mut e: Edit, ti: u64, move c: Clip) fails { Refused } {
 priv fn check_clip(e: Edit, c: Clip) fails { Refused } {
     if c.start < 0 { fail Refused { why: "A clip cannot start before the video does." } }
     if c.len < 1 { fail Refused { why: "That would leave clip ${c.id} with no length." } }
+    if c.graphic is .Some(g) {
+        g.check()?
+        if c.src_in < 0 || c.src_in + c.len > c.whole() || c.speed != 100 { fail Refused { why: "Clip ${c.id} shows a part of its graphic that is not there." } }
+    }
     if c.media == 0 { return }
     let .Some(mi) = e.find_media(c.media) else { fail Refused { why: "There is no file ${c.media}." } }
     let m = e.media[mi]
@@ -224,6 +293,7 @@ priv fn in_range(name: str, v: i64, lo: i64, hi: i64) -> i64 fails { Refused } {
 priv fn restyle(mut c: Clip, s: Style) fails { Refused } {
     if s.volume is .Some(v) { c.volume = in_range("volume", v, 0, 400)? }
     if s.speed is .Some(v) {
+        if c.graphic is .Some(_) { fail Refused { why: "A graphic has no speed. Its layers say when they move; change those, or how long the clip is." } }
         let new = in_range("speed", v, 25, 400)?
         // The same part of the file plays, so the clip gets shorter or longer.
         c.len = std.num.max<i64>(c.source_len(c.len) * 100 / new, 1)
@@ -282,6 +352,11 @@ priv fn split_at(mut t: Track, ci: u64, at: i64, new: u64) {
     let right = t.clips[ci].clone()
     let left_len = at - right.start
     right.id = new
+    if right.graphic is .Some(_) {
+        // Both halves go on showing the one graphic, so it does not come in twice.
+        right.run = right.whole()
+        t.clips[ci].run = right.run
+    }
     right.src_in += right.source_len(left_len)
     right.start = at
     right.len -= left_len
@@ -316,9 +391,23 @@ priv fn trim(mut e: Edit, id: u64, start: Option<f64>, end: Option<f64>, ripple:
         let moved = from - c.start
         c.src_in += if moved >= 0 { c.source_len(moved) } else { 0 - c.source_len(0 - moved) }
     }
+    let len = if ripple { c.len + (b - old_end) } else { b - a }
+    if c.graphic is .Some(_) { c.reframe(from, len) }
     c.start = from
-    c.len = if ripple { c.len + (b - old_end) } else { b - a }
+    c.len = len
     settle(mut e, ti, move c)?
+}
+
+/// Keeps `run` and `src_in` of a graphic right for the new edges it is about to get. A whole graphic
+/// simply takes its new time; a part of one shows more or less of the whole.
+priv fn Clip.reframe(mut c: Clip, start: i64, len: i64) {
+    if c.run == 0 { return }
+    let last = c.src_in + c.len == c.run
+    c.src_in += start - c.start
+    if c.src_in < 0 { c.run -= c.src_in; c.src_in = 0 }
+    // The half with the ending keeps its ending.
+    if last || c.src_in + len > c.run { c.run = c.src_in + len }
+    if c.src_in == 0 && len == c.run { c.run = 0 }
 }
 
 /// Pushes everything from `at` on `by` frames later, splitting clips that cross `at`. Music stays.
@@ -340,22 +429,29 @@ pub fn cut(mut e: Edit, from: i64, to: i64) {
     for ti in 0..e.tracks.len() {
         if e.tracks[ti].music { continue }
         if e.tracks[ti].clips.find_index({ c => c.start < from && from < c.end() }) is .Some(ci) {
-            let c = e.tracks[ti].clips[ci]
+            let c = e.tracks[ti].clips[ci].clone()
             if c.end() > to && is_still(e, c) {
                 // Words and photos have no moments of their own, so they stay whole and get shorter.
                 e.tracks[ti].clips[ci].len -= by
+                if c.run > 0 { e.tracks[ti].clips[ci].run -= by }
                 for c in mut e.tracks[ti].clips { if c.start >= to { c.start -= by } }
                 continue
             }
-            let new = e.new_id()
-            split_at(mut e.tracks[ti], ci, from, new)
+            if c.graphic is .Some(_) && c.run == 0 && c.end() <= to {
+                // It leaves sooner instead of stopping halfway.
+                e.tracks[ti].clips[ci].len = from - c.start
+            } else {
+                let new = e.new_id()
+                split_at(mut e.tracks[ti], ci, from, new)
+            }
         }
         // A clip that loses only its beginning keeps its id, so a comment or a later change that
         // names it still finds it.
         for c in mut e.tracks[ti].clips {
             if c.start >= from && c.start < to && c.end() > to {
                 let lost = to - c.start
-                c.src_in += c.source_len(lost)
+                // A whole graphic comes in at its new start.
+                if c.graphic is .None || c.run > 0 { c.src_in += c.source_len(lost) }
                 c.len -= lost
                 c.start = to
                 c.fade_in = 0
@@ -384,6 +480,7 @@ pub fn Edit.fault(e: Edit) -> Option<str> {
             if c.start < last { return .Some("clip ${c.id} overlaps the one before it") }
             if c.speed < 25 || c.speed > 400 { return .Some("clip ${c.id} has speed ${c.speed}") }
             if (try check_clip(e, c)) is .Err(bad) { return .Some(bad.why) }
+            if c.graphic is .Some(_) && c.media != 0 { return .Some("clip ${c.id} is both a file and a graphic") }
             if (t.kind == .Text) != (c.media == 0) { return .Some("clip ${c.id} is on the wrong kind of track") }
             last = c.end()
         }

@@ -38,3 +38,48 @@ test "a comment stays with its picture when the video before it is cut" {
         } catch { red.Refused { why } => { assert why == "" } }
     }
 }
+
+test "a graphic saved from one video is there for the next, and stays in videos when it is deleted" {
+    let e = red.action_tests.sample()
+    red.action_tests.done(mut e, [.Graphic { start: 0.0, duration: .Some(4.0), design: .Some(red.graphic_tests.card()), fields: [red.Field { name: "name", value: "Bo" }], style: red.Style { x: .Some(30) } }])
+    let c = e.tracks[2].clips[0].clone()
+    provide { std.sys.MemFs } {
+        try {
+            let shelf = "/home/.red/graphics"
+            assert red.templates(shelf).len() == 8
+            red.save_template(shelf, red.template_of(c, " My card ", "Names")?, false)?
+            let again = try red.save_template(shelf, red.template_of(c, "my CARD", "")?, false)
+            assert again is .Err(red.Refused { why }) && why.contains("already is")
+            let all = red.templates(shelf)
+            assert all.len() == 9 && all[0].own && all[0].template.name == "My card" && !all[1].own
+            let actions = red.with_templates(shelf, [.Graphic { start: 1.0, template: "my card" }, .Cut { from: 0.0, to: 0.5 }])?
+            let other = red.action_tests.sample()
+            red.action_tests.done(mut other, actions)
+            let used = other.tracks[2].clips[0].clone()
+            assert used.x == 30 && used.len == 120 && used.start == 15
+            assert (used.graphic ?? red.graphic_tests.card()).fields[0].value == "Bo"
+
+            // One of the person's own takes the place of one Red comes with, until it is deleted.
+            red.save_template(shelf, red.template_of(c, "Lower third", "")?, false)?
+            assert red.templates(shelf).len() == 9 && red.find_template(shelf, "lower third")?.graphic.fields.len() == 2
+            red.delete_template(shelf, "Lower third")?
+            assert red.find_template(shelf, "lower third")?.graphic.fields.len() == 3
+            assert (try red.delete_template(shelf, "Lower third")) is .Err(_)
+            // A damaged file does not hide the others.
+            red.write_file("/home/.red/graphics/bad.json", "{")?
+            assert red.templates(shelf).len() == 9
+            assert (try red.find_template(shelf, "../../x")) is .Err(_)
+            assert (try red.save_template(shelf, red.template_of(c, "../..", "")?, false)) is .Err(_)
+        } catch { red.Refused { why } => { assert why == "" } }
+    }
+}
+
+test "a project from before there were graphics still opens" {
+    provide { std.sys.MemFs } {
+        try {
+            red.open_project("/v", .Youtube)?
+            red.write_file("/v/.red/project.json", r#"{"revision":3,"edit":{"format":"youtube","media":[],"tracks":[{"id":3,"name":"Text","kind":"text","clips":[{"id":6,"start":0,"len":30,"text":"Hi","look":"title"}]}],"next_id":7},"steps":[{"id":1,"who":"you","what":"New video"}],"at":1,"next_step":2}"#)?
+            assert red.load("/v")?.edit.length() == 30
+        } catch { red.Refused { why } => { assert why == "" } }
+    }
+}

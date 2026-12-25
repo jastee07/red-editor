@@ -1,0 +1,246 @@
+/// Motion graphics: how they are laid out, how they move, and how they live on the timeline.
+namespace red.graphic_tests
+
+/// A name on a card, a line and a number that counts to a thousand.
+pub fn card() -> red.Graphic {
+    red.Graphic {
+        name: "Card"
+        fields: [red.Field { name: "name", value: "Ada" }, red.Field { name: "note", value: "" }]
+        layers: [
+            red.Layer { kind: .Box, name: "back", around: "name,note", pad_x: 4.0, pad_y: 3.0, color: "#111111", enter: .Grow }
+            red.Layer { kind: .Text, name: "name", text: "{name}", size: 8.0, enter: .Reveal }
+            red.Layer { kind: .Text, name: "note", text: "{note}", below: "name", y: 3.0 }
+            red.Layer { kind: .Number, name: "count", value: "1000", below: "note", y: 6.0, at: 1.0, count: 1.0 }
+        ]
+    }
+}
+
+priv fn put(g: red.Graphic, start: f64, long: f64) -> (red.Edit, u64) {
+    let e = red.action_tests.sample()
+    red.action_tests.done(mut e, [.Place { media: 10, to: .Some(20.0) }, .Graphic { start, duration: .Some(long), design: .Some(g.clone()) }])
+    let id = e.next_id - 1
+    if e.find_clip(id) is .None { id -= 1 }
+    (e, id)
+}
+
+priv fn clip(e: red.Edit, id: u64) -> red.Clip { if e.find_clip(id) is .Some((ti, ci)) { e.tracks[ti].clips[ci].clone() } else { red.Clip { id: 0, start: 0, len: 0 } } }
+
+priv fn drawn(c: red.Clip) -> str { try { red.script(c, c.graphic.clone() ?? card(), 1920, 1080)? } catch { red.Refused { why } => why } }
+
+priv fn why_not(g: red.Graphic) -> str { try { g.check()?; "" } catch { red.Refused { why } => why } }
+
+test "every graphic Red comes with is sound, and fits every shape of video" {
+    let names: Vec<str> = []
+    for src in red.starters() {
+        let t = try { std.json.decode<red.Template>(src)? } catch { std.json.Bad { field, .. } => { assert field == .None; assert false; continue } }
+        assert why_not(t.graphic) == ""
+        assert !names.contains(t.name) && !t.about.is_empty() && t.graphic.name == t.name
+        names.push(t.name.clone())
+        for (w, h) in [(1920i64, 1080i64), (1080, 1920), (1080, 1080), (480, 270)] {
+            let c = red.Clip { id: 1, start: 0, len: red.frames(t.seconds), x: t.x, y: t.y, scale: t.scale, graphic: .Some(t.graphic.clone()) }
+            let (from, to) = c.still_part()
+            // Long enough at rest to be read.
+            assert to - from >= 30
+            let (s, places) = try { red.seat(c, t.graphic, w, h)? } catch { red.Refused { .. } => { assert false; continue } }
+            for i in 0..places.len() {
+                let p = places[i]
+                if p.gone || t.graphic.layers[i].kind == .Fill { continue }
+                assert s.x + p.l * s.unit >= -0.5 && s.x + p.r * s.unit <= w.to_f64() + 0.5
+                assert s.y + p.t * s.unit >= -0.5 && s.y + p.b * s.unit <= h.to_f64() + 0.5
+            }
+        }
+    }
+    assert names.len() == 8
+}
+
+test "a card grows with its words, and an empty line takes no room" {
+    let g = card()
+    let small = try { g.places(170.0)? } catch { red.Refused { .. } => [] }
+    assert small[2].gone && small[3].t == small[1].b + 6.0
+    assert std.f64.abs((small[0].r - small[0].l) - (small[1].r - small[1].l) - 8.0) < 0.001
+    assert (try g.fill([red.Field { name: "name", value: "Ada Moreno of Lisbon" }, red.Field { name: "note", value: "Baker" }])) is .Ok(_)
+    let large = try { g.places(170.0)? } catch { red.Refused { .. } => [] }
+    assert large[0].r - large[0].l > small[0].r - small[0].l
+    assert !large[2].gone && large[0].b > small[0].b && large[3].t == large[2].b + 6.0
+}
+
+test "numbers are read and written the way people do" {
+    assert red.number_of("$1,200.50") == .Some(1200.5) && red.number_of("80%") == .Some(80.0) && red.number_of("lots") == .None
+    assert red.grouped(1234567.0, 0) == "1,234,567" && red.grouped(-0.2, 0) == "0" && red.grouped(-1234.5, 1) == "-1,234.5" && red.grouped(999.96, 1) == "1,000.0"
+    assert red.color_of("#FF5a00") == .Some((255u8, 90u8, 0u8)) && red.color_of("#fff") == .Some((255u8, 255u8, 255u8)) && red.color_of("red") == .None
+}
+
+test "movement starts and ends exactly, and never jumps past its place" {
+    let l = red.Layer { kind: .Text, text: "Hi", at: 0.5, enter: .Rise, enter_time: 0.5, leave: .Fade, leave_time: 0.4 }
+    assert l.pose(0.5, 5.0).alpha == 0.0
+    assert l.pose(1.0, 5.0) == red.Pose {} && l.pose(4.6, 5.0) == red.Pose {}
+    let last = 6.1
+    for i in 0..15i64 {
+        let y = l.pose(0.5 + i.to_f64() / 30.0, 5.0).y
+        assert y >= 0.0 && y < last
+        last = y
+    }
+    assert l.pose(5.0, 5.0).alpha == 0.0
+    let k = red.Layer { kind: .Text, text: "Hi", enter: .None, leave: .None, keys: [red.Key { at: 1.0, x: 10.0 }, red.Key { at: 2.0, x: 10.0, turn: 90.0 }] }
+    assert k.pose(0.0, 5.0).x == 0.0 && std.f64.abs(k.pose(0.5, 5.0).x - 5.0) < 0.001 && k.pose(4.0, 5.0).turn == 90.0
+}
+
+test "a number counts to exactly its value, and the graphic then holds still" {
+    let (e, id) = put(card(), 1.0, 6.0)
+    let c = clip(e, id)
+    let all = drawn(c)
+    assert all.contains("}1,000\n") && all.contains("}0\n") && !all.contains("}1,001")
+    // From when everything has landed until it leaves there is one entry for each layer.
+    let (from, to) = c.still_part()
+    assert from == 60 && to == 171
+    let resting: u64 = 0
+    for line in all.lines() { if line.starts_with("Dialogue") && line.contains(",0:00:05.") && line.contains(",0:00:0") && line.contains("}1,000") { resting += 1 } }
+    assert resting >= 1
+}
+
+test "too little time makes everything quicker instead of cutting it off" {
+    let (e, id) = put(card(), 1.0, 1.0)
+    let c = clip(e, id)
+    assert drawn(c).contains("}1,000\n")
+    let (from, to) = c.still_part()
+    assert from <= to && from > 0
+}
+
+test "words with braces and backslashes are printed, not obeyed" {
+    let g = card()
+    assert (try g.fill([red.Field { name: "name", value: "{\\b1}a\\Nb" }])) is .Ok(_)
+    let c = red.Clip { id: 1, start: 0, len: 150, graphic: .Some(g.clone()) }
+    assert drawn(c).contains("\\{\\\u{2060}b1\\}a\\\u{2060}Nb")
+    assert g.told("{name} {nobody} {") == "{\\b1}a\\Nb {nobody} {"
+}
+
+test "whitening changes every colour and nothing else" {
+    let c = red.Clip { id: 1, start: 0, len: 150, graphic: .Some(card()) }
+    let all = drawn(c)
+    let white = red.whitened(all)
+    assert white.len == all.len && !white.contains("\\1c&H111111") && all.contains("\\1c&H111111")
+    assert white.split("\\1c&HFFFFFF&").len() == all.split("\\1c&H").len()
+}
+
+test "graphics go under the titles, on a layer of their own, and another one over them" {
+    let (e, id) = put(card(), 1.0, 4.0)
+    red.action_tests.done(mut e, [.Text { text: "Title", start: 1.0, duration: 2.0 }, .Graphic { start: 2.0, duration: .Some(4.0), design: .Some(card()) }, .Graphic { start: 8.0, duration: .Some(4.0), design: .Some(card()) }])
+    let names = [t.name.clone() for t in e.tracks]
+    assert names == ["Main", "B-roll", "Graphics", "Graphics 2", "Text", "Music"]
+    assert e.tracks[2].clips.len() == 2 && e.tracks[3].clips.len() == 1 && e.tracks[4].clips.len() == 1
+    assert e.tracks[2].clips[0].id == id
+}
+
+test "a cut takes a graphic along whole, and a split shows one graphic in two parts" {
+    let (e, id) = put(card(), 2.0, 6.0)
+    red.action_tests.done(mut e, [.Cut { from: 4.0, to: 5.0 }])
+    assert clip(e, id).len == 150 && clip(e, id).run == 0
+    red.action_tests.done(mut e, [.Cut { from: 1.0, to: 3.0 }])
+    // Its beginning was cut, so it comes in where it now starts.
+    assert clip(e, id).start == 30 && clip(e, id).len == 120 && clip(e, id).src_in == 0
+    red.action_tests.done(mut e, [.Cut { from: 4.0, to: 6.0 }])
+    assert clip(e, id).len == 90 && clip(e, id).run == 0
+
+    let before = drawn(clip(e, id))
+    red.action_tests.done(mut e, [.Split { clip: id, at: 2.0 }])
+    let left = clip(e, id)
+    let right = clip(e, e.next_id - 1)
+    assert left.run == 90 && right.run == 90 && right.src_in == 30 && left.len == 30 && right.len == 60
+    assert drawn(left) == before && drawn(right) == before
+    // Making the half with the ending longer makes the wait before the ending longer.
+    red.action_tests.done(mut e, [.Trim { clip: right.id, end: .Some(5.0) }])
+    assert clip(e, right.id).len == 90 && clip(e, right.id).run == 120
+}
+
+test "a graphic takes new values, and says which ones it has" {
+    let (e, id) = put(card(), 1.0, 4.0)
+    red.action_tests.done(mut e, [.Set { clip: id, fields: [red.Field { name: "name", value: "Bo" }] }])
+    let next = card()
+    next.fields.push(red.Field { name: "color", value: "#ffffff" })
+    red.action_tests.done(mut e, [.Set { clip: id, design: .Some(next) }])
+    let g = clip(e, id).graphic ?? card()
+    assert g.fields.len() == 3 && g.fields[0].value == "Bo"
+    for (a, say) in [
+        (red.Action.Set { clip: id, fields: [red.Field { name: "job", value: "x" }] }, "It has: name, note")
+        (red.Action.Set { clip: id, text: .Some("x") }, "`fields`")
+        (red.Action.Set { clip: id, style: red.Style { speed: .Some(200) } }, "no speed")
+        (red.Action.Set { clip: 20, fields: [red.Field { name: "name", value: "x" }] }, "not a graphic")
+        (red.Action.Graphic { start: 9.0, template: "Nope" }, "no template \"Nope\"")
+        (red.Action.Graphic { start: 9.0 }, "template or a design")
+    ] {
+        let was = e.clone()
+        let why = try { e.apply(a)?; "" } catch { red.Refused { why } => why }
+        assert why.contains(say) && e == was
+    }
+}
+
+test "a design that cannot be drawn is refused with the layer that is wrong" {
+    let try_layer = red.Layer { kind: .Text, name: "a", text: "Hi" }
+    for (l, say) in [
+        (red.Layer { kind: .Text, text: "{who}" }, "no field \"who\"")
+        (red.Layer { kind: .Text }, "has no text")
+        (red.Layer { kind: .Number, value: "many" }, "not a number")
+        (red.Layer { kind: .Box, w: 3.0 }, "needs a width and a height")
+        (red.Layer { kind: .Text, text: "x", color: "red" }, "#FF5A00")
+        (red.Layer { kind: .Line, stroke: 1.0, points: [red.Point { x: 0.0, y: 0.0 }] }, "2 to 200 points")
+        (red.Layer { kind: .Box, w: 3.0, h: 3.0, enter: .Type }, "only text")
+        (red.Layer { kind: .Text, text: "x", below: "nothing" }, "no layer has that name")
+        (red.Layer { kind: .Text, name: "b", text: "x", below: "b" }, "in a circle")
+        (red.Layer { kind: .Text, text: "x", at: std.f64.NAN }, "between")
+        (red.Layer { kind: .Text, name: "a", text: "x" }, "same name")
+    ] {
+        let why = why_not(red.Graphic { name: "G", layers: [try_layer.clone(), l.clone()] })
+        assert why.contains(say)
+    }
+}
+
+test "what an agent is shown of a graphic is what it can send back" {
+    for src in red.starters() {
+        let t = try { std.json.decode<red.Template>(src)? } catch { std.json.Bad { .. } => { assert false; continue } }
+        let back = try { std.json.decode<red.Graphic>(t.graphic.brief())? } catch { std.json.Bad { .. } => { assert false; continue } }
+        assert back == t.graphic
+    }
+    let l = red.Layer { kind: .Box, w: 1.0, h: 1.0, keys: [red.Key { at: 0.0 }, red.Key { at: 2.0, turn: 5.0, ease: .Back }], points: [red.Point { x: 0.0, y: 2.0 }] }
+    let g = red.Graphic { name: "Say \"hi\"", layers: [l] }
+    assert (try std.json.decode<red.Graphic>(g.brief())) is .Ok(back) && back == g
+    assert !g.brief().contains("opacity")
+}
+
+test "tool descriptions are JSON, and name every kind of layer and movement" {
+    for (name, _, schema) in red.tool_list() {
+        assert (try std.json.Value.parse(schema)) is .Ok(_)
+        if name != "edit" { continue }
+        for word in ["\"ring\"", "\"slide_left\"", "\"reveal\"", "\"only_if\"", "\"template\"", "\"pad_x\"", "\"leave_time\""] { assert schema.contains(word) }
+        assert !schema.contains("DESIGN") && !schema.contains("FIELDS") && !schema.contains("STYLE") && !schema.contains("CLIP")
+    }
+}
+
+test "a template's picture shows it standing still, and changes when the template does" {
+    let marks: Vec<u64> = []
+    for src in red.starters() {
+        let t = try { std.json.decode<red.Template>(src)? } catch { std.json.Bad { .. } => { assert false; continue } }
+        let (e, at) = t.sample()
+        let shown = false
+        for track in e.tracks { for c in track.clips {
+            let (a, b) = c.still_part()
+            shown = c.graphic is .Some(_) && at >= a && at <= b && at < c.len
+        } }
+        assert shown
+        assert !marks.contains(t.mark()) && t.mark() >= 1u64 << 63
+        marks.push(t.mark())
+        let other = t.clone()
+        other.graphic.fields[0].value = "Another"
+        assert other.mark() != t.mark()
+    }
+    assert red.same_name("Sales counter", " sales COUNTER") && !red.same_name("Sales", "Sale")
+}
+
+test "a template keeps its own place and length unless told otherwise" {
+    let t = red.Template { name: "T", seconds: 3.0, x: 20, y: 80, graphic: red.Graphic { name: "T", layers: [red.Layer { kind: .Text, text: "Hi" }] } }
+    let e = red.Edit.start(.Vertical)
+    assert (try e.apply(t.put(1.0, .None, [], .None, red.Style {}))) is .Ok(_)
+    assert (try e.apply(t.put(6.0, .Some(2.0), [], .None, red.Style { y: .Some(30) }))) is .Ok(_)
+    let seen: Vec<(i64, i64, i64)> = []
+    for track in e.tracks { for c in track.clips { seen.push((c.len, c.x, c.y)) } }
+    assert seen == [(90, 20, 80), (60, 20, 30)]
+}

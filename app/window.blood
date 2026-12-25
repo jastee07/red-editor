@@ -35,6 +35,16 @@ pub enum Msg {
     Tab { choice: u64 }
     AddFiles
     Use { media: u64 }
+    /// Puts template `choice` of `Model.shelf` in at the playhead.
+    UseGraphic { choice: u64 }
+    /// A new value for field `field` of the selected graphic, not in the video yet.
+    Fill { field: str, text: str }
+    Apply
+    KeepName { text: str }
+    Keep
+    /// Asks before deleting; the second press deletes.
+    Discard { name: str }
+    Spare
     Toggle { track: u64 }
     Settle { note: u64 }
     Older { by: i64 }
@@ -73,13 +83,22 @@ pub struct Model {
     adding: bool = false
     percent: Option<i64> = .None
     exported: str = ""
+    /// Where the person's templates are kept, and all there are.
+    shelf_dir: str
+    shelf: Vec<Shelved> = []
+    /// What was typed for the graphic `typed_for`, and the name to save it under.
+    typed: Vec<Field> = []
+    typed_for: u64 = 0
+    keep_name: Option<str> = .None
+    /// The template that Delete was pressed on once.
+    doomed: str = ""
     picture: ui.ImageId
     posters: Vec<(u64, ui.ImageId)> = []
     wants: Vec<Want> = []
 }
 
-pub fn Model.open(root: str, project: Project, talk: Talk) -> Model {
-    Model { root: root.clone(), shown: project.edit.clone(), project: project.clone(), talk: talk.clone(), picture: ui.ImageId.none() }
+pub fn Model.open(root: str, project: Project, talk: Talk, shelf_dir: str) -> Model {
+    Model { root: root.clone(), shelf_dir: shelf_dir.clone(), shown: project.edit.clone(), project: project.clone(), talk: talk.clone(), picture: ui.ImageId.none() }
 }
 
 /// Takes in what is on disk now, after a change by either side.
@@ -111,6 +130,49 @@ priv fn Model.act(mut s: Model, what: str, actions: Vec<Action>) needs { std.sys
 priv fn Model.reload_talk(mut s: Model) needs { std.sys.Fs } {
     s.talk = try { load_talk(s.root)? } catch { Refused { .. } => return }
 }
+
+/// The selected clip, if it is a graphic.
+pub fn Model.graphic(s: Model) -> Option<Clip> {
+    let .Some((ti, ci)) = s.shown.find_clip(s.selected) else { return .None }
+    let c = s.shown.tracks[ti].clips[ci]
+    if c.graphic is .Some(_) { .Some(c.clone()) } else { .None }
+}
+
+/// What the form shows for a field: what was typed, or what is in the video.
+pub fn Model.value_of(s: Model, f: Field) -> str {
+    if s.typed_for == s.selected && s.typed.find_index({ t => t.name == f.name }) is .Some(i) { s.typed[i].value.clone() } else { f.value.clone() }
+}
+
+/// Whether something was typed that is not in the video yet.
+pub fn Model.unsaved(s: Model, g: Graphic) -> bool { g.fields.find_index({ f => s.value_of(f) != f.value }) is .Some(_) }
+
+/// The name the selected graphic would be saved under.
+pub fn Model.name_to_keep(s: Model, g: Graphic) -> str { if s.typed_for == s.selected { s.keep_name.clone() ?? g.name.clone() } else { g.name.clone() } }
+
+/// What is typed belongs to one graphic. Starts afresh when another one was selected.
+priv fn Model.form(mut s: Model) {
+    if s.typed_for == s.selected { return }
+    s.typed = []
+    s.keep_name = .None
+    s.typed_for = s.selected
+}
+
+/// Puts the playhead where the selected graphic can be seen whole, if it is not there.
+priv fn Model.show_graphic(mut s: Model) {
+    let .Some(c) = s.graphic() else { return }
+    let (a, b) = c.still_part()
+    if s.at < c.start + a || s.at >= c.start + std.num.max<i64>(b, a + 1) { s.at = c.start + std.num.min<i64>(a + 1, c.len - 1) }
+}
+
+priv fn Model.apply_typed(mut s: Model) needs { std.sys.Fs } {
+    let .Some(c) = s.graphic() else { return }
+    if s.typed_for != s.selected || s.typed.is_empty() { return }
+    s.act("Changed a graphic", [.Set { clip: c.id, fields: s.typed.clone() }])
+    // What was refused stays in the form, to be put right.
+    if s.notice.is_empty() { s.typed = []; s.show_graphic() }
+}
+
+pub fn Model.reload_shelf(mut s: Model) needs { std.sys.Fs } { s.shelf = templates(s.shelf_dir) }
 
 /// Saves what was typed or drawn as a note and returns its id, or 0.
 priv fn Model.note(mut s: Model, text: str, pinned: bool) -> u64 needs { std.sys.Fs } {
@@ -286,9 +348,50 @@ pub fn update(mut s: Model, move m: Msg, mut c: ui.Cmds<Msg>) needs { std.sys.Fs
             if f != s.shown.format { s.act("Changed the shape to ${f.label()}", [.Format { format: f }]) }
         }
         .Closer { by } => s.zoom = std.num.clamp<i64>(if by > 0 { s.zoom * 2 } else { s.zoom / 2 }, 1, 64)
-        .Tab { choice } => s.tab = choice
+        .Tab { choice } => {
+            s.tab = choice
+            s.doomed = ""
+            if choice == 2 { s.reload_shelf() }
+        }
         .AddFiles => s.wants.push(.PickFiles)
         .Use { media } => s.act("Added a clip to the end", [.Place { media }])
+        .UseGraphic { choice } => {
+            if choice >= s.shelf.len() { return }
+            let t = s.shelf[choice].template.clone()
+            let first = s.project.edit.next_id
+            s.act("Added ${t.name}", [t.put(seconds(s.at), .None, [], .None, Style {})])
+            for track in s.shown.tracks { for one in track.clips { if one.id >= first { s.selected = one.id } } }
+            if s.notice.is_empty() { s.show_graphic() }
+        }
+        .Fill { field, text } => {
+            s.form()
+            if s.typed.find_index({ t => t.name == field }) is .Some(i) { s.typed[i].value = move text } else { s.typed.push(Field { name: move field, value: move text }) }
+        }
+        .Apply => s.apply_typed()
+        .KeepName { text } => { s.form(); s.keep_name = .Some(move text) }
+        .Keep => {
+            s.notice = ""
+            s.apply_typed()
+            if !s.notice.is_empty() { return }
+            let .Some(one) = s.graphic() else { return }
+            let .Some(g) = one.graphic.clone() else { return }
+            let name = s.name_to_keep(g)
+            let about = ""
+            for t in s.shelf { if t.template.name == g.name { about = t.template.about.clone() } }
+            try {
+                save_template(s.shelf_dir, template_of(one, name, about)?, true)?
+                s.notice = "Saved \"${name.trim()}\". You can use it in every video."
+                s.reload_shelf()
+            } catch { Refused { why } => s.notice = why.clone() }
+        }
+        .Discard { name } => {
+            if s.doomed != name { s.doomed = move name; return }
+            s.doomed = ""
+            s.notice = ""
+            try { delete_template(s.shelf_dir, name)? } catch { Refused { why } => s.notice = why.clone() }
+            s.reload_shelf()
+        }
+        .Spare => s.doomed = ""
         .Toggle { track } => {
             let .Some(ti) = s.shown.find_track(track) else { return }
             let t = s.shown.tracks[ti]

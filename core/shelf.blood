@@ -1,0 +1,154 @@
+/// Saved graphics. They live in the person's home folder, not in a project, so one made for a video
+/// is there for every other. Each is one readable file.
+namespace red
+
+@derive(Eq, Show, std.Json)
+@std.Json(deny_unknown_fields)
+pub struct Template {
+    pub name: str
+    /// What it is for, in a few words.
+    pub about: str = ""
+    /// How long it stays when it is put in a video.
+    pub seconds: f64 = 5.0
+    pub x: i64 = 50
+    pub y: i64 = 50
+    pub scale: i64 = 100
+    pub fade_in: f64 = 0.0
+    pub fade_out: f64 = 0.0
+    pub graphic: Graphic
+}
+
+/// One template on show. The ones Red comes with cannot be deleted.
+@derive(Eq, Show)
+pub struct Shelved { pub template: Template, pub own: bool }
+
+/// Where saved graphics are kept.
+pub fn shelf_dir() -> str needs { std.sys.Env } { std.path.join(std.sys.Env.var("HOME") ?? "/", ".red/graphics") }
+
+/// A template's file, named so that a person can find it. Names that differ only in capitals or
+/// punctuation are the same template.
+priv fn slug(name: str) -> str {
+    let out = ""
+    for c in name.trim().chars() {
+        if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') { out.push_char(c) }
+        else if c >= 'A' && c <= 'Z' { out.push_char(std.text.Char(c + 32)) }
+        // Letters of other alphabets count too, by their number: file systems spell them differently.
+        else if c > 126 { out.push("u${c.to_u64()}") }
+        else if !out.is_empty() && !out.ends_with("-") { out.push("-") }
+    }
+    while out.ends_with("-") { out = out[0..out.len - 1].clone() }
+    if out.len > 100 { "${out[0..80]}-${name_of(out)}" } else { out }
+}
+
+priv fn template_file(shelf: str, name: str) -> str fails { Refused } {
+    let s = slug(name)
+    if s.is_empty() { fail Refused { why: "The template needs a name." } }
+    std.path.join(shelf, "${s}.json")
+}
+
+/// Every template: the person's own by name, then the ones Red comes with. A file that cannot be
+/// used is passed over, so one bad file does not hide the rest.
+pub fn templates(shelf: str) -> Vec<Shelved> needs { std.sys.Fs } {
+    let out: Vec<Shelved> = []
+    let files: Vec<str> = []
+    for f in try { std.sys.Fs.list(shelf)? } catch { _ => [] } { if f.name.ends_with(".json") && !f.name.starts_with(".") { files.push(f.name.clone()) } }
+    files.sort()
+    let taken: Vec<str> = []
+    for f in files {
+        let t = try { read_file<Template>(std.path.join(shelf, f))? } catch { Refused { .. } => continue }
+        if (try t.graphic.check()) is .Err(_) || taken.contains(slug(t.name)) { continue }
+        taken.push(slug(t.name))
+        out.push(Shelved { template: move t, own: true })
+    }
+    for src in starters() {
+        let t = try { std.json.decode<Template>(src)? } catch { std.json.Bad { .. } => continue }
+        if !taken.contains(slug(t.name)) { out.push(Shelved { template: move t, own: false }) }
+    }
+    out
+}
+
+pub fn find_template(shelf: str, name: str) -> Template needs { std.sys.Fs } fails { Refused } {
+    let all = templates(shelf)
+    if all.find_index({ t => slug(t.template.name) == slug(name) }) is .Some(i) { return all[i].template.clone() }
+    fail Refused { why: "There is no template \"${name}\". There are: ${std.text.join([t.template.name.clone() for t in all], ", ")}." }
+}
+
+/// Saves `t`. A template the person already has under that name is only replaced when `replace`.
+pub fn save_template(shelf: str, t: Template, replace: bool) needs { std.sys.Fs } fails { Refused } {
+    let path = template_file(shelf, t.name)?
+    t.graphic.check()?
+    if !replace && there(path) { fail Refused { why: "There already is a template called \"${t.name}\"." } }
+    try { std.sys.Fs.make_dir_all(shelf)? } catch { e => fail trouble("Could not save the template", e) }
+    write_file(path, "${std.json.encode_pretty<Template>(t)}\n")?
+}
+
+pub fn delete_template(shelf: str, name: str) needs { std.sys.Fs } fails { Refused } {
+    // The file may have been renamed by hand, so it is found by what is in it.
+    let gone = false
+    for f in try { std.sys.Fs.list(shelf)? } catch { _ => [] } {
+        if !f.name.ends_with(".json") { continue }
+        let path = std.path.join(shelf, f.name)
+        let t = try { read_file<Template>(path)? } catch { Refused { .. } => continue }
+        if slug(t.name) != slug(name) { continue }
+        try { std.sys.Fs.remove(path)? } catch { e => fail trouble("Could not delete the template", e) }
+        gone = true
+    }
+    if !gone { fail Refused { why: "You have no template called \"${name}\". The ones Red comes with cannot be deleted." } }
+}
+
+/// The graphic of clip `c` as a template, with its present words as the usual ones.
+pub fn template_of(c: Clip, name: str, about: str) -> Template fails { Refused } {
+    let .Some(g) = c.graphic.clone() else { fail Refused { why: "Clip ${c.id} is not a graphic." } }
+    g.name = name.trim()
+    Template {
+        name: name.trim(), about: about.trim(), seconds: seconds(c.whole()), x: c.x, y: c.y, scale: c.scale
+        fade_in: seconds(c.fade_in), fade_out: seconds(c.fade_out), graphic: move g
+    }
+}
+
+/// The change that puts this template in a video. What is not said is taken from the template.
+pub fn Template.put(t: Template, start: f64, duration: Option<f64>, fields: Vec<Field>, track: Option<u64>, style: Style) -> Action {
+    let s = style.clone()
+    if s.x is .None { s.x = .Some(t.x) }
+    if s.y is .None { s.y = .Some(t.y) }
+    if s.scale is .None { s.scale = .Some(t.scale) }
+    if s.fade_in is .None { s.fade_in = .Some(t.fade_in) }
+    if s.fade_out is .None { s.fade_out = .Some(t.fade_out) }
+    .Graphic { start, duration: .Some(duration ?? t.seconds), design: .Some(t.graphic.clone()), fields: fields.clone(), track, style: move s }
+}
+
+/// A number that is this template's own until it changes. Never the number of a file in a project.
+pub fn Template.mark(t: Template) -> u64 { mark_of(std.json.encode<Template>(t)) | (1u64 << 63) }
+
+/// Whether two names are the same template.
+pub fn same_name(a: str, b: str) -> bool { slug(a) == slug(b) }
+
+/// An edit that shows only this template, on a plain grey so that light and dark parts both stand
+/// out, and the frame where it stands still. For its picture in the window.
+pub fn Template.sample(t: Template) -> (Edit, i64) {
+    let e = Edit.start(.Youtube)
+    let g = t.graphic.clone()
+    let _ = try g.layers.insert(0, Layer { kind: .Fill, color: "#5B636B", enter: .None, leave: .None })
+    // Without what cannot be drawn, its picture is the plain grey.
+    let _ = try e.apply(Template { graphic: move g, ..t.clone() }.put(0.0, .None, [], .None, Style {}))
+    let at: i64 = 0
+    for track in e.tracks { for c in track.clips { let (a, b) = c.still_part(); at = (a + b) / 2 } }
+    (e, at)
+}
+
+/// `actions` with every template looked up. The project keeps the design itself, so changing or
+/// deleting a template later leaves videos that use it as they are.
+pub fn with_templates(shelf: str, actions: Vec<Action>) -> Vec<Action> needs { std.sys.Fs } fails { Refused } {
+    let out: Vec<Action> = []
+    for a in actions {
+        out.push(match a {
+            .Graphic { start, duration, template, design, fields, track, style } => {
+                if template.trim().is_empty() || design is .Some(_) { a.clone() } else {
+                    find_template(shelf, template)?.put(start, duration, fields, track, style)
+                }
+            }
+            _ => a.clone()
+        })
+    }
+    out
+}

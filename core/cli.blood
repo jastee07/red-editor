@@ -80,7 +80,8 @@ priv fn command(args: Vec<str>) needs { std.sys.Env, std.sys.Fs, std.sys.Process
                 std.json.Bad { .. } => fail red.Refused { why: "The changes are not a list of actions." }
                 red.Refused { why } => fail red.Refused { why: why.clone() }
             }
-            let p = red.change(root, .You, "Edited from the command line", { mut e => try e.apply_all(actions) })?
+            let ready = red.with_templates(red.shelf_dir(), actions)?
+            let p = red.change(root, .You, "Edited from the command line", { mut e => try e.apply_all(ready) })?
             say("${red.clock(p.edit.length())}")
         }
         // The window calls this to have the sound ready before you press play.
@@ -128,6 +129,11 @@ priv fn doctor() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys
             bad = 1
             say("Missing  text in ffmpeg: titles and captions will fail.")
             say(if mac { "         brew uninstall ffmpeg && brew install ffmpeg-full && brew link --force ffmpeg-full" } else { "         install an ffmpeg built with libfreetype" })
+        }
+        if !filters.contains(" ass ") {
+            bad = 1
+            say("Missing  libass in ffmpeg: motion graphics will not show.")
+            say(if mac { "         brew uninstall ffmpeg && brew install ffmpeg-full && brew link --force ffmpeg-full" } else { "         install an ffmpeg built with libass" })
         }
         if !filters.contains(" zscale ") { say("Note     This ffmpeg cannot convert HDR phone video. Film in SDR, or install a full build.") }
     }

@@ -53,3 +53,14 @@ test "silence is read from what ffmpeg prints" {
     let said = "[silencedetect @ 0x1] silence_start: -0.01\n[silencedetect @ 0x1] silence_end: 1.5 | silence_duration: 1.51\nframe=1\n[silencedetect @ 0x1] silence_start: 9"
     assert red.parse_silences(said, 300) == [(0i64, 45i64), (270i64, 300i64)]
 }
+
+test "a graphic is drawn from its own files, in the part of it that is asked for" {
+    let e = red.action_tests.sample()
+    red.action_tests.done(mut e, [.Place { media: 10, to: .Some(10.0) }, .Graphic { start: 2.0, duration: .Some(4.0), design: .Some(red.graphic_tests.card()) }])
+    assert red.picture(e, "/v", 0, 60, 640, 360).texts.is_empty()
+    let j = red.picture(e, "/v", 90, 95, 640, 360)
+    assert j.texts.len() == 2 && j.count == 1
+    assert j.filter.contains("trim=end_frame=5,setpts=PTS+30,") && j.filter.contains("ass=f=${j.texts[1].name}:")
+    // The files hold the whole graphic, so every frame of it uses the same ones.
+    assert red.picture(e, "/v", 170, 200, 640, 360).texts == j.texts
+}
