@@ -1,0 +1,50 @@
+namespace red.story_tests
+
+priv fn plan(p: red.Project, a: red.StoryArgs, pool: Vec<red.Passage>) -> red.Story {
+    try {
+        let _ = red.story_sources(p, a)?
+        red.story_preview(p, a, pool)?
+    } catch { red.Refused { why } => { assert why == ""; red.Story { brief: "", expected_revision: 0 } } }
+}
+
+test "the brief breaks ties and the hook can come from a later recording" {
+    let project = red.Project { edit: red.action_tests.sample(), revision: 7 }
+    let pool: Vec<red.Passage> = [
+        red.Passage { media: 10, start: 0, end: 60, text: "Why buy a car?" },
+        red.Passage { media: 10, start: 60, end: 120, text: "First compare fuel costs." },
+        red.Passage { media: 11, start: 90, end: 150, text: "Why buy a bike?" },
+        red.Passage { media: 11, start: 150, end: 210, text: "Um, buy a bike..." },
+    ]
+    let a = red.StoryArgs { media_ids: [10, 11], brief: "Explain bike ownership", sections: [
+        red.Beat { purpose: "Question", keywords: "buy", seconds: 2.0 },
+        red.Beat { purpose: "Comparison", keywords: "fuel", seconds: 2.0 },
+    ] }
+    let result = plan(project, a, pool)
+    assert result.outline[0].choices[0].media == 11 && result.outline[0].choices.len() == 3
+    assert result.outline[1].timeline_start == 2.0 && result.duration == result.target_seconds
+    assert result.expected_revision == 7 && result.actions.len() == 2
+    assert result.checks is .Some(report) && report.total == 0
+    assert project.edit.length() == 0
+    a.brief = "Explain car ownership"
+    assert plan(project, a, pool).outline[0].choices[0].media == 10
+    a.sections[0].pick = 2
+    let alternate = plan(project, a, pool)
+    assert alternate.actions[0] is .Place { media, .. } && media == 11
+}
+
+test "no duplicated quote or incomplete edit, and a tight budget never clips a word" {
+    let p = red.Project { edit: red.action_tests.sample() }
+    let pool: Vec<red.Passage> = [
+        red.Passage { media: 10, start: 0, end: 90, text: "An unusual cake." },
+        red.Passage { media: 11, start: 0, end: 90, text: "An unusual cake!" },
+    ]
+    let b = red.Beat { purpose: "Show result", keywords: "cake", seconds: 1.0 }
+    let a = red.StoryArgs { media_ids: [10, 11], brief: "Baking", sections: [b.clone()] }
+    let full = plan(p, a, pool)
+    assert full.duration == 3.0 && !full.warnings.is_empty()
+    a.sections.push(b.clone())
+    let missing = plan(p, a, pool)
+    assert missing.actions.is_empty() && missing.checks is .None && missing.outline[1].choices.is_empty()
+    a.sections[0].seconds = 0.0
+    assert (try red.story_sources(p, a)) is .Err(_)
+}

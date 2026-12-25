@@ -77,6 +77,32 @@ On an empty timeline, try asking Red:
 
 The agent can call `plan_first_cut` with a single `media` ID or `{"media_ids":[8,5,12]}` in story order. Use videos with speech for this step. Red compares speech groups separated by half a second to four seconds. If the next group starts with all 4–30 words of the previous group, Red suggests keeping the later take. At a file boundary it requires at least six matching words, a longer continuation and at most four seconds of combined trailing and leading silence. It preserves standalone repetitions between files. The agent should review both quotes and source times before applying the proposed actions together in one `edit`. This method can miss paraphrases and flag intentional repetition.
 
+### Planning a story from a brief
+
+On an empty timeline, try a request like this.
+
+> Make a short explanation of why bread rises for first-time bakers. Show me three possible openings, then explain what yeast does and finish with the result. Let me review the outline before cutting.
+
+The agent reads your transcripts, translates the brief into an ordered outline and calls `plan_story`. Each section selects one spoken passage. Red looks for topic words, gives opening questions and explanations different weight, and favors complete takes over filler words and restarts. It can pull the opening from a later recording. Pauses within a passage stay intact. Duration targets are soft so a sentence can finish.
+
+For example, an agent could send this request over MCP.
+
+```json
+{
+  "media_ids": [8, 5],
+  "brief": "Explain how yeast makes bread rise",
+  "sections": [
+    {"purpose": "Opening question", "keywords": "bread rise", "seconds": 4},
+    {"purpose": "Explain the process", "keywords": "yeast sugar", "seconds": 8},
+    {"purpose": "Show the result", "keywords": "finished loaf", "seconds": 5}
+  ]
+}
+```
+
+The preview shows up to three choices per section with source times, exact transcript excerpts and reasons. Change a section’s `pick` to 2 or 3 and rerun to try another take. Changing an earlier choice can affect later options because Red avoids repeating the same words. If a section has no match, the preview returns warnings and no edit actions. For a complete plan, review the timing and checks, then pass the actions and expected revision with a summary to `edit`. One undo restores the previous timeline.
+
+Ranking uses word matches and English speech cues. Review the original context, visual delivery and factual meaning before accepting a suggestion. For a longer edit that keeps everything in recording order, use `plan_first_cut`.
+
 ### Editing by transcript
 
 Open **Transcript** once there is speech on the timeline. Search for a phrase and use **Previous** or **Next** to find an occurrence. Click a word to seek and select it. Click another to extend the selection. **Delete passage** removes the time between the start of the first word and the end of the last, including pauses and overlays. Music tracks stay in place. **Undo** restores the passage. Red refuses a partial cut through a manually corrected caption when it cannot safely split the text.

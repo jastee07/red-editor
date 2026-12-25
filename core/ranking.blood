@@ -1,0 +1,68 @@
+/// Deterministic signals for comparing transcript excerpts. A high score is a
+/// suggestion for review, never permission to discard the other recordings.
+namespace red
+
+@derive(std.Json)
+pub struct TakeScore { pub score: i64, pub matches: u64, pub reason: str }
+
+priv fn topic_matches(words: Vec<str>, keywords: str) -> Vec<str> {
+    let common: Vec<str> = [
+        "a", "an", "the", "and", "or", "but", "so", "to", "for", "by", "on", "of", "in", "with", "at", "from", "as",
+        "i", "you", "we", "he", "she", "they", "me", "my", "us", "our", "your", "their", "it", "its", "s", "t", "re",
+        "this", "that", "these", "those", "be", "am", "is", "are", "was", "were", "have", "has", "had", "do", "does",
+        "did", "can", "will", "would", "what", "when", "where", "which", "who", "why", "how", "about", "please"
+    ]
+    let hits: Vec<str> = []
+    for key in search_terms(keywords) {
+        if !common.contains(key) && !hits.contains(key) && words.contains(key) { hits.push(key.clone()) }
+    }
+    hits
+}
+
+pub fn rank_take(p: Passage, keywords: str, hook: bool) -> TakeScore {
+    let words = search_terms(p.text)
+    if words.is_empty() { return TakeScore { score: -100, matches: 0, reason: "No spoken words" } }
+    let hits = topic_matches(words, keywords)
+    let reasons: Vec<str> = []
+    let score: i64 = 0
+    if !hits.is_empty() {
+        score += 12 * hits.len().to_i64()
+        reasons.push("mentions ${std.text.join(hits, ", ")}")
+    }
+    let text = p.text.trim()
+    let complete = text.ends_with("?") || text.ends_with("!") || (text.ends_with(".") && !text.ends_with("..."))
+    if complete && words.len() >= 3 { score += 3; reasons.push("complete sentence") }
+
+    let fillers: Vec<str> = ["um", "uh", "erm", "umm", "uhh"]
+    let cues: Vec<str> = ["why", "how", "what", "imagine", "watch", "surprise", "secret", "mistake", "unexpected"]
+    let explanations: Vec<str> = ["because", "therefore", "means", "reason", "example", "first", "next", "finally"]
+    let filler_count: i64 = 0
+    let repeated = false
+    let explains = false
+    let lead = text.ends_with("?")
+    let line = " ${std.text.join(words, " ")} "
+    for i in 0..words.len() {
+        if fillers.contains(words[i]) { filler_count += 1 }
+        if i > 0 && words[i] == words[i - 1] { repeated = true }
+        if i < 5 && cues.contains(words[i]) { lead = true }
+        if explanations.contains(words[i]) { explains = true }
+    }
+    if hook && lead { score += 5; reasons.push("question or attention cue") }
+    if hook && words.len() >= 4 && words.len() <= 20 && p.end - p.start <= 8 * FPS {
+        score += 2
+        reasons.push("brief opening")
+    }
+    if !hook && explains { score += 4; reasons.push("explanation or step") }
+    if filler_count > 0 { score -= 3 * std.num.min<i64>(filler_count, 4); reasons.push("filler words") }
+    if repeated { score -= 3; reasons.push("repeated word") }
+    let restart = text.ends_with("...") || text.ends_with("-") || text.ends_with("—") || text.ends_with("…")
+    for cue in [" start over ", " start again ", " try that again ", " cut that ", " cancel that "] {
+        if line.contains(cue) { restart = true }
+    }
+    if restart {
+        score -= 10
+        reasons.push("possible restart")
+    }
+    if reasons.is_empty() { reasons.push("no strong signals") }
+    TakeScore { score, matches: hits.len(), reason: std.text.join(reasons, ", ") }
+}

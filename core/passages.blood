@@ -1,0 +1,63 @@
+/// Candidate thoughts for story planning. Times are half-open source frame ranges.
+/// Rank and deduplicate separately so every recording remains available for review.
+namespace red
+
+@derive(Eq, Show, std.Json)
+pub struct Passage {
+    pub media: u64
+    pub start: i64
+    pub end: i64
+    pub text: str
+}
+
+priv fn sentence_end(word: str) -> bool {
+    for short in ["Mr.", "Mrs.", "Ms.", "Dr.", "Prof.", "e.g.", "i.e."] {
+        if word == short { return false }
+    }
+    for mark in [".", "?", "!", "…", "。", "？", "！", ".\"", "?\"", "!\"", ".”", "?”", "!”"] {
+        if word.ends_with(mark) { return true }
+    }
+    false
+}
+
+pub fn passages(m: Media, t: Transcript) -> Vec<Passage> fails { Refused } {
+    let out: Vec<Passage> = []
+    let last = 0.0
+    let finished = false
+    for w in t.words {
+        let text = w.text.trim()
+        if text.is_empty() { continue }
+        let start = frames(w.from)
+        let mark = text == "," || text == ":" || text == ";" || text == "." || text == "!" || text == "?" || text == "…"
+        let end = if mark { frames(w.to) } else { std.num.max<i64>(frames(w.to), start + 1) }
+        if !std.f64.is_finite(w.from) || !std.f64.is_finite(w.to) || w.from < last || w.to < w.from || end > m.frames {
+            fail Refused { why: "Check the order and timing of the transcript for video ${m.id}." }
+        }
+        last = w.from
+        // A recognizer can put punctuation in its own entry. Keep it on the
+        // preceding word. Never guess internal timings for a multi-word entry.
+        let n = out.len()
+        if mark && n == 0 { continue }
+        if n == 0 || (!mark && start >= out[n - 1].end && (finished || start - out[n - 1].end >= frames(0.75))) {
+            out.push(Passage { media: m.id, start, end, text: text.clone() })
+        } else {
+            if !mark { out[n - 1].text.push(" ") }
+            out[n - 1].text.push(text)
+            out[n - 1].end = std.num.max<i64>(out[n - 1].end, end)
+        }
+        finished = sentence_end(text)
+    }
+
+    // Divide any shared silence once, before padding either side of the join.
+    // A thought may run longer than the target. Never split it to fit a budget.
+    for i in 0..out.len() {
+        if i == 0 { out[i].start = std.num.max<i64>(0, out[i].start - 4) }
+        else {
+            let mid = (out[i - 1].end + out[i].start) / 2
+            out[i - 1].end = std.num.min<i64>(mid, out[i - 1].end + 4)
+            out[i].start = std.num.max<i64>(mid, out[i].start - 4)
+        }
+        if i + 1 == out.len() { out[i].end = std.num.min<i64>(m.frames, out[i].end + 4) }
+    }
+    out
+}
