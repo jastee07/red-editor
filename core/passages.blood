@@ -10,7 +10,7 @@ pub struct Passage {
     pub text: str
 }
 
-priv fn sentence_end(word: str) -> bool {
+pub fn sentence_end(word: str) -> bool {
     for short in ["Mr.", "Mrs.", "Ms.", "Dr.", "Prof.", "e.g.", "i.e."] {
         if word == short { return false }
     }
