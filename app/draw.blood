@@ -48,17 +48,18 @@ priv fn side(s: Model, h: f32, mut v: ui.View<Msg>) {
             press(mut v, "script", "Script", if s.tab == 2 { .Plain } else { .Quiet }, .Tab { choice: 2 })
             press(mut v, "footage", "Footage", if s.tab == 1 { .Plain } else { .Quiet }, .Tab { choice: 1 })
             press(mut v, "style", "Style", if s.tab == 3 { .Plain } else { .Quiet }, .Tab { choice: 3 })
+            press(mut v, "words", "Words", if s.tab == WORDS_TAB { .Plain } else { .Quiet }, .Tab { choice: WORDS_TAB })
             v.space()
-            if s.adding { v.text("adding", "Adding files", words(mut v, 12.0, ui.FACE_REGULAR, c_soft())) } else { press(mut v, "add", "Add files", if s.shown.media.is_empty() { .Main } else { .Plain }, .AddFiles) }
+            if s.adding { v.text("adding", "Adding", words(mut v, 12.0, ui.FACE_REGULAR, c_soft())) } else { press(mut v, "add", "Add", if s.shown.media.is_empty() { .Main } else { .Plain }, .AddFiles) }
         }
-        if s.tab == 1 { footage(s, mut v) } else if s.tab >= 2 {
+        if s.tab == WORDS_TAB { words_tab(s, mut v) } else if s.tab == 1 { footage(s, mut v) } else if s.tab == 2 || s.tab == 3 {
             if s.tab == 2 { script(s, mut v) } else { style_tab(s, mut v) }
             if !s.notice.is_empty() {
                 let st = v.style(ui.Style { pad: ui.Insets.all(14.0) })
                 v.col("told", ui.Box { style: st }) { mut v => told_you(s, mut v) }
             }
         } else {
-            feed(s, h - 46.0 - 150.0, mut v)
+            feed(s, h - 46.0 - 150.0 - (if s.pointed() is .Some(_) { 76.0 } else { 0.0 }), mut v)
             composer(s, mut v)
         }
     }
@@ -90,6 +91,7 @@ priv fn feed(s: Model, h: f32, mut v: ui.View<Msg>) {
             let n = all[i.to_u64()]
             one_note(s, n, mut v)
         }
+        if s.back == 0 { changed_row(s, mut v) }
         if s.back > 0 { press(mut v, "newer", "Later messages", .Quiet, .Older { by: 0 - std.num.max<i64>(last - first, 1) }) }
         if !s.busy.is_empty() && s.back == 0 {
             v.row("busy", ui.Box { gap: 8.0, align: .Center }) { mut v =>
@@ -110,9 +112,11 @@ priv fn welcome(s: Model, mut v: ui.View<Msg>) {
         return
     }
     v.text("w1", "What are we making?", big)
-    v.text("w2", "Say it in your own words. To point at something, stop the video there and comment, or draw on the picture.", body)
+    v.text("w2", "Say it in your own words. To point at something, highlight it on the timeline, or stop the video there and comment or draw.", body)
     let ideas: Vec<str> = ["Make a first cut from my footage", "Take out the ums and pauses, and add captions", "Fix the sound and the colours", "Make a 30 second reel from the best part"]
     for i in 0..ideas.len() { press(mut v, "idea${i}", ideas[i], .Plain, .Suggest { text: ideas[i].clone() }) }
+    v.text("w3", "Editors have their own words for things. You can look them up, with examples.", body)
+    press(mut v, "learn", "See the words of editing", .Plain, .Tab { choice: WORDS_TAB })
 }
 
 priv fn one_note(s: Model, n: Note, mut v: ui.View<Msg>) {
@@ -141,7 +145,9 @@ priv fn one_note(s: Model, n: Note, mut v: ui.View<Msg>) {
                 }
             }
         }
+        if n.over is .Some(o) { v.text("over", "On ${o.words()}", words(mut v, 12.0, ui.FACE_MEDIUM, if n.done { c_soft() } else { c_grease() })) }
         if !n.text.is_empty() { v.text("t", if mine { n.text.clone() } else { n.text.replace("**", "") }, words(mut v, 13.5, ui.FACE_REGULAR, if n.done { c_soft() } else { c_ink() })) }
+        if !mine { words_used(s, n.text, mut v) }
     }
 }
 
@@ -149,6 +155,7 @@ priv fn composer(s: Model, mut v: ui.View<Msg>) {
     let area = v.style(ui.Style { pad: ui.Insets.all(14.0) })
     v.col("composer", ui.Box { gap: 9.0, style: area }) { mut v =>
         if !s.notice.is_empty() { told_you(s, mut v) }
+        pointing_card(s, mut v)
         if !s.strokes.is_empty() {
             v.text("drawn", "Your drawing at ${clock(s.at)} goes with this.", words(mut v, 12.0, ui.FACE_REGULAR, c_grease()))
         }
@@ -159,8 +166,9 @@ priv fn composer(s: Model, mut v: ui.View<Msg>) {
         v.field("say", "Tell your editor what you want", s.draft, ui.FieldSpec { w: .Fill, h: .Fixed(38.0), style: field }, |move text| .Draft { text: move text })
         v.on_key(.Enter, ui.Mods {}, .Send)
         v.row("send", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-            press(mut v, "pin", "Comment at ${clock(s.at)}", .Plain, .Comment)
+            press(mut v, "pin", if s.point.mark is .Some(_) { "Comment here" } else { "Comment at ${clock(s.at)}" }, .Plain, .Comment)
             v.space()
+            speak_button(s, mut v)
             let open = s.open_notes()
             if !s.busy.is_empty() { press(mut v, "stop", "Stop", .Plain, .Stop) } else if s.draft.trim().is_empty() && s.strokes.is_empty() && open > 0 {
                 press(mut v, "go", if open == 1 { "Send 1 comment" } else { "Send ${open} comments" }, .Main, .Send)
@@ -170,7 +178,7 @@ priv fn composer(s: Model, mut v: ui.View<Msg>) {
 }
 
 /// What went wrong, or what just happened, until it is read.
-priv fn told_you(s: Model, mut v: ui.View<Msg>) {
+pub fn told_you(s: Model, mut v: ui.View<Msg>) {
     let st = v.style(ui.Style { bg: .Some(c_raised()), radius: 6.0, pad: ui.Insets.xy(10.0, 7.0) })
     v.row("notice", ui.Box { style: st, gap: 8.0, align: .Center }) { mut v =>
         v.col("say", ui.Box { w: .Fill }) { mut v => v.text("t", s.notice, words(mut v, 12.5, ui.FACE_REGULAR, c_words())) }
@@ -311,6 +319,7 @@ priv fn keys(s: Model, key: ui.KeyIn, mods: ui.Mods) -> ui.Reply<Msg> {
         .Home => .Send(.Seek { at: 0 })
         .End => .Send(.Seek { at: s.shown.length() })
         .Delete | .Backspace => .Send(.Remove)
+        .Escape => .Send(.Point { what: .Clear })
         .Char { ch } => if command && ch == 'z' { .Send(if mods.shift { .Redo } else { .Undo }) } else { .Pass }
         _ => .Pass
     }
@@ -321,6 +330,7 @@ priv fn letter(text: str) -> ui.Reply<Msg> {
         " " => .Send(.Play)
         "s" => .Send(.Split)
         "d" => .Send(.Pen)
+        "h" => .Send(.Point { what: .Arm })
         _ => .Pass
     }
 }
@@ -335,8 +345,10 @@ priv fn transport(s: Model, mut v: ui.View<Msg>) {
         v.space()
         press(mut v, "pen", if s.pen { "Drawing" } else { "Draw" }, if s.pen { .On } else { .Plain }, .Pen)
         if !s.strokes.is_empty() { press(mut v, "wipe", "Clear drawing", .Quiet, .Wipe) }
+        press(mut v, "mark", if s.point.armed { "Drag on the timeline" } else { "Highlight" }, if s.point.armed { .On } else { .Plain }, .Point { what: .Arm })
         press(mut v, "split", "Split", .Plain, .Split)
         if s.selected != 0 { press(mut v, "remove", "Delete clip", .Plain, .Remove) } else { faded(mut v, "remove-off", "Delete clip") }
+        topic_link(mut v, "cutwords", "Words for cuts", .Cuts)
         if s.zoom > 1 { press(mut v, "out", "Zoom out", .Quiet, .Closer { by: -1 }) }
         press(mut v, "in", "Zoom in", .Quiet, .Closer { by: 1 })
     }
@@ -365,20 +377,23 @@ priv fn bench(s: Model, w: f32, mut v: ui.View<Msg>) {
             }
         }
         let holding = s.hold is .Some(_)
+        let armed = s.point.armed
+        let marking = s.point.drag is .Some(_)
         let clip = v.style(ui.Style { clip_children: true })
         v.stack("field", ui.Box { w: .Fixed(width), h: .Fixed(tall), style: clip }) { mut v =>
             v.col("rows", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                 ruler(s, scale, mut v)
                 for l in all { lane(s, l, scale, mut v) }
             }
+            pointing_marks(s, all, scale, mut v)
             playhead(s, scale, tall, mut v)
         }
         v.on_input { move e =>
             let (x, y) = (e.x.to_f64(), e.y.to_f64())
             match e.kind {
-                .Down { button: .Left, .. } => .Send(.Press { x, y, width: e.rect.w.to_f64() })
-                .Move => if holding { .Send(.Drag { x }) } else { .Pass }
-                .Up { .. } | .Cancel => if holding { .Send(.Release) } else { .Pass }
+                .Down { button: .Left, .. } => if armed || e.mods.shift { .Send(.Point { what: .Down { x, y, width: e.rect.w.to_f64() } }) } else { .Send(.Press { x, y, width: e.rect.w.to_f64() }) }
+                .Move => if marking { .Send(.Point { what: .Drag { x, y } }) } else if holding { .Send(.Drag { x }) } else { .Pass }
+                .Up { .. } | .Cancel => if marking { .Send(.Point { what: .Up }) } else if holding { .Send(.Release) } else { .Pass }
                 .Key { key, .. } => keys(s, key, e.mods)
                 .Text { text } => letter(text)
                 _ => .Pass

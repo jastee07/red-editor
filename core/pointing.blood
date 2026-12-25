@@ -1,0 +1,210 @@
+/// Pointing at part of the timeline: what a highlight covers, how the agent is told about it, and
+/// what changed afterwards.
+namespace red
+
+/// A stretch of the video, in frames. `to` is the first frame after it.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Span { pub from: i64, pub to: i64 }
+
+/// What the person points at: a stretch, on some of the tracks. No tracks means all of them.
+@derive(Eq, Show)
+pub struct Pointed {
+    pub span: Span
+    pub tracks: Vec<u64> = []
+    /// It is a clip that was clicked, and not a stretch that was drawn.
+    pub clip: u64 = 0
+}
+
+pub fn Span.words(s: Span) -> str { "${clock(s.from)} to ${clock(s.to)}" }
+
+/// Where a highlight ends up when it is drawn from `a` to `b`: edges and the playhead within `reach`
+/// frames pull it.
+pub fn span_between(e: Edit, a: i64, b: i64, playhead: i64, reach: i64) -> Span {
+    let marks: Vec<i64> = [0, playhead, e.length()]
+    for t in e.tracks { for c in t.clips { marks.push(c.start); marks.push(c.end()) } }
+    let end = std.num.max<i64>(e.length(), 1)
+    let from = std.num.clamp<i64>(snapped(std.num.min<i64>(a, b), marks, reach), 0, end - 1)
+    let to = std.num.clamp<i64>(snapped(std.num.max<i64>(a, b), marks, reach), from + 1, end)
+    Span { from, to }
+}
+
+/// The tracks between two heights of the timeline, as it is laid out in `all`.
+pub fn tracks_between(e: Edit, all: Vec<Lane>, y0: f64, y1: f64) -> Vec<u64> {
+    let (top, foot) = (std.f64.min(y0, y1), std.f64.max(y0, y1))
+    let out: Vec<u64> = []
+    for l in all { if l.y + l.h >= top && l.y <= foot { out.push(e.tracks[l.track].id) } }
+    out
+}
+
+/// The clips a highlight touches, as places in `tracks` and `clips`.
+pub fn Edit.under_highlight(e: Edit, p: Pointed) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    for ti in 0..e.tracks.len() {
+        if !p.tracks.is_empty() && !p.tracks.contains(e.tracks[ti].id) { continue }
+        for ci in 0..e.tracks[ti].clips.len() {
+            let c = e.tracks[ti].clips[ci]
+            if p.clip != 0 && c.id != p.clip { continue }
+            if c.start < p.span.to && c.end() > p.span.from { out.push((ti, ci)) }
+        }
+    }
+    out
+}
+
+/// A clip as the thing pointed at, or `None` when there is no such clip.
+pub fn Edit.point_at(e: Edit, clip: u64) -> Option<Pointed> {
+    let .Some((ti, ci)) = e.find_clip(clip) else { return .None }
+    let c = e.tracks[ti].clips[ci]
+    .Some(Pointed { span: Span { from: c.start, to: c.end() }, tracks: [e.tracks[ti].id], clip })
+}
+
+/// What is pointed at, for the person: "0:03 to 0:07, 2 clips".
+pub fn Pointed.about(p: Pointed, e: Edit) -> str {
+    let under = e.under_highlight(p)
+    let what = if under.len() == 1 {
+        let c = e.tracks[under[0].0].clips[under[0].1]
+        if e.find_media(c.media) is .Some(mi) { e.media[mi].name.clone() } else { "text" }
+    } else if under.is_empty() { "nothing there yet" } else { "${under.len()} clips" }
+    "${p.span.words()}, ${what}"
+}
+
+/// What the agent is told about it, after the request.
+pub fn Pointed.told(p: Pointed, e: Edit) -> str {
+    let (from, to) = (decimal(seconds(p.span.from), 2), decimal(seconds(p.span.to), 2))
+    let out = if p.clip != 0 {
+        "(They clicked clip ${p.clip}, ${from} to ${to} seconds. \"This\" and \"here\" mean that clip."
+    } else {
+        "(They highlighted ${from} to ${to} seconds on the timeline. \"Here\" and \"this\" mean that stretch, not the playhead."
+    }
+    if p.clip == 0 && !p.tracks.is_empty() && p.tracks.len() < e.tracks.len() {
+        out.push(" It covers only")
+        for i in 0..p.tracks.len() {
+            if e.find_track(p.tracks[i]) is .Some(ti) { out.push("${if i == 0 { "" } else { "," }} track ${p.tracks[i]} \"${e.tracks[ti].name}\"") }
+        }
+        out.push(".")
+    }
+    let under = e.under_highlight(p)
+    if under.is_empty() { out.push(" No clip is there.") } else {
+        out.push(" In it:\n")
+        for (ti, ci) in under { out.push("  ${clip_line(e, e.tracks[ti].clips[ci])}\n") }
+    }
+    out.push("Look at that part first with `filmstrip` or `transcript`, then change only that part, unless they ask for more. Split a clip at the edges of the stretch when the change should not reach the rest of it. When you take time out, what comes after moves up, which is fine. Put the whole change in one `edit` if you can.)")
+    out
+}
+
+/// Something that is different after a change: a stretch of a track, or a cut when `from == to`.
+@derive(Copy, Eq, Show)
+pub struct Touched { pub track: u64, pub from: i64, pub to: i64 }
+
+/// `c` with everything taken out that says where it is and which part of its file it shows.
+priv fn manner(c: Clip) -> Clip {
+    let m = c.clone()
+    m.id = 0
+    m.start = 0
+    m.len = 1
+    m.src_in = 0
+    m.fade_in = 0
+    m.fade_out = 0
+    m.crossfade = 0
+    m
+}
+
+priv fn source_end(c: Clip) -> i64 { c.src_in + c.source_len(c.len) }
+
+/// What is new or different in `after`. Clips that only moved because something before them got
+/// shorter or longer do not count.
+pub fn changes(before: Edit, after: Edit) -> Vec<Touched> {
+    let out: Vec<Touched> = []
+    for t in after.tracks {
+        let old: Vec<Clip> = if before.find_track(t.id) is .Some(ti) { before.tracks[ti].clips.clone() } else { [] }
+        for ci in 0..t.clips.len() {
+            let c = t.clips[ci]
+            let look = manner(c)
+            let still = c.media == 0 || after.find_media(c.media) is .Some(mi) && after.media[mi].kind == .Image
+            // The same part of the same file, looking the same, was there before.
+            let was = old.find_index({ o => manner(o) == look && (still && o.id == c.id && o.len == c.len || !still && o.src_in <= c.src_in + 1 && source_end(o) >= source_end(c) - 1) })
+            let .Some(o) = was else { out.push(Touched { track: t.id, from: c.start, to: c.end() }); continue }
+            if c.fade_in != 0 && c.fade_in != old[o].fade_in || c.crossfade != 0 && c.crossfade != old[o].crossfade {
+                out.push(Touched { track: t.id, from: c.start, to: c.start + std.num.min<i64>(std.num.max<i64>(c.fade_in, c.crossfade), c.len) })
+            } else if ci > 0 && !still && c.start == t.clips[ci - 1].end() && !met(old, t.clips[ci - 1], c) {
+                out.push(Touched { track: t.id, from: c.start, to: c.start })
+            } else if (ci == 0 || t.clips[ci - 1].end() < c.start) && !still && (old[o].src_in - c.src_in).abs() > 1 {
+                // It starts later than it did, or is a piece of what was one clip.
+                out.push(Touched { track: t.id, from: c.start, to: c.start })
+            }
+            if c.fade_out != 0 && c.fade_out != old[o].fade_out { out.push(Touched { track: t.id, from: std.num.max<i64>(c.end() - c.fade_out, c.start), to: c.end() }) }
+            else if ci + 1 == t.clips.len() && !still && (source_end(old[o]) - source_end(c)).abs() > 1 { out.push(Touched { track: t.id, from: c.end(), to: c.end() }) }
+        }
+    }
+    out.sort_by({ a, b => a.from.cmp(b.from) })
+    out
+}
+
+/// Whether `b` already came right after `a` before the change, or both were one piece.
+priv fn met(old: Vec<Clip>, a: Clip, b: Clip) -> bool {
+    if a.media == b.media && (source_end(a) - b.src_in).abs() <= 1 && old.find_index({ o => o.media == a.media && o.src_in <= a.src_in + 1 && source_end(o) >= source_end(b) - 1 }) is .Some(_) { return true }
+    for i in 1..old.len() {
+        if old[i - 1].media != a.media || old[i].media != b.media || old[i - 1].end() != old[i].start { continue }
+        if (source_end(old[i - 1]) - source_end(a)).abs() <= 1 && (old[i].src_in - b.src_in).abs() <= 1 { return true }
+    }
+    false
+}
+
+/// Where the stretch `s` is after a change that made the video longer or shorter inside it.
+pub fn Span.after(s: Span, before: Edit, after: Edit) -> Span {
+    let end = std.num.max<i64>(after.length(), 1)
+    let from = std.num.clamp<i64>(s.from, 0, end - 1)
+    Span { from, to: std.num.clamp<i64>(s.to + after.length() - before.length(), from + 1, end) }
+}
+
+/// The first change that lies wholly outside `s`, which is where the stretch is now.
+pub fn strayed(all: Vec<Touched>, s: Span) -> Option<Touched> {
+    // An edge may be a few frames off: cuts are moved off words.
+    let slack = FPS / 2
+    for t in all { if t.to < s.from - slack || t.from > s.to + slack { return .Some(t) } }
+    .None
+}
+
+/// Makes the editor's steps since step `since` into one, so that a request is undone at once. Does
+/// nothing when the person changed something in between, or another version was opened.
+pub fn as_one_step(root: str, since: u64) -> bool needs { std.sys.Fs } fails { Refused } {
+    let turn = take_turn(root)?
+    defer std.sys.Fs.close_quiet(move turn)
+    let p = load(root)?
+    let .Some(i) = p.steps.find_index({ s => s.id == since }) else { return false }
+    if p.at != p.steps.len() || p.steps.len() < i + 3 { return false }
+    for k in i + 1..p.steps.len() { if p.steps[k].who != .Editor { return false } }
+    // The first name says what was asked; what follows is usually putting it right.
+    let what = p.steps[i + 1].what.clone()
+    while p.steps.len() > i + 2 { drop_step(root, p.steps.try_remove(i + 1)) }
+    p.steps[i + 1].what = what
+    p.at = p.steps.len()
+    p.revision += 1
+    write_file(project_file(root), std.json.encode<Project>(p))?
+    true
+}
+
+/// Words worth suggesting for what is pointed at.
+pub fn ideas_for(e: Edit, p: Pointed) -> Vec<str> {
+    let (picture, talk, words, music, still) = (false, false, false, false, false)
+    for (ti, ci) in e.under_highlight(p) {
+        let t = e.tracks[ti]
+        let c = t.clips[ci]
+        let photo = e.find_media(c.media) is .Some(mi) && e.media[mi].kind == .Image
+        let heard = e.find_media(c.media) is .Some(mi) && e.media[mi].sound && c.volume > 0
+        match t.kind {
+            .Text => words = true
+            .Audio => if t.music { music = true } else { talk = true }
+            .Video => { if photo { still = true } else { picture = true }; if heard { talk = true } }
+        }
+    }
+    let out: Vec<str> = []
+    if picture { out.push("Jump cut"); out.push("Punch in") }
+    if still || picture { out.push("Slow zoom") }
+    if picture && talk { out.push("B-roll") }
+    if still { out.push("Crossfade") }
+    if picture || still { out.push("Warmth") }
+    if talk && !picture { out.push("Noise reduction"); out.push("Levels"); out.push("Compression") }
+    if music { out.push("Ducking"); out.push("Cut to the beat") }
+    if words && !picture && !still { out.push("Lower third"); out.push("Safe zone"); out.push("Fade") }
+    out
+}

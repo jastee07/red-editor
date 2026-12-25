@@ -52,8 +52,16 @@ pub const GUIDE: str = """
 
     - Publishing: offer a title, a description and chapters from the transcript when a YouTube video is done (chapters start at 0:00, each at least 10 seconds). `save_cover` saves a sharp frame with a clear face or subject for the thumbnail.
 
+    Pointing
+    - A message can say which stretch or clip they point at. Then "here" and "this" mean exactly that: look at it, change only that, and leave the rest alone unless they ask for more.
+    - Tools that work on the whole video reach too far for a stretch: give `tighten` its `from` and `to`, name the clips for `fix_color` and `fix_sound`, and write captions for a stretch as `text` in `edit`.
+    - They see what you changed marked on the timeline. Say in a sentence what you did and where.
+
     Times are seconds. x, y, focus_x and focus_y are percent of the frame from the top left. Pictures on later tracks cover earlier ones.
     """
+
+/// All an agent is told when it connects: how to work, and the words of editing.
+pub fn guide() -> str { "${GUIDE}\n${dictionary_guide()}" }
 
 const STYLE_SCHEMA: str = r#"{"type":"object","additionalProperties":false,"description":"Leave out what should not change.","properties":{"volume":{"type":"integer","minimum":0,"maximum":400,"description":"Percent"},"speed":{"type":"integer","minimum":25,"maximum":400,"description":"Percent. The same part of the file plays, so the clip gets shorter or longer."},"fade_in":{"type":"number","description":"Seconds, picture and sound"},"fade_out":{"type":"number"},"fit":{"enum":["cover","contain","blur"],"description":"How a picture of another shape fills the frame: cropped, with bars, or with a blurred copy behind"},"x":{"type":"integer","description":"Centre, percent of the width"},"y":{"type":"integer","description":"Centre, percent of the height"},"scale":{"type":"integer","minimum":5,"maximum":400,"description":"Pictures: percent of the frame, over 100 zooms in, about 30 makes picture-in-picture. Words: percent of the normal size."},"focus_x":{"type":"integer","minimum":0,"maximum":100,"description":"Which part stays when cropped"},"focus_y":{"type":"integer","minimum":0,"maximum":100},"brightness":{"type":"integer","minimum":0,"maximum":200,"description":"100 is as shot"},"contrast":{"type":"integer","minimum":0,"maximum":200},"saturation":{"type":"integer","minimum":0,"maximum":300},"warmth":{"type":"integer","minimum":-100,"maximum":100,"description":"Blue to orange"},"tint":{"type":"integer","minimum":-100,"maximum":100,"description":"Green to pink"},"shadows":{"type":"integer","minimum":-100,"maximum":100,"description":"Over 0 opens up the dark parts"},"highlights":{"type":"integer","minimum":-100,"maximum":100,"description":"Under 0 calms the bright parts"},"zoom_from":{"type":"integer","minimum":100,"maximum":300,"description":"A slow zoom goes from zoom_from to zoom_to over the clip, towards focus_x and focus_y"},"zoom_to":{"type":"integer","minimum":100,"maximum":300},"follow":{"type":"array","maxItems":40,"description":"Where the crop looks over time, for a subject that moves. Replaces focus. [] stops it.","items":{"type":"object","additionalProperties":false,"required":["at","x"],"properties":{"at":{"type":"number","description":"Seconds of the video"},"x":{"type":"integer","minimum":0,"maximum":100},"y":{"type":"integer","minimum":0,"maximum":100}}}},"crossfade":{"type":"number","minimum":0,"maximum":3,"description":"Seconds to blend, picture and sound, with the clip that ends where this one starts"},"level":{"type":"integer","minimum":-30,"maximum":40,"description":"Decibels added before cleaning, so every voice is equally loud. fix_sound sets it; use volume for taste."},"clean":{"type":"integer","minimum":0,"maximum":100,"description":"Takes out steady background noise"},"voice":{"type":"integer","minimum":0,"maximum":100,"description":"Makes speech clearer and more even"},"bass":{"type":"integer","minimum":-12,"maximum":12},"treble":{"type":"integer","minimum":-12,"maximum":12},"font":{"type":"string","description":"Words: clean, bold, or a font from the person's style. \"\" is the usual one."},"ink":{"type":"string","description":"Colour of the letters, #RRGGBB"},"paper":{"type":"string","description":"Colour of the box behind hook and label words, #RRGGBB"}}}"#
 
@@ -89,7 +97,7 @@ pub fn tool_list() -> Vec<(str, str, str)> {
         ("save_transcript", "Store a transcript of a file that was made with another service, with a time for each word in seconds of the file.", schema(r#""media":{"type":"integer"},"words":{"type":"array","items":{"type":"object","required":["text","from","to"],"properties":{"text":{"type":"string"},"from":{"type":"number"},"to":{"type":"number"}}}}"#, r#""media","words""#)),
         ("edit", "Change the video. All the actions happen, or none do. One call is one undo step.", schema("\"summary\":{\"type\":\"string\",\"description\":\"What changed, in the person's words, under 60 characters\"},\"actions\":${actions}", r#""summary","actions""#)),
         ("captions", "Caption everything that is said, on a track of its own. Call it again after cutting; it replaces the old captions and keeps their place and look.", schema("\"words_per_caption\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":12,\"description\":\"3 suits reels, 6 suits YouTube\"},\"style\":${STYLE_SCHEMA}", "")),
-        ("tighten", "Cut the pauses out of the main track.", schema(r#""shortest_pause":{"type":"number","description":"Seconds. Default 0.6"},"keep":{"type":"number","description":"Quiet left on each side of a cut, in seconds. Default 0.12"},"quieter_than":{"type":"integer","description":"Decibels. Default -35. Use -30 for noisy rooms."},"fillers":{"type":"boolean","description":"Also cut every um and uh"}"#, "")),
+        ("tighten", "Cut the pauses out of the main track, or only out of the stretch between `from` and `to`.", schema(r#""shortest_pause":{"type":"number","description":"Seconds. Default 0.6"},"keep":{"type":"number","description":"Quiet left on each side of a cut, in seconds. Default 0.12"},"quieter_than":{"type":"integer","description":"Decibels. Default -35. Use -30 for noisy rooms."},"fillers":{"type":"boolean","description":"Also cut every um and uh"},"from":{"type":"number"},"to":{"type":"number"}"#, "")),
         ("cut_parts", "Cut several stretches out of the whole video at once, such as sentences or repeated takes found in the transcript. Give all the times as they are now; they do not shift while cutting.", schema("\"summary\":{\"type\":\"string\"},\"parts\":{\"type\":\"array\",\"minItems\":1,\"items\":{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"from\",\"to\"],\"properties\":{\"from\":{\"type\":\"number\"},\"to\":{\"type\":\"number\"}}}}", r#""summary","parts""#)),
         ("write_script", "Lines for the person to read aloud while they record their voice. The window shows each line at its time. Replaces the lines between `from` and `to`, or all of them; an empty list takes them away. A line that is too long for its time is refused.", schema(r#""lines":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["text","start","end"],"properties":{"text":{"type":"string"},"start":{"type":"number","description":"Seconds of the video"},"end":{"type":"number"}}}},"from":{"type":"number"},"to":{"type":"number"}"#, r#""lines""#)),
         ("fix_sound", "Measure speech and repair it: noise out, voice clearer, every clip equally loud. Tells you what it measured. Without `clips`, everything that is heard except music.", schema(r#""clips":{"type":"array","items":{"type":"integer"}},"clean":{"type":"integer","minimum":0,"maximum":100,"description":"Left out: as much as the noise needs"},"voice":{"type":"integer","minimum":0,"maximum":100}"#, "")),
@@ -99,6 +107,7 @@ pub fn tool_list() -> Vec<(str, str, str)> {
         ("versions", "List the versions of this video. With `new`, copy the open one under that name and open the copy; with `open`, open another. Use it for a reel cut from a longer video.", schema(r#""new":{"type":"string","description":"A short name, such as Reel 1"},"open":{"type":"integer"}"#, "")),
         ("import_media", "Add a video, sound or picture file that is on this computer.", schema(r#""path":{"type":"string"}"#, r#""path""#)),
         ("my_style", "Read or change how all of the person's videos look, now and later. With nothing, it only reads. The steps happen in the order they are listed here.", schema(BRAND_SCHEMA.replace("LETTERS", LETTER_SCHEMA), "")),
+        ("dictionary", "What an editing word means, in the person's words, and how it is done here. `find` can be the word or a loose description.", schema(r#""find":{"type":"string"}"#, r#""find""#)),
         ("undo", "Take back the last change to the video. With `redo` true, bring it back.", schema(r#""redo":{"type":"boolean"}"#, "")),
         ("answer_comment", "Mark a comment as dealt with and tell the person what you did about it, in one sentence.", schema(r#""comment":{"type":"integer"},"text":{"type":"string"},"done":{"type":"boolean","description":"False when you still need something from them. Default true."}"#, r#""comment","text""#)),
         ("save_cover", "Save one moment of the video as a full-size picture beside the finished videos, for a thumbnail or cover. For words on it, make a version for the cover first.", schema(r#""at":{"type":"number","description":"Seconds"}"#, r#""at""#)),
@@ -136,7 +145,7 @@ priv struct EditArgs { summary: str, actions: Vec<Action> }
 priv struct CaptionArgs { words_per_caption: Option<i64> = .None, style: Style = Style {} }
 
 @derive(std.Json) @std.Json(deny_unknown_fields)
-priv struct TightenArgs { shortest_pause: f64 = 0.6, keep: f64 = 0.12, quieter_than: i64 = -35, fillers: bool = false }
+priv struct TightenArgs { shortest_pause: f64 = 0.6, keep: f64 = 0.12, quieter_than: i64 = -35, fillers: bool = false, from: Option<f64> = .None, to: Option<f64> = .None }
 
 @derive(std.Json) @std.Json(deny_unknown_fields)
 priv struct PartsArgs { summary: str, parts: Vec<Stretch> }
@@ -164,6 +173,9 @@ priv struct VersionArgs { new: Option<str> = .None, open: Option<u64> = .None }
 
 @derive(std.Json) @std.Json(deny_unknown_fields)
 priv struct ImportArgs { path: str }
+
+@derive(std.Json) @std.Json(deny_unknown_fields)
+priv struct FindArgs { find: str }
 
 @derive(std.Json) @std.Json(deny_unknown_fields)
 priv struct UndoArgs { redo: bool = false }
@@ -335,6 +347,13 @@ pub fn call_tool(root: str, name: str, args: str) -> Reply
             if a.wear { let _ = wear_brand(dir, root, .Editor)?; said.push("The open video follows the style now. Check it with `see`.\n") }
             .Text("${said}${load_brand(dir)?.describe()}")
         }
+        "dictionary" => {
+            let found = look_up(dictionary(), read_args<FindArgs>(args)?.find)
+            if found.is_empty() { return .Text("The dictionary has nothing like that. Explain it in your own plain words, and say so if Red cannot do it.") }
+            let out = ""
+            for i in 0..std.num.min<u64>(found.len(), 3) { out.push(found[i].entry()) }
+            .Text(out)
+        }
         "undo" => {
             let a = read_args<UndoArgs>(args)?
             let what = travel(root, !a.redo)?
@@ -409,7 +428,7 @@ priv fn beats(root: str, media: u64) -> str needs { std.sys.Fs, std.sys.Process 
 }
 
 priv fn tighten(root: str, a: TightenArgs) -> Reply needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Refused } {
-    let (cuts, saved) = quicken(root, .Editor, a.shortest_pause, a.keep, a.quieter_than, a.fillers)?
+    let (cuts, saved) = quicken_in(root, .Editor, a.shortest_pause, a.keep, a.quieter_than, a.fillers, a.from, a.to)?
     if cuts == 0 { return .Text("There was nothing to take out.") }
     .Text("Made ${cuts} cuts, ${decimal(seconds(saved), 1)} seconds in all. Titles that sat over a pause got shorter, so check they can still be read. The video now:\n${timeline(load(root)?.edit)}")
 }
@@ -417,6 +436,12 @@ priv fn tighten(root: str, a: TightenArgs) -> Reply needs { std.sys.Env, std.sys
 /// Cuts pauses of at least `shortest` seconds, leaving `keep` on each side, and every um when `ums`.
 /// Returns the number of cuts and the frames they saved.
 pub fn quicken(root: str, who: Author, shortest: f64, keep: f64, quieter: i64, ums: bool) -> (u64, i64)
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Refused } {
+    quicken_in(root, who, shortest, keep, quieter, ums, .None, .None)?
+}
+
+/// [[red.quicken]], between two times in seconds.
+pub fn quicken_in(root: str, who: Author, shortest: f64, keep: f64, quieter: i64, ums: bool, first: Option<f64>, last: Option<f64>) -> (u64, i64)
     needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Refused } {
     let e = load(root)?.edit
     let said: Vec<(i64, i64)> = if ums { fillers(spoken(e, transcripts(root, e)?)) } else { [] }
@@ -428,10 +453,12 @@ pub fn quicken(root: str, who: Author, shortest: f64, keep: f64, quieter: i64, u
             if m.sound { quiet.insert(c.media, silences(root, m, quieter, std.f64.max(shortest, 0.15))?) }
         }
     }
+    let only = Span { from: frames(first ?? 0.0), to: if last is .Some(s) { frames(s) } else { e.length() } }
+    if only.to <= only.from { fail Refused { why: "\"to\" must come after \"from\"." } }
     let cuts: u64 = 0
     let saved: i64 = 0
     let _ = change(root, who, if ums { "Took out the ums and pauses" } else { "Took out the pauses" }, { mut e =>
-        let (n, time) = e.tighten(quiet, std.num.max<i64>(frames(keep), 0), said)
+        let (n, time) = e.tighten_in(quiet, std.num.max<i64>(frames(keep), 0), said, only)
         cuts = n
         saved = time
         .Ok(())
@@ -456,6 +483,7 @@ pub fn overview(root: str) -> str needs { std.sys.Fs } fails { Refused } {
     for n in load_talk(root)?.notes {
         if n.who != .You || n.done || n.at is .None { continue }
         let when = if n.now(p.edit) is .Some(at) { "at ${decimal(seconds(at), 2)}" } else { "about a moment that has been cut" }
+        if n.over is .Some(s) { when.push(", about the ${decimal(seconds(s.to - s.from), 2)} seconds from there") }
         open.push("  comment ${n.id} ${when}: ${n.text}${if n.strokes.is_empty() { "" } else { " (with a drawing)" }}\n")
     }
     if !open.is_empty() { out.push("Open comments\n${open}") }

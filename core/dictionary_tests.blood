@@ -1,0 +1,99 @@
+/// The dictionary is read by the window, the agent and the recogniser, so each use is held to it here.
+namespace red.dictionary_tests
+
+priv fn best(question: str) -> str {
+    let found = red.look_up(red.dictionary(), question)
+    if found.is_empty() { "" } else { found[0].word.clone() }
+}
+
+priv fn among(question: str, word: str) -> bool {
+    red.look_up(red.dictionary(), question).find_index({ t => t.word == word }) is .Some(_)
+}
+
+test "every entry is whole, short and named once" {
+    let all = red.dictionary()
+    assert all.len() >= 40 && all.len() <= 65
+    let bad = ""
+    let seen: Set<str> = Set.new<str>()
+    for t in all {
+        let new = seen.insert(red.plain_words(t.word))
+        assert new
+        let whole = !t.what.is_empty() && !t.when.is_empty() && !t.like.is_empty() && !t.ask.is_empty() && !t.how.is_empty() && !t.also.is_empty()
+        if !whole || t.what.len > 100 || t.ask.len > 70 { bad.push(" ${t.word}") }
+        assert (t.able == .Yes) == t.instead.is_empty()
+    }
+    assert bad == ""
+    for topic in red.TOPICS { assert all.find_index({ t => t.topic == topic }) is .Some(_) }
+}
+
+test "what the agent is told to use exists" {
+    let known = " detach_sound split trim cut remove set place text follow set_track clean voice like vertical from to dictionary "
+    let bad = ""
+    for (name, _, _) in red.tool_list() { known.push("${name} ") }
+    for t in red.dictionary() {
+        let parts = t.how.split("`")
+        for i in 0..parts.len() {
+            if i % 2 == 0 { continue }
+            if !known.contains(" ${parts[i]} ") { bad.push(" ${t.word}: ${parts[i]}") }
+        }
+    }
+    assert bad == ""
+}
+
+test "plain words find the right entry" {
+    let bad = ""
+    for (question, word) in [
+        ("jump cut", "Jump cut"), ("skip the boring bit", "Jump cut"), ("jcut", "J-cut"), ("j cut", "J-cut"), ("broll", "B-roll"), ("b roll", "B-roll")
+        ("too green", "Tint"), ("shaky", "Stabilise"), ("subtitles", "Captions"), ("dissolve", "Crossfade"), ("ken burns", "Slow zoom"), ("make it warmer", "Warmth")
+        ("name on screen", "Lower third"), ("fan noise", "Noise reduction"), ("washed out", "Contrast"), ("ums", "Filler words"), ("be roll", "B-roll")
+        ("too dark", "Exposure"), ("black bars", "Blurred background"), ("music too loud", "Ducking"), ("zoom in slowly", "Slow zoom"), ("wipe", "Wipe")
+    ] {
+        if best(question) != word { bad.push(" ${question}: ${best(question)}") }
+    }
+    assert bad == ""
+    assert among("too orange", "White balance") && among("too orange", "Warmth")
+    assert red.look_up(red.dictionary(), "  ").len() == red.dictionary().len()
+    assert red.look_up(red.dictionary(), "xylophone qqq").is_empty()
+}
+
+test "an example request names what it is an example of" {
+    let bad = ""
+    for t in red.dictionary() {
+        if t.able == .No { continue }
+        if !among(t.ask, t.word) { bad.push(" ${t.word}: ${t.ask}") }
+    }
+    assert bad == ""
+}
+
+test "misheard editing words are put right and other words are left alone" {
+    for (heard, meant) in [
+        ("Add a jay cut here.", "Add a J-cut here."), ("make this an el cut", "make this an L-cut"), ("Put some be roll over this", "Put some B-roll over this")
+        ("Jump cat here, please", "jump cut here, please"), ("two jay cuts", "two J-cuts"), ("Add a lower 3rd", "Add a lower third")
+        ("feed to black at the end", "fade to black at the end"), ("fix the wide balance", "fix the white balance"), ("cross fade these", "crossfade these")
+        ("pen from left to right", "pan from left to right"), ("Bee roll", "B-roll")
+    ] {
+        assert red.put_right(heard) == meant
+    }
+    for text in ["Cut the bit where I say hello.", "My café is open, voilà", "jay cutler plays", "", "Make this warmer", "Take out the part about the elbow roll"] { assert red.put_right(text) == text }
+    // What is right already stays right.
+    for t in red.dictionary() { assert red.plain_words(red.put_right(t.ask)) == red.plain_words(t.ask) }
+}
+
+test "words used in a reply are found, in order" {
+    let all = red.dictionary()
+    let found = red.terms_in(all, "I added a jump cut, then a crossfade.", 2)
+    assert found.len() == 2 && all[found[0]].word == "Jump cut" && all[found[1]].word == "Crossfade"
+    assert red.terms_in(all, "Done.", 3).is_empty()
+}
+
+test "the agent and the recogniser get every word" {
+    let guide = red.dictionary_guide()
+    let prompt = std.text.lower(red.speech_prompt())
+    for t in red.dictionary() {
+        assert guide.contains("${t.word} (")
+        assert prompt.contains(std.text.lower(t.word))
+    }
+    // Whisper reads 224 pieces of its prompt at most, and a piece is about four letters.
+    assert prompt.len < 900
+    assert !guide.contains("**")
+}

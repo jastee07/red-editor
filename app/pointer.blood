@@ -1,0 +1,368 @@
+/// Point and say, in the window: highlighting part of the timeline, speaking a request, and showing
+/// what changed. What a highlight means is in `core/pointing.blood`, and speech in `core/hearing.blood`.
+namespace red
+
+pub enum PointDo {
+    /// The next drag on the timeline highlights.
+    Arm
+    Down { x: f64, y: f64, width: f64 }
+    Drag { x: f64, y: f64 }
+    Up
+    Clear
+    /// Starts listening, stops, or gives up while the words are being worked out.
+    Speak
+    /// Puts the example request of a word in the chat box.
+    Idea { word: str }
+    /// Shows the first thing that changed.
+    Show
+}
+
+/// Where a spoken request is. `Begin` and `Finish` are for [[red.Hearer.tend]] to act on.
+@derive(Copy, Eq)
+pub enum Speech { Off, Begin, Listening, Finish, Writing }
+
+/// What a request started from, to see afterwards what it did.
+pub struct Asked { before: Edit, step: u64, version: u64, over: Option<Pointed> }
+
+pub struct Pointer {
+    armed: bool = false
+    /// Where the highlighting drag went down: across, down, and how wide the timeline is.
+    drag: Option<(f64, f64, f64)> = .None
+    /// The drag has gone far enough to mean a stretch.
+    drawn: bool = false
+    mark: Option<Pointed> = .None
+    changed: Vec<Touched> = []
+    asked: Option<Asked> = .None
+    voice: Speech = .Off
+    /// How long it has been listening, and how loud it is now, from 0 to 100.
+    heard: i64 = 0
+    loud: i64 = 0
+}
+
+/// What the person points at: the highlight, or else the clip that is selected.
+pub fn Model.pointed(s: Model) -> Option<Pointed> {
+    if s.point.mark is .Some(p) { return .Some(p.clone()) }
+    s.shown.point_at(s.selected)
+}
+
+pub fn Model.point_do(mut s: Model, what: PointDo) {
+    match what {
+        .Arm => {
+            s.point.armed = !s.point.armed
+            s.pen = false
+            s.playing = false
+            s.starting = false
+        }
+        .Down { x, y, width } => {
+            if s.shown.length() == 0 { s.point.armed = false; s.notice = "Put something on the timeline first."; return }
+            s.playing = false
+            s.starting = false
+            s.choose(0)
+            s.point.changed = []
+            s.point.mark = .None
+            s.point.drawn = false
+            s.point.drag = .Some((x, y, width))
+        }
+        .Drag { x, y } => {
+            let .Some((x0, y0, width)) = s.point.drag else { return }
+            if !s.point.drawn && (x - x0).abs() < 4.0 { return }
+            s.point.drawn = true
+            let scale = Scale.around(s.shown.length(), s.zoom, s.at, width)
+            let reach = (REACH * scale.span.to_f64() / scale.width).to_i64()
+            let span = span_between(s.shown, scale.frame(x0), scale.frame(std.f64.clamp(x, 0.0, width)), s.at, reach)
+            // From the ruler it goes through every layer.
+            let tracks = if y0 < RULER { [] } else { tracks_between(s.shown, lanes(s.shown, LANES), y0 - RULER, std.f64.max(y - RULER, 0.0)) }
+            s.point.mark = .Some(Pointed { span, tracks })
+        }
+        .Up => {
+            let .Some((x, y, width)) = s.point.drag else { return }
+            s.point.drag = .None
+            s.point.armed = false
+            if s.point.drawn {
+                // Shows where the highlight begins.
+                if s.point.mark is .Some(p) { s.at = p.span.from }
+                return
+            }
+            // A click highlights the whole clip.
+            let scale = Scale.around(s.shown.length(), s.zoom, s.at, width)
+            if grab(s.shown, lanes(s.shown, LANES), scale, x, y - RULER) is .Clip { id, .. } && s.shown.point_at(id) is .Some(p) {
+                s.point.mark = .Some(Pointed { span: p.span, tracks: p.tracks.clone() })
+            }
+        }
+        .Clear => {
+            s.point.mark = .None
+            s.point.armed = false
+            s.point.drag = .None
+            s.point.changed = []
+            s.choose(0)
+        }
+        .Speak => {
+            s.playing = false
+            s.starting = false
+            s.point.voice = match s.point.voice { .Off => .Begin, .Listening | .Begin => .Finish, _ => .Off }
+        }
+        .Idea { word } => if find_term(s.lesson.all, word) is .Some(i) { s.draft = s.lesson.all[i].ask.clone(); s.notice = "" }
+        .Show => if !s.point.changed.is_empty() {
+            s.playing = false
+            s.starting = false
+            s.at = std.num.clamp<i64>(s.point.changed[0].from, 0, std.num.max<i64>(s.shown.length() - 1, 0))
+        }
+    }
+}
+
+/// Remembers how things were before a request.
+pub fn Model.remember(mut s: Model, over: Option<Pointed>) {
+    let p = s.project
+    let step = if p.at > 0 { p.steps[p.at - 1].id } else { 0 }
+    s.point.changed = []
+    s.point.asked = .Some(Asked { before: p.edit.clone(), step, version: p.version, over: over.clone() })
+}
+
+/// Once the agent is done: makes what it did for a highlight one undo step, and shows what changed.
+pub fn Model.look_back(mut s: Model) needs { std.sys.Fs } fails { Refused } {
+    let .Some(asked) = std.mem.replace<Option<Asked>>(mut s.point.asked, .None) else { return }
+    if asked.over is .Some(_) { let _ = as_one_step(s.root, asked.step)? }
+    let p = load(s.root)?
+    if p.revision != s.project.revision { s.take(move p) }
+    // Another version is another video: nothing in it is a change to this one.
+    if s.project.version != asked.version || s.project.edit == asked.before { return }
+    let now = s.project.edit.clone()
+    let changed = changes(asked.before, now)
+    if asked.over is .Some(p) {
+        let span = p.span.after(asked.before, now)
+        // The highlight stays on the same part, for "a bit more" and "undo that".
+        if s.point.mark is .Some(m) && m == p { s.point.mark = .Some(Pointed { span, tracks: p.tracks.clone() }) }
+        if strayed(changed, span) is .Some(t) { s.notice = "Something outside your highlight changed too, at ${clock(t.from)}. Undo takes all of it back." }
+    }
+    s.point.changed = move changed
+    if asked.over is .Some(_) { s.point_do(.Show) }
+}
+
+// ---- Drawing it ----
+
+pub fn c_fresh() -> ui.Color { ui.Color.from_rgb(0x74DCC8, 1.0) }
+
+/// The highlight and the changes, over the rows of the timeline.
+pub fn pointing_marks(s: Model, all: Vec<Lane>, scale: Scale, mut v: ui.View<Msg>) {
+    if s.point.mark is .Some(p) {
+        let (top, foot) = (0.0f64, lanes_height(all))
+        let (a, b) = (std.f64.max(scale.x(p.span.from), 0.0), std.f64.min(scale.x(p.span.to), scale.width))
+        if b > a {
+            if !p.tracks.is_empty() {
+                top = foot
+                foot = 0.0
+                for l in all { if p.tracks.contains(s.shown.tracks[l.track].id) { top = std.f64.min(top, l.y); foot = std.f64.max(foot, l.y + l.h) } }
+            }
+            let band = v.style(ui.Style { bg: .Some(c_grease().with_alpha(0.30)), border: .Some(c_grease()), border_w: 2.0, radius: 3.0 })
+            let tab = v.style(ui.Style { bg: .Some(c_grease()), radius: 2.0 })
+            laid_at(mut v, "mark", a, RULER + top, std.f64.max(b - a, 3.0), std.f64.max(foot - top, 4.0), band)
+            laid_at(mut v, "marktop", a, RULER - 5.0, std.f64.max(b - a, 3.0), 4.0, tab)
+        }
+    }
+    let fresh = v.style(ui.Style { bg: .Some(c_fresh()), radius: 1.5 })
+    for i in 0..s.point.changed.len() {
+        let t = s.point.changed[i]
+        for l in all {
+            if s.shown.tracks[l.track].id != t.track { continue }
+            let (a, b) = (scale.x(t.from), scale.x(t.to))
+            if b < 0.0 || a > scale.width { continue }
+            // A flag above the rows stays in sight when the playhead stands on the line.
+            laid_at(mut v, "flag${i}", std.f64.clamp(a - 4.0, 0.0, scale.width - 9.0), RULER - 5.0, 9.0, 5.0, fresh)
+            // A cut is a line through its row, and a changed stretch a bar under it.
+            if t.from == t.to { laid_at(mut v, "new${i}", std.f64.max(a - 1.5, 0.0), RULER + l.y, 3.0, l.h, fresh) } else {
+                let left = std.f64.max(a, 0.0)
+                laid_at(mut v, "new${i}", left, RULER + l.y + l.h - 4.0, std.f64.max(std.f64.min(b, scale.width) - left - 1.0, 3.0), 4.0, fresh)
+            }
+        }
+    }
+}
+
+priv fn laid_at(mut v: ui.View<Msg>, key: str, x: f64, y: f64, w: f64, h: f64, st: ui.StyleId) {
+    v.col(key, ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.spacer("y", .Fill, .Fixed(y.to_f32()))
+        v.row("r", ui.Box { w: .Fill, h: .Fixed(h.to_f32()) }) { mut v =>
+            v.spacer("x", .Fixed(x.to_f32()), .Fill)
+            v.rect("b", ui.Box { w: .Fixed(w.to_f32()), h: .Fixed(h.to_f32()), style: st })
+        }
+    }
+}
+
+/// Beside the chat box: what is pointed at, a few words to use on it, and listening.
+pub fn pointing_card(s: Model, mut v: ui.View<Msg>) {
+    if s.point.voice != .Off {
+        let st = v.style(ui.Style { bg: .Some(c_raised()), radius: 6.0, pad: ui.Insets.xy(10.0, 7.0) })
+        v.row("voice", ui.Box { w: .Fill, h: .Fixed(32.0), style: st, gap: 8.0, align: .Center }) { mut v =>
+            if s.point.voice == .Writing || s.point.voice == .Finish {
+                ui.kit.spinner(mut v, "spin", 14.0, c_soft())
+                v.text("t", "Writing down what you said", words(mut v, 12.5, ui.FACE_REGULAR, c_ink()))
+            } else {
+                v.text("t", "Listening, ${clock(s.point.heard * FPS)}", words(mut v, 12.5, ui.FACE_REGULAR, c_ink()))
+                v.space()
+                let bed = v.style(ui.Style { bg: .Some(c_room()), radius: 3.0 })
+                let on = v.style(ui.Style { bg: .Some(c_sound()), radius: 3.0 })
+                v.row("meter", ui.Box { w: .Fixed(110.0), h: .Fixed(6.0), style: bed }) { mut v => v.rect("on", ui.Box { w: .Fixed((s.point.loud * 110 / 100).to_f32()), h: .Fixed(6.0), style: on }) }
+            }
+        }
+    }
+    let .Some(p) = s.pointed() else { return }
+    let st = v.style(ui.Style { bg: .Some(c_raised()), radius: 6.0, pad: ui.Insets { left: 10.0, right: 4.0, top: 3.0, bottom: 3.0 } })
+    v.row("here", ui.Box { w: .Fill, style: st, gap: 8.0, align: .Center }) { mut v =>
+        v.rect("dot", ui.Box { w: .Fixed(8.0), h: .Fixed(8.0), style: v.style(ui.Style { bg: .Some(c_grease()), radius: 2.0 }) })
+        v.col("t", ui.Box { w: .Fill }) { mut v => v.text("t", "Here: ${about_short(p, s.shown)}", words(mut v, 12.5, ui.FACE_MEDIUM, c_ink())) }
+        press(mut v, "clear", "Clear", .Quiet, .Point { what: .Clear })
+    }
+    if s.busy.is_empty() && s.draft.trim().is_empty() && s.point.voice == .Off && s.point.drag is .None {
+        let ideas = ideas_for(s.shown, p)
+        if ideas.is_empty() { return }
+        v.row("ideas", ui.Box { w: .Fill, gap: 4.0, align: .Center }) { mut v =>
+            v.text("t", "Try", words(mut v, 12.0, ui.FACE_REGULAR, c_soft()))
+            // As many as fit, by a rough width for each letter.
+            let used: u64 = 0
+            for i in 0..ideas.len() {
+                used += ideas[i].len + 3
+                if used > 35 { break }
+                let one = v.style(ui.Style {
+                    bg: .Some(c_raised()), hover_bg: .Some(c_lit()), pressed_bg: .Some(c_lit()), color: .Some(c_ink()), hover_color: .Some(c_ink()), pressed_color: .Some(c_ink())
+                    radius: 6.0, pad: ui.Insets.xy(8.0, 4.0), font: ui.Font.sized(12.0, ui.FACE_MEDIUM)
+                })
+                v.button_styled("i${i}", ideas[i], one, .Point { what: .Idea { word: ideas[i].clone() } })
+            }
+            v.space()
+            press(mut v, "more", "More", .Quiet, .Learn { what: .Topic { topic: s.lesson.topic } })
+        }
+    }
+}
+
+priv fn about_short(p: Pointed, e: Edit) -> str {
+    let said = p.about(e)
+    let cut = p.span.words().len + 2
+    "${said[..cut]}${short(said[cut..].clone(), 18)}"
+}
+
+pub fn speak_button(s: Model, mut v: ui.View<Msg>) {
+    match s.point.voice {
+        .Off => press(mut v, "speak", "Speak", .Plain, .Point { what: .Speak })
+        .Begin | .Listening => press(mut v, "speak", "Done", .On, .Point { what: .Speak })
+        _ => press(mut v, "speak", "Never mind", .Plain, .Point { what: .Speak })
+    }
+}
+
+/// After a reply: what changed, and the words it used.
+pub fn changed_row(s: Model, mut v: ui.View<Msg>) {
+    if s.point.changed.is_empty() || !s.busy.is_empty() { return }
+    let n = s.point.changed.len()
+    let first = s.point.changed[0]
+    v.row("changed", ui.Box { w: .Fill, gap: 4.0, align: .Center }) { mut v =>
+        v.rect("dot", ui.Box { w: .Fixed(8.0), h: .Fixed(8.0), style: v.style(ui.Style { bg: .Some(c_fresh()), radius: 2.0 }) })
+        press(mut v, "show", "Changed at ${clock(first.from)}${if n > 1 { " and ${n - 1} more" } else { "" }}", .Quiet, .Point { what: .Show })
+        v.space()
+        if s.project.can_undo() { press(mut v, "undo", "Undo", .Plain, .Undo) }
+    }
+}
+
+/// Words of the dictionary that a reply used, to look up.
+pub fn words_used(s: Model, text: str, mut v: ui.View<Msg>) {
+    let found = terms_in(s.lesson.all, text, 2)
+    if found.is_empty() { return }
+    v.row("used", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+        for i in found { word_link(mut v, "u${i}", "What is ${named(s.lesson.all[i].word)}?", s.lesson.all[i].word, .Hug, c_soft()) }
+    }
+}
+
+/// A word inside a question: "a jump cut", "an L-cut", "ducking".
+pub fn named(word: str) -> str {
+    let low = if word.len < 7 && word.contains("-") || word == "EQ" || word == "LUT" { word.clone() } else { std.text.lower(word) }
+    let one = ["Jump cut", "Hard cut", "J-cut", "Cutaway", "Match cut", "Crossfade", "Fade", "Dip to black", "Split", "Trim", "Ripple delete", "Wipe", "Punch in", "Slow zoom", "Pan", "Picture in picture", "Speed ramp", "Freeze frame", "Blurred background", "Tint", "Grade", "LUT", "Sound effect", "Voice-over", "Title", "Lower third", "Safe zone", "Hook", "Montage", "Cold open", "Call to action"]
+    if word == "L-cut" || word == "Establishing shot" { "an ${low}" } else if one.find_index({ w => w == word }) is .Some(_) { "a ${low}" } else { low }
+}
+
+// ---- Speaking ----
+
+/// The recorder and the recogniser. Kept by `main.blood`.
+pub struct Hearer {
+    kid: Kid
+    pcm: std.bytes.Bytes
+    writer: Kid
+    said: std.bytes.Bytes
+    /// When listening began, and when to stop after Done was pressed: the last word is still on its way.
+    since: u64
+    until: u64
+}
+
+pub fn Hearer.new() -> Hearer { Hearer { kid: Kid.empty(), pcm: std.bytes.Bytes.new(), writer: Kid.empty(), said: std.bytes.Bytes.new(), since: 0, until: 0 } }
+
+pub fn Hearer.end(move m: Hearer) needs { std.sys.Process } {
+    let Hearer { kid, writer, .. } = move m
+    kid.end()
+    writer.end()
+}
+
+/// Under this, out of 32768, a recording holds nothing: a Mac gives silence when it has not allowed
+/// the microphone.
+const NO_SOUND: i64 = 60
+
+/// Moves a spoken request along, without waiting. `red` is this program, which works out the words.
+/// Returns whether the window has something new to show.
+pub fn Hearer.tend(mut m: Hearer, mut s: Model, red: str, now: u64) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let file = std.path.join(cache_dir(s.root), "request.wav")
+    match s.point.voice {
+        .Off => {
+            // Given up while it was working.
+            if m.kid.busy() { m.kid.stop() }
+            if m.writer.busy() { m.writer.stop(); let _ = try std.sys.Fs.remove(file) }
+            return false
+        }
+        .Begin => {
+            if cannot_hear() is .Some(why) { s.point.voice = .Off; s.notice = why.clone(); return true }
+            m.pcm.clear()
+            m.since = now
+            m.until = 0
+            s.point.heard = 0
+            s.point.loud = 0
+            s.notice = ""
+            s.point.voice = .Listening
+            if (try m.kid.start(request_recorder(), "", false)) is .Err(_) { s.point.voice = .Off; s.notice = no_microphone() }
+            return true
+        }
+        .Listening | .Finish => {
+            let before = m.pcm.len()
+            let ended = m.kid.hear(mut m.pcm, 4_000_000) is .Finished { .. }
+            if m.pcm.len() > before {
+                s.point.heard = heard_seconds(m.pcm.len())
+                // From -48 decibels to full.
+                let top = std.num.max<i64>(loudest(m.pcm.view_of(), m.pcm.len() - std.num.min<u64>(m.pcm.len(), 3200)), 1)
+                s.point.loud = std.num.clamp<i64>((std.f64.log10(top.to_f64() / 32768.0) * 20.0 * 100.0 / 48.0).to_i64() + 100, 0, 100)
+            }
+            if s.point.voice == .Finish && m.until == 0 { m.until = now + 250_000_000 }
+            let mute = m.pcm.is_empty() && now > m.since + 4_000_000_000
+            if !ended && !mute && (m.until == 0 || now < m.until) { return m.pcm.len() > before }
+            m.kid.stop()
+            // Less than a third of a second is no request.
+            if m.pcm.len() < 10_000 && s.point.voice == .Finish && !ended && !m.pcm.is_empty() { s.point.voice = .Off; s.notice = "That was too short. Press Speak, say what you want, then press Done."; return true }
+            if m.pcm.len() < 10_000 || loudest(m.pcm.view_of(), 0) < NO_SOUND { s.point.voice = .Off; s.notice = no_microphone(); return true }
+            let cmd = std.sys.command(red)
+            cmd.args = ["hear", file.clone()]
+            m.said.clear()
+            s.point.voice = .Writing
+            let ok = try { std.sys.Fs.write_atomic(file, wav_of(m.pcm.view_of()))?; true } catch { _ => false }
+            m.pcm.clear()
+            if !ok || (try m.writer.start(cmd, "", true)) is .Err(_) { s.point.voice = .Off; s.notice = "Red could not write down what you said. Type it instead." }
+            return true
+        }
+        .Writing => {
+            let .Finished { code } = m.writer.hear(mut m.said, 1_000_000) else { return false }
+            m.said.push_bytes(std.bytes.of_str("\n"))
+            let last = ""
+            for line in take_lines(mut m.said) { if !line.trim().is_empty() { last = line.trim() } }
+            let _ = try std.sys.Fs.remove(file)
+            s.point.voice = .Off
+            if code == 0 && !last.is_empty() {
+                // It waits in the chat box, to be read and put right before it is sent.
+                s.draft = if s.draft.trim().is_empty() { last } else { "${s.draft.trim()} ${last}" }
+                s.tab = 0
+                s.back = 0
+            } else { s.notice = if last.starts_with("red: ") { last[5..].clone() } else { "Red could not write down what you said. Type it instead." } }
+            return true
+        }
+    }
+}

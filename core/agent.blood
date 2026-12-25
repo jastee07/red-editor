@@ -35,7 +35,7 @@ pub fn agent_command(root: str, red: str, session: str) -> std.sys.Command {
     cmd.args = [
         "-p", "--output-format", "stream-json", "--verbose"
         "--mcp-config", servers, "--strict-mcp-config", "--tools", "", "--allowedTools", "mcp__red"
-        "--append-system-prompt", GUIDE.clone()
+        "--append-system-prompt", guide()
     ]
     if !session.is_empty() {
         cmd.args.push("--resume")
@@ -45,9 +45,11 @@ pub fn agent_command(root: str, red: str, session: str) -> std.sys.Command {
 }
 
 /// The message with what the person was looking at when they sent it.
-pub fn agent_message(e: Edit, text: str, at: i64, selected: u64, drawing: u64) -> str {
-    let out = "${text}\n\n(In the window: the playhead is at ${decimal(seconds(at), 2)} seconds"
-    if e.find_clip(selected) is .Some((ti, ci)) {
+pub fn agent_message(e: Edit, text: str, at: i64, selected: u64, drawing: u64, over: Option<Pointed>) -> str {
+    let out = "${text}\n\n"
+    if over is .Some(p) { out.push("${p.told(e)}\n") }
+    out.push("(In the window: the playhead is at ${decimal(seconds(at), 2)} seconds")
+    if over is .None && e.find_clip(selected) is .Some((ti, ci)) {
         let c = e.tracks[ti].clips[ci]
         out.push(", and clip ${c.id} is selected, ${decimal(seconds(c.start), 2)} to ${decimal(seconds(c.end()), 2)}")
     }
@@ -78,6 +80,7 @@ pub fn agent_said(line: str) -> Option<Said> {
             "mcp__red__write_script" => "Writing lines for you to read"
             "mcp__red__beats" => "Finding the beat"
             "mcp__red__steady" => "Steadying a shaky shot"
+            "mcp__red__dictionary" => "Looking up a word"
             "mcp__red__versions" => "Opening another version"
             "mcp__red__my_style" => "Working on your style"
             "mcp__red__save_cover" => "Saving a cover picture"
