@@ -109,6 +109,8 @@ Open **Transcript** once there is speech on the timeline. Search for a phrase an
 
 Export the visible timeline captions with `red subtitles FOLDER captions.srt` or `red subtitles FOLDER captions.vtt`. Both formats use the edited caption text and timeline timing.
 
+Select a transcript passage and click **Protect from agent edits** to reserve that timeline range. Select the same passage to remove protection. The CLI also supports `red protect FOLDER FROM TO` and `red unprotect FOLDER FROM TO` using seconds. The agent can edit elsewhere, and you can still edit the protected range manually.
+
 ### Saved versions
 
 Ask Red to **save this cut as Opening A**, **list my saved cuts**, or **restore Opening A**. Each name is unique within a project. A saved cut stores the timeline, not copies of footage, transcripts or comments. Keep the original files in place. Restoring keeps later imports and can be undone. The MCP tools are `save_version`, `list_versions` and `restore_version`. Both save and restore need a name and the current `expected_revision` from `look`.

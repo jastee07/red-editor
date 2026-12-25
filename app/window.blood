@@ -39,6 +39,7 @@ pub enum Msg {
     PickWord { index: u64, revision: u64 }
     ClearWords
     AttachWords { revision: u64 }
+    ProtectWords { revision: u64 }
     DetachWords
     PreviewWords
     CancelCutPreview
@@ -412,6 +413,7 @@ pub fn update(mut s: Model, move m: Msg, mut c: ui.Cmds<Msg>) needs { std.sys.Fs
         }
         .ClearWords => s.transcript.clear_selection()
         .AttachWords { revision } => s.attach_words(revision)
+        .ProtectWords { revision } => s.protect_words(revision)
         .DetachWords => s.attached_words = .None
         .PreviewWords => s.preview_cut()
         .CancelCutPreview => s.cancel_cut_preview()

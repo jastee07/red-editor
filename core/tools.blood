@@ -345,7 +345,7 @@ pub fn call_tool(root: str, name: str, args: str) -> Reply
         }
         "undo" => {
             let a = read_args<UndoArgs>(args)?
-            let what = travel_at(root, a.expected_revision, !a.redo)?
+            let what = travel_as(root, a.expected_revision, !a.redo, .Editor)?
             .Text("${if a.redo { "Brought back" } else { "Took back" }}: ${what}. The video now:\n${timeline(load(root)?.edit)}")
         }
         "answer_comment" => {
@@ -450,6 +450,9 @@ priv fn media_line(m: Media) -> str {
 pub fn timeline(e: Edit) -> str {
     let (w, h) = e.format.size()
     let out = "Video: ${e.format.label()}, ${w}x${h}, ${decimal(seconds(e.length()), 2)}s\n"
+    for range in e.protected_ranges {
+        out.push("Protected from ${decimal(seconds(range.from), 2)} to ${decimal(seconds(range.to), 2)} seconds.\n")
+    }
     for i in 0..e.tracks.len() {
         let t = e.tracks[e.tracks.len() - 1 - i]
         let kind = match t.kind { .Video => "video", .Text => "text", .Audio => if t.music { "music" } else { "sound" } }

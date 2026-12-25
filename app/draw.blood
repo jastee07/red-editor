@@ -637,6 +637,10 @@ priv fn transcript_panel(s: Model, mut v: ui.View<Msg>) {
                 press(mut v, "attach", "Attach to message", .Plain, .AttachWords { revision: s.project.revision })
             }
         } else { v.text("help", "Click a word to jump there. Click another to select the passage between them.", hint) }
+        if p.selected_range() is .Some(range) {
+            let label = if s.project.edit.protected_ranges.contains(range) { "Remove protection" } else { "Protect from agent edits" }
+            press(mut v, "protect", label, .Plain, .ProtectWords { revision: s.project.revision })
+        }
         v.row("history", ui.Box { align: .Center, gap: 4.0 }) { mut v =>
             if s.project.can_undo() { press(mut v, "undo", "Undo", .Plain, .Undo) }
             if s.project.can_redo() { press(mut v, "redo", "Redo", .Plain, .Redo) }

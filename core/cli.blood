@@ -8,6 +8,8 @@ pub const HELP: str = """
     red add FOLDER FILE...  add footage, photos or music
     red analyze FOLDER [ID] cache speech and video scene starts locally
     red edit FOLDER JSON    make changes, written as a list of actions
+    red protect FOLDER FROM TO     protect a timeline range from agent edits
+    red unprotect FOLDER FROM TO   remove an exact protected range
     red look FOLDER         print the timeline
     red frame FOLDER SECONDS OUT.jpg   save one frame
     red export FOLDER [OUT.mp4]        write the finished video
@@ -20,7 +22,7 @@ pub const HELP: str = """
 /// Runs one command and returns the exit status, or `None` when it is not one of these.
 pub fn run(args: Vec<str>) -> Option<u8> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     if args.is_empty() { return .None }
-    let known: Vec<str> = ["new", "add", "ingest", "analyze", "edit", "look", "frame", "export", "subtitles", "mcp", "mix", "recover", "doctor", "help", "--help", "-h"]
+    let known: Vec<str> = ["new", "add", "ingest", "analyze", "edit", "protect", "unprotect", "look", "frame", "export", "subtitles", "mcp", "mix", "recover", "doctor", "help", "--help", "-h"]
     if !known.contains(args[0]) { return .None }
     if args[0] == "doctor" { return .Some(doctor()) }
     if args[0] == "mcp" && args.len() > 1 && red.is_project(full_path(args[1])) { return .Some(red.mcp.serve(full_path(args[1]))) }
@@ -116,6 +118,18 @@ priv fn command(args: Vec<str>) needs { std.sys.Env, std.sys.Fs, std.sys.Process
                 red.preview_words(root, cut)?
             } else { red.load(root)?.edit }
             say(red.mix(root, e, false)?)
+        }
+        "protect" | "unprotect" => {
+            let from = need(args, 2, "the start in seconds")?
+            let to = need(args, 3, "the end in seconds")?
+            let range = try {
+                let a = std.num.parse_f64(from)?
+                let b = std.num.parse_f64(to)?
+                if !std.f64.is_finite(a) || !std.f64.is_finite(b) { fail red.Refused { why: "The protected range needs finite times." } }
+                red.ProtectedRange { from: red.frames(a), to: red.frames(b) }
+            } catch { _ => fail red.Refused { why: "Use seconds for both ends of the protected range." } }
+            let _ = red.set_protection(root, .None, range, verb == "protect")?
+            say(if verb == "protect" { "Protected the range from agent edits." } else { "Removed the protection." })
         }
         "look" => say(std.json.encode_pretty<red.Edit>(red.load(root)?.edit))
         "subtitles" => {

@@ -1,0 +1,36 @@
+namespace red.protection_tests
+
+test "agent batches, ripple cuts, undo, and restore respect protected ranges" {
+    provide { std.sys.MemFs } {
+        try {
+            red.open_project("/v", .Youtube)?
+            let first = red.change("/v", .You, "Two titles", { mut e =>
+                try e.apply_all([
+                    .Text { text: "Opening", start: 0.0, duration: 1.0 },
+                    .Text { text: "Keep", start: 2.0, duration: 1.0 }
+                ])
+            })?
+            let _ = red.save_version("/v", red.VersionArgs { name: "Original", expected_revision: first.revision })?
+            let clip = first.edit.tracks[2].clips[1].id
+            let manual = red.change("/v", .You, "Fix the title", { mut e => try e.apply(.Set { clip, text: .Some("Keep this") }) })?
+            let range = red.ProtectedRange { from: 60, to: 90 }
+            let locked = red.set_protection("/v", .Some(manual.revision), range, true)?
+            assert red.load("/v")? == locked
+            assert (try red.change("/v", .Editor, "Ripple", { mut e => try e.apply(.Cut { from: 0.0, to: 1.0 }) })) is .Err(_)
+            assert (try red.change("/v", .Editor, "Batch", { mut e => try e.apply_all([
+                .Text { text: "End", start: 3.0, duration: 1.0 },
+                .Set { clip, text: .Some("Changed") }
+            ]) })) is .Err(_)
+            assert (try red.travel_as("/v", .Some(locked.revision), true, .Editor)) is .Err(_)
+            assert (try red.restore_version("/v", red.VersionArgs { name: "Original", expected_revision: locked.revision })) is .Err(_)
+            assert red.load("/v")? == locked
+            let after = red.change("/v", .Editor, "Append", { mut e => try e.apply(.Text { text: "End", start: 3.0, duration: 1.0 }) })?
+            assert after.edit.protected_ranges == [range]
+            let _ = red.travel_as("/v", .Some(after.revision), true, .Editor)?
+            let _ = red.set_protection("/v", .None, range, false)?
+            let open = red.change("/v", .Editor, "Change title", { mut e => try e.apply(.Set { clip, text: .Some("Changed") }) })?
+            assert open.edit.protected_ranges.is_empty()
+            assert open.edit.tracks[2].clips[1].text == "Changed"
+        } catch { red.Refused { why } => { assert why == "" } }
+    }
+}

@@ -99,7 +99,9 @@ pub fn restore_version(root: str, a: VersionArgs) -> str needs { std.sys.Fs } fa
     // Atomic writes and no replacement mean this cut cannot change while waiting on change_at.
     let cut = read_version(root, name)?
     let p = change_at(root, .Some(a.expected_revision), .Editor, "Restored ${name}", { mut e =>
+        let protections = e.protected_ranges.clone()
         e.restore_cut(cut.edit.clone())
+        e.protected_ranges = move protections
         .Ok(())
     })?
     "Restored ${std.json.encode<str>(name)}. Current revision: ${p.revision}."

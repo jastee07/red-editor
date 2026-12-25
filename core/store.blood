@@ -19,11 +19,11 @@ namespace red
 /// its meaning: an older Red would drop what it does not know the next time it saves, so it has to
 /// be told to keep away. Then teach [[red.Edit.upgrade]] to bring older files up to date.
 /// Files from before there was a number have none, which reads as 0.
-const SCHEMA: u64 = 1
+const SCHEMA: u64 = 2
 
 /// Brings an edit written at `schema` up to [[red.SCHEMA]], in memory only: a file is rewritten when
 /// the person next changes something. The project and each undo step are upgraded on their own,
-/// because old steps stay in `history/` as they were. Nothing has needed a change yet.
+/// because old steps stay in `history/` as they were. Older edits decode with no protected ranges.
 pub fn Edit.upgrade(mut _e: Edit, _schema: u64) {}
 
 /// One undo step. `file` is the edit after it.
@@ -302,6 +302,7 @@ pub fn change_at(root: str, expected: Option<u64>, who: Author, what: str, f: |m
     let before = p.edit.clone()
     f(mut p.edit)?
     if p.edit == before { return p }
+    if who == .Editor { check_protected(before, p.edit)? }
     if p.edit.fault() is .Some(why) { fail Refused { why: "That would break the timeline: ${why}." } }
     // A change after an undo drops the steps that were undone.
     let gone: Vec<u64> = []
@@ -325,6 +326,10 @@ pub fn travel(root: str, back: bool) -> str needs { std.sys.Fs } fails { Refused
 }
 
 pub fn travel_at(root: str, expected: Option<u64>, back: bool) -> str needs { std.sys.Fs } fails { Refused } {
+    travel_as(root, expected, back, .You)?
+}
+
+pub fn travel_as(root: str, expected: Option<u64>, back: bool, who: Author) -> str needs { std.sys.Fs } fails { Refused } {
     let turn = take_turn(root)?
     defer std.sys.Fs.close_quiet(move turn)
     let p = load(root)?
@@ -335,7 +340,9 @@ pub fn travel_at(root: str, expected: Option<u64>, back: bool) -> str needs { st
     let what = p.steps[if back { p.at - 1 } else { p.at }].what.clone()
     let file = step_file(root, p.steps[to - 1].id)
     let then = step_in(file, read_bytes(file)?)?
+    let before = p.edit.clone()
     p.edit.restore_cut(then.edit.clone())
+    if who == .Editor { check_protected(before, p.edit)? }
     p.at = to
     p.revision += 1
     write_file(project_file(root), std.json.encode<Project>(p))?

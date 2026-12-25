@@ -84,6 +84,22 @@ pub fn Model.attach_words(mut s: Model, revision: u64) {
     s.tab = 0
 }
 
+pub fn WordPanel.selected_range(p: WordPanel) -> Option<ProtectedRange> {
+    if p.end <= p.first || p.end > p.ws.len() { return .None }
+    .Some(ProtectedRange { from: p.ws[p.first].from, to: p.ws[p.end - 1].to })
+}
+
+pub fn Model.protect_words(mut s: Model, revision: u64) needs { std.sys.Fs } {
+    if revision != s.project.revision || s.transcript.revision != revision { return }
+    let .Some(range) = s.transcript.selected_range() else { return }
+    let protect = !s.project.edit.protected_ranges.contains(range)
+    try {
+        let p = set_protection(s.root, .Some(revision), range, protect)?
+        s.take(move p)
+        s.notice = if protect { "Protected this range from agent edits." } else { "Removed the range protection." }
+    } catch { Refused { why } => s.notice = why.clone() }
+}
+
 pub struct CutPreview {
     cut: CutWordsArgs
     return_at: i64
