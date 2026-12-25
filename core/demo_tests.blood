@@ -1,0 +1,32 @@
+/// Every word of the dictionary has an example that can be drawn, and that moves or compares.
+namespace red.demo_tests
+
+test "every word has an example that shows something" {
+    let r = red.drawn_reel()
+    assert r.dots.len() == red.REEL_BYTES
+    let dull = ""
+    for t in red.dictionary() {
+        let size = (red.DEMO_W * red.demo_height(t.word) * 4).to_u64()
+        let first = red.demo_frame(t.word, 0, r)
+        assert first.rgba.len() == size
+        let moves = red.two_sided(t.word) || red.demo_words(t.word, 0) != red.demo_words(t.word, 20)
+        for at in [10i64, 30, 47] {
+            let next = red.demo_frame(t.word, at, r)
+            assert next.rgba.len() == size
+            if next.rgba != first.rgba { moves = true }
+        }
+        if !moves { dull.push(" ${t.word}") }
+    }
+    assert dull == ""
+}
+
+test "the colour examples change the right half the right way" {
+    let r = red.drawn_reel()
+    // Dots in the wall of the drawn room, on each side.
+    let left = ((100 * red.DEMO_W + 20) * 4).to_u64()
+    let right = ((100 * red.DEMO_W + 300) * 4).to_u64()
+    let warm = red.demo_frame("Warmth", 0, r)
+    assert warm.rgba[left] < warm.rgba[right] && warm.rgba[left + 2] > warm.rgba[right + 2]
+    let grey = red.demo_frame("Black and white", 0, r)
+    assert (grey.rgba[right].to_i64() - grey.rgba[right + 2].to_i64()).abs() <= 1 && grey.rgba[left] != grey.rgba[left + 2]
+}

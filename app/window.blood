@@ -4,7 +4,7 @@ namespace red
 
 /// Something for `main.blood` to do after the click has been handled.
 @derive(Eq)
-pub enum Want { Agent { text: str, drawing: u64 }, StopAgent, PickFiles, OpenFolder { path: str }, Export, StopExport, Fix { what: str, clips: Vec<u64> } }
+pub enum Want { Agent { text: str, drawing: u64, over: Option<Pointed> }, StopAgent, PickFiles, OpenFolder { path: str }, Export, StopExport, Fix { what: str, clips: Vec<u64> } }
 
 pub enum Msg {
     Tick
@@ -51,6 +51,8 @@ pub enum Msg {
     CutWords { whole: bool }
     NewVersion
     OpenVersion { id: u64 }
+    Learn { what: LearnDo }
+    Point { what: PointDo }
 }
 
 /// A drag on the timeline: what is held, and where the pointer went down.
@@ -104,15 +106,18 @@ pub struct Model {
     struck: Vec<u64> = []
     versions: Vec<(u64, str)> = []
     wants: Vec<Want> = []
+    /// The words of editing, and pointing at the timeline.
+    lesson: Lesson
+    point: Pointer = Pointer {}
 }
 
 pub fn Model.open(root: str, project: Project, talk: Talk) -> Model {
-    Model { root: root.clone(), shown: project.edit.clone(), project: project.clone(), talk: talk.clone(), picture: ui.ImageId.none() }
+    Model { root: root.clone(), shown: project.edit.clone(), project: project.clone(), talk: talk.clone(), picture: ui.ImageId.none(), lesson: Lesson.new() }
 }
 
 /// Takes in what is on disk now, after a change by either side.
 pub fn Model.take(mut s: Model, move p: Project) {
-    if p.edit != s.project.edit { s.version += 1 }
+    if p.edit != s.project.edit { s.version += 1; s.point.changed = [] }
     s.shown = p.edit.clone()
     s.project = move p
     s.hold = .None
@@ -126,7 +131,7 @@ pub fn Model.take(mut s: Model, move p: Project) {
 }
 
 /// Selects clip `id`, or nothing for 0.
-priv fn Model.choose(mut s: Model, id: u64) {
+pub fn Model.choose(mut s: Model, id: u64) {
     s.selected = id
     s.wording = if s.shown.find_clip(id) is .Some((ti, ci)) { s.shown.tracks[ti].clips[ci].text.clone() } else { "" }
 }
@@ -164,6 +169,10 @@ priv fn Model.reload_talk(mut s: Model) needs { std.sys.Fs } {
 priv fn Model.note(mut s: Model, text: str, pinned: bool) -> u64 needs { std.sys.Fs } {
     let n = Note { id: 0, who: .You, text: text.clone(), strokes: s.strokes.clone() }
     if pinned { n.at = .Some(s.at) }
+    if s.pointed() is .Some(p) && (!pinned || p.clip == 0) {
+        n.over = .Some(p.span)
+        if pinned && s.strokes.is_empty() { n.at = .Some(p.span.from) }
+    }
     try {
         let id = say(s.root, s.project.edit, move n)?
         s.draft = ""
@@ -186,15 +195,18 @@ pub fn Model.open_notes(s: Model) -> u64 {
     n
 }
 
-priv fn Model.ask(mut s: Model, text: str) needs { std.sys.Fs } {
+pub fn Model.ask(mut s: Model, text: str) needs { std.sys.Fs } {
     if !s.busy.is_empty() { return }
     let drawn = !s.strokes.is_empty()
     let id = s.note(text, drawn)
     if id == 0 { return }
+    let over = s.pointed()
+    s.remember(over)
+    s.point.armed = false
     s.busy = "Reading your message"
     s.notice = ""
     s.tab = 0
-    s.wants.push(.Agent { text: text.clone(), drawing: if drawn { id } else { 0 } })
+    s.wants.push(.Agent { text: text.clone(), drawing: if drawn { id } else { 0 }, over: move over })
 }
 
 /// Undoes a step, or does it again.
@@ -209,7 +221,7 @@ priv fn Model.go(mut s: Model, back: bool) needs { std.sys.Fs } {
 }
 
 /// How far the pointer may be from an edge, in points, and still catch on it.
-const REACH: f64 = 6.0
+pub const REACH: f64 = 6.0
 
 const HEADER: f64 = 92.0
 
@@ -229,7 +241,7 @@ pub fn update(mut s: Model, move m: Msg, mut c: ui.Cmds<Msg>) needs { std.sys.Fs
         .Comment => {
             let text = s.draft.trim()
             if text.is_empty() && s.strokes.is_empty() { s.notice = "Type a comment, or draw on the picture first."; return }
-            if s.note(text, true) != 0 { s.notice = "" }
+            if s.note(text, true) != 0 { s.notice = ""; s.point.mark = .None }
         }
         .Suggest { text } => s.ask(text)
         .Stop => s.wants.push(.StopAgent)
@@ -274,7 +286,8 @@ pub fn update(mut s: Model, move m: Msg, mut c: ui.Cmds<Msg>) needs { std.sys.Fs
                     if y >= RULER { s.choose(0) }
                     s.at = std.num.clamp<i64>(scale.frame(x), 0, std.num.max<i64>(s.shown.length() - 1, 0))
                 }
-                .Clip { id, .. } => s.choose(id)
+                // The last thing pointed at is the one that counts.
+                .Clip { id, .. } => { s.point.mark = .None; s.choose(id) }
             }
         }
         .Drag { x } => {
@@ -421,6 +434,8 @@ pub fn update(mut s: Model, move m: Msg, mut c: ui.Cmds<Msg>) needs { std.sys.Fs
             if word < s.script.len() { s.at = s.script[word].from }
         }
         .CutWords { whole } => s.cut_words(whole)
+        .Learn { what } => s.learn(what)
+        .Point { what } => s.point_do(what)
         .NewVersion => {
             try {
                 let name = "Version ${versions(s.root)?.len() + 1}"

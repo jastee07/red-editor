@@ -63,6 +63,24 @@ pub fn Knob.style(k: Knob, value: i64) -> Style {
     }
 }
 
+/// The editing word for a knob, or "".
+pub fn Knob.word(k: Knob) -> str {
+    match k {
+        .Brightness => "Exposure"
+        .Contrast => "Contrast"
+        .Warmth => "Warmth"
+        .Colour => "Saturation"
+        .Shadows => "Shadows"
+        .Highlights => "Highlights"
+        .Volume => "Levels"
+        .Clean => "Noise reduction"
+        .Voice => "Compression"
+        .Bass | .Treble => "EQ"
+        .Size => ""
+        .Zoom => "Slow zoom"
+    }
+}
+
 const PICTURE: [Knob; 6] = [.Brightness, .Contrast, .Warmth, .Colour, .Shadows, .Highlights]
 const SOUND: [Knob; 5] = [.Volume, .Clean, .Voice, .Bass, .Treble]
 
@@ -100,6 +118,7 @@ pub fn clip_panel(s: Model, c: Clip, kind: TrackKind, mut v: ui.View<Msg>) {
             v.on_key(.Enter, ui.Mods {}, .Reword)
             if s.wording != c.text { press(mut v, "reword", "Change the words", .Main, .Reword) }
             knob(s, c, .Size, mut v)
+            topic_link(mut v, "textwords", "Words for text", .Text)
         }
         if kind == .Video {
             group(mut v, "Picture", c.graded(), true)
@@ -107,6 +126,7 @@ pub fn clip_panel(s: Model, c: Clip, kind: TrackKind, mut v: ui.View<Msg>) {
             for k in PICTURE { knob(s, c, k, mut v) }
             knob(s, c, .Zoom, mut v)
             if idle && media is .Some(m) && m.kind == .Video && !m.steady { press(mut v, "steady", "Steady a shaky shot", .Plain, .Fix { what: "steady" }) }
+            topic_link(mut v, "camerawords", "Words for camera moves", .Camera)
         }
         if kind != .Text && media is .Some(m) && m.sound {
             group(mut v, "Sound", c.treated() || c.volume != 100, false)
@@ -127,6 +147,7 @@ priv fn group(mut v: ui.View<Msg>, name: str, changed: bool, picture: bool) {
         v.text("n", name, words(mut v, 13.0, ui.FACE_SEMIBOLD, c_soft()))
         v.space()
         if changed { press(mut v, "back", "Reset", .Quiet, .Reset { picture }) }
+        topic_link(mut v, "words", "Words", if picture { .Colour } else { .Sound })
     }
 }
 
@@ -139,7 +160,8 @@ priv fn knob(s: Model, c: Clip, k: Knob, mut v: ui.View<Msg>) {
     let at = place(value, lo, hi)
     let zero = place(rest, lo, hi)
     v.row("k${name}", ui.Box { h: .Fixed(22.0), align: .Center }) { mut v =>
-        v.text_box("n", name, .Fixed(84.0), .Hug, words(mut v, 12.0, ui.FACE_REGULAR, c_ink()))
+        // The name opens the page about it.
+        if k.word().is_empty() { v.text_box("n", name, .Fixed(84.0), .Hug, words(mut v, 12.0, ui.FACE_REGULAR, c_ink())) } else { word_link(mut v, "n", name, k.word(), .Fixed(84.0), c_ink()) }
         v.stack("bar", ui.Box { w: .Fixed(TRACK.to_f32()), h: .Fixed(22.0) }) { mut v =>
             bar(mut v, "all", 0.0, TRACK, 9.5, 3.0, c_lit())
             bar(mut v, "from", std.f64.min(at, zero), std.f64.max((at - zero).abs(), 0.5), 9.5, 3.0, c_soft())
@@ -241,6 +263,7 @@ pub fn script(s: Model, mut v: ui.View<Msg>) {
         }
         listening(s, mut v)
         if s.fixing.is_empty() { press(mut v, "pauses", "Take out ums and pauses", .Plain, .Fix { what: "pauses" }) }
+        topic_link(mut v, "storywords", "Words for pacing and story", .Story)
         v.spacer("air", .Fill, .Fixed(4.0))
         for (from, to) in script_lines(s.script) {
             let now = s.at >= s.script[from].from && (to >= s.script.len() || s.at < s.script[to].from)
