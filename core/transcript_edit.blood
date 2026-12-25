@@ -38,6 +38,28 @@ pub fn passage(ws: Vec<Spoken>, start: u64, end: u64) -> str {
     out
 }
 
+/// Describe the selected occurrence and its source. Frame ranges are half-open.
+pub fn passage_context(ws: Vec<Spoken>, start: u64, end: u64, revision: u64) -> str {
+    let quote = std.json.encode<str>(passage(ws, start, end))
+    let out = "Selected transcript at revision ${revision}: ${quote}\nRanges in frames at ${FPS} fps (end excluded):"
+    let i = start
+    while i < end {
+        let w = ws[i]
+        let timeline_to = w.to
+        let source_to = w.source_to
+        let j = i + 1
+        while j < end && ws[j].clip == w.clip {
+            timeline_to = std.num.max<i64>(timeline_to, ws[j].to)
+            source_to = std.num.max<i64>(source_to, ws[j].source_to)
+            j += 1
+        }
+        out.push("\n- Clip ${w.clip}, media ${w.media}: timeline [${w.from}, ${timeline_to}), source [${w.source_from}, ${source_to})")
+        i = j
+    }
+    out.push("\nCall look before editing. If the revision changed, use the source and clip references to locate the passage again.")
+    out
+}
+
 /// Find the starts of matching phrases even across punctuation and clip boundaries.
 pub fn word_matches(ws: Vec<Spoken>, query: str) -> Vec<u64> {
     let wanted = search_terms(query)

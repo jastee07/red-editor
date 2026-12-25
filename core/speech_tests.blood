@@ -47,3 +47,19 @@ test "pauses come out and a little quiet stays" {
     assert saved == (45 - 30 - 4) + (60 - 8) + (300 - 290 - 4)
     assert e.fault() == .None && e.tracks[0].clips[0].src_in == 41
 }
+
+test "an attached passage identifies both occurrences of reused footage" {
+    let e = red.action_tests.sample()
+    red.action_tests.done(mut e, [
+        .Place { media: 10, from: .Some(0.8), to: .Some(1.6) },
+        .Place { media: 10, from: .Some(0.8), to: .Some(1.6) }
+    ])
+    let words = red.spoken(e, heard())
+    assert words.len() == 4 && words[0].clip != words[2].clip
+    assert words[0].source_from == words[2].source_from
+    let context = red.passage_context(words, 1, 3, 8)
+    assert context.contains("Selected transcript at revision 8")
+    assert context.contains("the is")
+    assert context.contains("Clip ${words[1].clip}, media 10: timeline [12, 21), source [36, 45)")
+    assert context.contains("Clip ${words[2].clip}, media 10: timeline [24, 33), source [24, 33)")
+}

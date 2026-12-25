@@ -65,6 +65,23 @@ pub fn Model.reload_words(mut s: Model) needs { std.sys.Fs } {
     s.transcript.search()
 }
 
+pub struct AttachedWords {
+    revision: u64
+    label: str
+    context: str
+}
+
+pub fn Model.attach_words(mut s: Model, revision: u64) {
+    let p = s.transcript
+    if revision != s.project.revision || p.revision != revision || p.end <= p.first || p.end > p.ws.len() { return }
+    s.attached_words = .Some(AttachedWords {
+        revision, label: "Passage at ${clock(p.ws[p.first].from)} · ${p.end - p.first} words",
+        context: passage_context(p.ws, p.first, p.end, revision)
+    })
+    s.notice = ""
+    s.tab = 0
+}
+
 pub fn Model.remove_words(mut s: Model) needs { std.sys.Fs } {
     let p = s.transcript
     if p.end <= p.first || p.end > p.ws.len() { return }

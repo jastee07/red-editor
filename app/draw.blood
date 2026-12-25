@@ -153,6 +153,13 @@ priv fn composer(s: Model, mut v: ui.View<Msg>) {
         if !s.strokes.is_empty() {
             v.text("drawn", "Your drawing at ${clock(s.at)} goes with this.", words(mut v, 12.0, ui.FACE_REGULAR, c_grease()))
         }
+        if s.attached_words is .Some(attached) {
+            v.row("attached", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                let label = if attached.revision == s.project.revision { attached.label.clone() } else { "Passage needs reselection" }
+                v.text("passage", label, words(mut v, 12.0, ui.FACE_REGULAR, c_soft()))
+                press(mut v, "detach", "Remove", .Quiet, .DetachWords)
+            }
+        }
         let field = typing(s.draft.is_empty(), mut v)
         v.field("say", "Tell your editor what you want", s.draft, ui.FieldSpec { w: .Fill, h: .Fixed(38.0), style: field }, |move text| .Draft { text: move text })
         v.on_key(.Enter, ui.Mods {}, .Send)
@@ -160,7 +167,7 @@ priv fn composer(s: Model, mut v: ui.View<Msg>) {
             press(mut v, "pin", "Comment at ${clock(s.at)}", .Plain, .Comment)
             v.space()
             let open = s.open_notes()
-            if !s.busy.is_empty() { press(mut v, "stop", "Stop", .Plain, .Stop) } else if s.draft.trim().is_empty() && s.strokes.is_empty() && open > 0 {
+            if !s.busy.is_empty() { press(mut v, "stop", "Stop", .Plain, .Stop) } else if s.attached_words is .None && s.draft.trim().is_empty() && s.strokes.is_empty() && open > 0 {
                 press(mut v, "go", if open == 1 { "Send 1 comment" } else { "Send ${open} comments" }, .Main, .Send)
             } else { press(mut v, "go", "Send", .Main, .Send) }
         }
@@ -617,6 +624,7 @@ priv fn transcript_panel(s: Model, mut v: ui.View<Msg>) {
                 press(mut v, "cut", "Delete passage", .Main, .RemoveWords { revision: s.project.revision })
                 press(mut v, "clear", "Clear", .Quiet, .ClearWords)
             }
+            press(mut v, "attach", "Attach to message", .Plain, .AttachWords { revision: s.project.revision })
         } else { v.text("help", "Click a word to jump there. Click another to select the passage between them.", hint) }
         v.row("history", ui.Box { align: .Center, gap: 4.0 }) { mut v =>
             if s.project.can_undo() { press(mut v, "undo", "Undo", .Plain, .Undo) }
