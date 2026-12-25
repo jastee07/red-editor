@@ -143,4 +143,6 @@ For a headless test of agent tools and concurrent edits, run `blood build red.cl
 
 Run `python3 tools/test_recordings.py /tmp/red-cli` for a two-recording evaluation. It uses a local Whisper test double, real FFmpeg scene changes and an exported MP4 whose frame count is checked against the proposed edit.
 
+Run `python3 tools/test_frames.py /tmp/red-cli` to compare preview stills and the exported video against known brightness levels at every frame of a short edit with reordered shots, a gap and reused footage.
+
 The other scripts take the same binary and can run side by side: `tools/test_checks.py` (timeline checks), `tools/test_export.py` (finished files), `tools/test_fillers.py`, `tools/test_compare.py` and `tools/test_recovery.py` (old, newer and damaged projects, and saves killed half-way).
