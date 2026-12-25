@@ -125,7 +125,23 @@ priv fn one_note(s: Model, n: Note, mut v: ui.View<Msg>) {
                 }
             }
         }
-        if !n.text.is_empty() { v.text("t", n.text, words(mut v, 13.5, ui.FACE_REGULAR, if n.done { c_soft() } else { c_ink() })) }
+        let prose: Vec<str> = []
+        let links: Vec<ReviewLink> = []
+        for line in n.text.split("\n") {
+            if !mine && review_link(line) is .Some(link) { links.push(link.clone()) }
+            else { prose.push(line.clone()) }
+        }
+        let text = std.text.join(prose, "\n").trim()
+        if !text.is_empty() { v.text("t", text, words(mut v, 13.5, ui.FACE_REGULAR, if n.done { c_soft() } else { c_ink() })) }
+        for i in 0..links.len() {
+            let link = links[i]
+            if link.playable(s.project.revision, s.shown.length()) {
+                let label = "${clock(link.at)} · ${link.label}"
+                press(mut v, "review${i}", "Play ${label}", .Plain, .PlayReview { revision: link.revision, at: link.at })
+            } else {
+                v.text("review${i}", "${link.label} (review point unavailable)", words(mut v, 12.5, ui.FACE_REGULAR, c_soft()))
+            }
+        }
     }
 }
 
@@ -153,6 +169,13 @@ priv fn composer(s: Model, mut v: ui.View<Msg>) {
         if !s.strokes.is_empty() {
             v.text("drawn", "Your drawing at ${clock(s.at)} goes with this.", words(mut v, 12.0, ui.FACE_REGULAR, c_grease()))
         }
+        if s.attached_words is .Some(attached) {
+            v.row("attached", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                let label = if attached.revision == s.project.revision { attached.label.clone() } else { "Passage needs reselection" }
+                v.text("passage", label, words(mut v, 12.0, ui.FACE_REGULAR, c_soft()))
+                press(mut v, "detach", "Remove", .Quiet, .DetachWords)
+            }
+        }
         let field = typing(s.draft.is_empty(), mut v)
         v.field("say", "Tell your editor what you want", s.draft, ui.FieldSpec { w: .Fill, h: .Fixed(38.0), style: field }, |move text| .Draft { text: move text })
         v.on_key(.Enter, ui.Mods {}, .Send)
@@ -160,7 +183,7 @@ priv fn composer(s: Model, mut v: ui.View<Msg>) {
             press(mut v, "pin", "Comment at ${clock(s.at)}", .Plain, .Comment)
             v.space()
             let open = s.open_notes()
-            if !s.busy.is_empty() { press(mut v, "stop", "Stop", .Plain, .Stop) } else if s.draft.trim().is_empty() && s.strokes.is_empty() && open > 0 {
+            if !s.busy.is_empty() { press(mut v, "stop", "Stop", .Plain, .Stop) } else if s.attached_words is .None && s.draft.trim().is_empty() && s.strokes.is_empty() && open > 0 {
                 press(mut v, "go", if open == 1 { "Send 1 comment" } else { "Send ${open} comments" }, .Main, .Send)
             } else { press(mut v, "go", "Send", .Main, .Send) }
         }
@@ -546,6 +569,14 @@ priv fn transcript_panel(s: Model, mut v: ui.View<Msg>) {
     let hint = words(mut v, 12.0, ui.FACE_REGULAR, c_soft())
     v.col("transcript", ui.Box { w: .Fill, h: .Fill, gap: 9.0, style: pad }) { mut v =>
         notice(s, mut v)
+        if s.cut_preview is .Some(_) {
+            v.text("preview", "Previewing the cut. Listen across the join before applying it.", hint)
+            v.row("preview_actions", ui.Box { gap: 4.0, align: .Center }) { mut v =>
+                press(mut v, "apply", "Apply cut", .Main, .RemoveWords { revision: s.project.revision })
+                press(mut v, "cancel", "Cancel preview", .Plain, .CancelCutPreview)
+            }
+            return
+        }
         if p.ws.is_empty() {
             let reason = if p.problem.is_empty() { "Add a clip with speech to the timeline to see its words here." } else { p.problem.clone() }
             v.text("reason", reason, hint)
@@ -571,6 +602,13 @@ priv fn transcript_panel(s: Model, mut v: ui.View<Msg>) {
             v.space()
             if limit < p.ws.len() { press(mut v, "later", "Later", .Plain, .WordPage { start: limit }) }
         }
+        let page_flags: Vec<Filler> = []
+        for flag in p.flags {
+            if flag.first <= limit && flag.last > p.page { page_flags.push(flag.clone()) }
+        }
+        if !page_flags.is_empty() {
+            v.text("flag_hint", "Green words may be fillers or repeats.", hint)
+        }
         v.scroll("page${p.page}", ui.Box { w: .Fill, h: .Fill, gap: 4.0 }) { mut v =>
             let i = p.page
             while i < limit {
@@ -587,9 +625,10 @@ priv fn transcript_panel(s: Model, mut v: ui.View<Msg>) {
                         let selected = k >= p.first && k < p.end
                         let active = w.from <= s.at && s.at < w.to
                         let hit = !p.hits.is_empty() && p.hits[p.hit] == k
+                        let flagged = (page_flags.find_index({ flag => flag.first <= k + 1 && k + 1 <= flag.last }) is .Some(_))
                         let st = v.style(ui.Style {
                             bg: .Some(if selected { c_picture() } else if active { c_lit() } else { ui.Color.clear() })
-                            color: .Some(if selected { c_room() } else if hit { c_words() } else { c_ink() })
+                            color: .Some(if selected { c_room() } else if hit { c_words() } else if flagged { c_sound() } else { c_ink() })
                             hover_bg: .Some(c_lit()), hover_color: .Some(c_ink())
                             radius: 4.0, pad: ui.Insets.xy(4.0, 5.0), font: ui.Font.sized(13.0, ui.FACE_MEDIUM)
                         })
@@ -602,11 +641,22 @@ priv fn transcript_panel(s: Model, mut v: ui.View<Msg>) {
         if p.end > p.first {
             if p.choosing_end { v.text("end", "Click the final word to extend the selection.", hint) }
             v.text("selection", "Cut ${clock(p.ws[p.first].from)} – ${clock(p.ws[p.end - 1].to)} · ${p.end - p.first} selected", hint)
+            if p.flags.find_index({ flag => flag.first <= p.end && flag.last > p.first }) is .Some(i) {
+                v.text("flag_reason", p.flags[i].why, hint)
+            }
             v.row("actions", ui.Box { align: .Center, gap: 4.0 }) { mut v =>
                 press(mut v, "cut", "Delete passage", .Main, .RemoveWords { revision: s.project.revision })
                 press(mut v, "clear", "Clear", .Quiet, .ClearWords)
             }
+            v.row("passage_tools", ui.Box { gap: 4.0 }) { mut v =>
+                press(mut v, "preview", "Preview cut", .Plain, .PreviewWords)
+                press(mut v, "attach", "Attach to message", .Plain, .AttachWords { revision: s.project.revision })
+            }
         } else { v.text("help", "Click a word to jump there. Click another to select the passage between them.", hint) }
+        if p.selected_range() is .Some(range) {
+            let label = if s.project.edit.protected_ranges.contains(range) { "Remove protection" } else { "Protect from agent edits" }
+            press(mut v, "protect", label, .Plain, .ProtectWords { revision: s.project.revision })
+        }
         v.row("history", ui.Box { align: .Center, gap: 4.0 }) { mut v =>
             if s.project.can_undo() { press(mut v, "undo", "Undo", .Plain, .Undo) }
             if s.project.can_redo() { press(mut v, "redo", "Redo", .Plain, .Redo) }

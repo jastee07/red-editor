@@ -153,7 +153,7 @@ test "a project from before files had a schema keeps its history, and opening do
             // A change that comes to nothing does not rewrite it either.
             let _ = red.change("/v", .You, "x", { mut _e => .Ok(()) })?
             assert raw(FILE) == old
-            assert red.travel("/v", true)? == "Title" && raw(FILE).starts_with("{\"schema\":1,")
+            assert red.travel("/v", true)? == "Title" && raw(FILE).starts_with("{\"schema\":2,")
             assert red.travel("/v", false)? == "Title"
             whole()?
         } catch { red.Refused { why } => { assert why == "" } }
@@ -167,8 +167,8 @@ test "files saved by a newer Red are refused and left as they are" {
             let _ = add("One")?
             let good = raw(FILE)
             // The second one has lost its end, and the third no longer means anything to this Red.
-            let newer = good.replace("{\"schema\":1,", "{\"schema\":2,\"mood\":\"blue\",")
-            for text in [newer.clone(), newer[0..newer.len / 2].clone(), r#"{"schema":2,"reels":[]}"#] {
+            let newer = good.replace("{\"schema\":2,", "{\"schema\":3,\"mood\":\"blue\",")
+            for text in [newer.clone(), newer[0..newer.len / 2].clone(), r#"{"schema":3,"reels":[]}"#] {
                 red.write_file(FILE, text)?
                 assert why(try red.load("/v")).contains("newer Red")
                 assert why(try red.change("/v", .You, "x", { mut e => try e.apply(.Text { text: "x", start: 1.0, duration: 1.0 }) })).contains("newer Red")
@@ -179,14 +179,14 @@ test "files saved by a newer Red are refused and left as they are" {
             }
             // Nothing is left of the project file, but a step says who wrote it.
             red.write_file(FILE, "")?
-            let step = raw("/v/.red/history/2.json").replace("{\"schema\":1,", "{\"schema\":2,")
+            let step = raw("/v/.red/history/2.json").replace("{\"schema\":2,", "{\"schema\":3,")
             red.write_file("/v/.red/history/2.json", step)?
             assert why(try red.recover("/v")).contains("newer Red") && raw(FILE) == ""
             red.write_file(FILE, good)?
             let _ = red.travel("/v", true)?
             let undone = raw(FILE)
             assert why(try red.travel("/v", false)).contains("newer Red") && raw(FILE) == undone
-            let talk = r#"{"schema":2,"notes":[]}"#
+            let talk = r#"{"schema":3,"notes":[]}"#
             red.write_file("/v/.red/talk.json", talk)?
             assert why(try red.change_talk("/v", { mut t => t.session = "s"; .Ok(()) })).contains("newer Red")
             assert raw("/v/.red/talk.json") == talk
@@ -265,7 +265,7 @@ test "a damaged project is rebuilt from its steps, and only when asked" {
             whole()?
 
             // A number cut short is not the revision.
-            red.write_file(FILE, "{\"schema\":1,\"revision\":1")?
+            red.write_file(FILE, "{\"schema\":2,\"revision\":1")?
             let _ = red.recover("/v")?
             assert red.load("/v")?.revision > again.revision
             whole()?
@@ -377,13 +377,13 @@ priv layer NewSweep: std.sim.CutSweepTarget needs { std.sys.Fs } {
 priv layer RecoverSweep: std.sim.CutSweepTarget needs { std.sys.Fs } {
     fn setup() fails { std.sys.IoError } {
         swept(try one_and_an_undo())?
-        swept(try red.write_file(FILE, "{\"schema\":1,"))?
+        swept(try red.write_file(FILE, "{\"schema\":2,"))?
     }
     fn run() fails { std.sys.IoError } { let _ = swept(try red.recover("/v"))? }
     fn verify() -> bool fails { std.sys.IoError } {
         // Either it is still damaged and can be recovered again, or it is done and the copy is there.
         if (try red.load("/v")) is .Err(_) { let _ = swept(try red.recover("/v"))? }
-        if raw("/v/.red/project.damaged-1.json") != "{\"schema\":1," { return false }
+        if raw("/v/.red/project.damaged-1.json") != "{\"schema\":2," { return false }
         swept(try whole())?
         words(swept(try red.load("/v"))?.edit) == "One Two"
     }

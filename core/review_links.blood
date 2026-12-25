@@ -1,0 +1,41 @@
+/// Review points in an editor reply. The revision identifies the timeline
+/// whose frame numbers the editor used.
+namespace red
+
+pub struct ReviewLink {
+    pub revision: u64
+    pub at: i64
+    pub label: str
+}
+
+pub fn review_link(line: str) -> Option<ReviewLink> {
+    let prefix = "[review:"
+    let line = line.trim()
+    if !line.starts_with(prefix) || !line.ends_with("]") { return .None }
+    let body = line[prefix.len..line.len - 1]
+    let colon = try { body.find(":")? } catch { _ => return .None }
+    let rest = body[colon + 1..]
+    let label_at = try { rest.find(":")? } catch { _ => return .None }
+    let revision = try { std.num.parse_u64(body[0..colon])? } catch { _ => return .None }
+    let at = try { std.num.parse_i64(rest[0..label_at])? } catch { _ => return .None }
+    let label = rest[label_at + 1..].trim()
+    if at < 0 || label.is_empty() { return .None }
+    .Some(ReviewLink { revision, at, label })
+}
+
+pub fn ReviewLink.playable(link: ReviewLink, revision: u64, length: i64) -> bool {
+    link.revision == revision && link.at < length
+}
+
+test "review points use exact frames and stop working when the timeline changes" {
+    let link = review_link(" [review:8:361:Check the pause: deliberate or too long?] ") ?? ReviewLink {
+        revision: 0, at: 0, label: ""
+    }
+    assert link.at == 361 && link.label == "Check the pause: deliberate or too long?"
+    assert link.playable(8, 362)
+    assert !link.playable(9, 362) && !link.playable(8, 361)
+    assert review_link("[review:8:-1:Before start]") is .None
+    assert review_link("[review:8:9223372036854775808:Overflow]") is .None
+    assert review_link("[review:8:361:]") is .None
+    assert review_link("The pause starts at 0:12.") is .None
+}

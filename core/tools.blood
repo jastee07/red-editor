@@ -21,6 +21,7 @@ pub const GUIDE: str = """
     - A comment with a drawing marks a spot on the picture. Call `see` with that comment's id: the drawing is painted on in red.
     - Make changes with `edit`, several at once when they belong together. The person sees them at once and can undo each `edit` as one step, so `summary` should name the change in their words ("Cut the slow start").
     - After cutting or adding text, run `validate_edit` and inspect warnings. A gap may be intentional, such as a title over black. So may a graphic near text: `see` it before you change it.
+    - When reporting a completed first cut, mention what still needs the person's judgment. Add up to three playable timeline review points, each on its own line in the exact format [review:REVISION:FRAME:short label]. Use the final validation report's revision and an actual timeline frame, such as the from frame of a finding. For a cut boundary you can use its frame at 30 fps. Use a frame inside the current edit. Describe source-only alternatives in prose with their source times.
     - Afterwards check your work with `see` or `filmstrip`: is text readable, inside the frame, and not over a face? Fix it before you reply.
     - When a comment is dealt with, call `answer_comment` for it.
     - Pick a sensible option and say what you picked. Ask only when a wrong guess would waste their time, such as which take to use.
@@ -345,7 +346,7 @@ pub fn call_tool(root: str, name: str, args: str) -> Reply
         }
         "undo" => {
             let a = read_args<UndoArgs>(args)?
-            let what = travel_at(root, a.expected_revision, !a.redo)?
+            let what = travel_as(root, a.expected_revision, !a.redo, .Editor)?
             .Text("${if a.redo { "Brought back" } else { "Took back" }}: ${what}. The video now:\n${timeline(load(root)?.edit)}")
         }
         "answer_comment" => {
@@ -450,6 +451,9 @@ priv fn media_line(m: Media) -> str {
 pub fn timeline(e: Edit) -> str {
     let (w, h) = e.format.size()
     let out = "Video: ${e.format.label()}, ${w}x${h}, ${decimal(seconds(e.length()), 2)}s\n"
+    for range in e.protected_ranges {
+        out.push("Protected from ${decimal(seconds(range.from), 2)} to ${decimal(seconds(range.to), 2)} seconds.\n")
+    }
     for i in 0..e.tracks.len() {
         let t = e.tracks[e.tracks.len() - 1 - i]
         let kind = match t.kind { .Video => "video", .Text => "text", .Audio => if t.music { "music" } else { "sound" } }

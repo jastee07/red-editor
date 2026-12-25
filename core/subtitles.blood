@@ -1,0 +1,52 @@
+/// Plain-text subtitle sidecars use the final timeline's visible caption clips.
+namespace red
+
+priv fn subtitle_pad(n: i64, width: i64) -> str {
+    let digits = "${n}"
+    let out = ""
+    for _ in digits.len.to_i64()..width { out.push("0") }
+    out.push(digits)
+    out
+}
+
+priv fn subtitle_stamp(at: i64, vtt: bool) -> str {
+    let ms = (at * 1000 + FPS / 2) / FPS
+    let whole = ms / 1000
+    let h = subtitle_pad(whole / 3600, 2)
+    let m = subtitle_pad(whole / 60 % 60, 2)
+    let s = subtitle_pad(whole % 60, 2)
+    let fraction = subtitle_pad(ms % 1000, 3)
+    let point = if vtt { "." } else { "," }
+    "${h}:${m}:${s}${point}${fraction}"
+}
+
+pub fn subtitles(e: Edit, vtt: bool) -> str fails { Refused } {
+    let cues: Vec<Clip> = []
+    for track in e.tracks {
+        if track.kind != .Text || track.hidden { continue }
+        for clip in track.clips {
+            if clip.look == .Caption && clip.graphic is .None && !clip.text.trim().is_empty() {
+                cues.push(clip.clone())
+            }
+        }
+    }
+    if cues.is_empty() { fail Refused { why: "There are no visible captions to export." } }
+    cues.sort_by({ a, b => if a.start == b.start { a.id.cmp(b.id) } else { a.start.cmp(b.start) } })
+    let out = if vtt { "WEBVTT\n\n" } else { "" }
+    for i in 0..cues.len() {
+        let c = cues[i]
+        if !vtt { out.push("${i + 1}\n") }
+        out.push("${subtitle_stamp(c.start, vtt)} --> ${subtitle_stamp(c.end(), vtt)}\n")
+        // A blank line terminates a cue. Keep intentional line breaks between
+        // text lines and escape markup so the caption is displayed literally.
+        let text = c.text.replace("\r\n", "\n").replace("\r", "\n")
+        for line in text.split("\n") {
+            let line = line.trim()
+            if line.is_empty() { continue }
+            let escaped = line.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+            out.push("${escaped}\n")
+        }
+        out.push("\n")
+    }
+    out
+}

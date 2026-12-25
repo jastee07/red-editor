@@ -21,3 +21,16 @@ test "an edit survives a round trip through JSON" {
     let back = try { std.json.decode<red.Edit>(std.json.encode<red.Edit>(e))? } catch { std.json.Bad { .. } => red.Edit.start(.Square) }
     assert back == e
 }
+
+test "two decimal agent timestamps seek back to the same frame" {
+    // Cover every frame offset around minute, hour and day boundaries.
+    let boundaries: Vec<i64> = [60, 3600, 86400]
+    for boundary in boundaries {
+        for offset in 0..61i64 {
+            let at = boundary * red.FPS + offset - 30
+            let stamp = red.decimal(red.seconds(at), 2)
+            let parsed = try { std.num.parse_f64(stamp)? } catch { _ => -1.0 }
+            assert red.frames(parsed) == at
+        }
+    }
+}

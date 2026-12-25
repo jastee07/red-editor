@@ -6,6 +6,7 @@ pub const WORD_PAGE: u64 = 36
 pub struct WordPanel {
     revision: u64 = 0
     ws: Vec<Spoken> = []
+    flags: Vec<Filler> = []
     problem: str = ""
     query: str = ""
     hits: Vec<u64> = []
@@ -51,6 +52,7 @@ pub fn Model.reload_words(mut s: Model) needs { std.sys.Fs } {
     if s.tab != 3 { return }
     let ws = try { cached_spoken(s.root, s.project.edit)? } catch {
         Refused { why } => {
+            s.cancel_cut_preview()
             s.transcript = WordPanel { problem: why.clone(), query: s.transcript.query.clone() }
             return
         }
@@ -58,9 +60,77 @@ pub fn Model.reload_words(mut s: Model) needs { std.sys.Fs } {
     // Analysis also finishes for unused footage. Keep the person's selection when
     // neither the edit nor the audible words have changed.
     if s.transcript.problem.is_empty() && s.transcript.revision == s.project.revision && ws == s.transcript.ws { return }
+    s.cancel_cut_preview()
     let near = ws.find_index({ w => w.to > s.at }) ?? (std.num.max<u64>(ws.len(), 1) - 1)
-    s.transcript = WordPanel { revision: s.project.revision, ws: move ws, query: s.transcript.query.clone(), page: near / WORD_PAGE * WORD_PAGE }
+    let flags = speech_flags(s.project, ws).items
+    s.transcript = WordPanel { flags: move flags, revision: s.project.revision, ws: move ws, query: s.transcript.query.clone(), page: near / WORD_PAGE * WORD_PAGE }
     s.transcript.search()
+}
+
+pub struct AttachedWords {
+    revision: u64
+    label: str
+    context: str
+}
+
+pub fn Model.attach_words(mut s: Model, revision: u64) {
+    let p = s.transcript
+    if revision != s.project.revision || p.revision != revision || p.end <= p.first || p.end > p.ws.len() { return }
+    s.attached_words = .Some(AttachedWords {
+        revision, label: "Passage at ${clock(p.ws[p.first].from)} · ${p.end - p.first} words",
+        context: passage_context(p.ws, p.first, p.end, revision)
+    })
+    s.notice = ""
+    s.tab = 0
+}
+
+pub fn WordPanel.selected_range(p: WordPanel) -> Option<ProtectedRange> {
+    if p.end <= p.first || p.end > p.ws.len() { return .None }
+    .Some(ProtectedRange { from: p.ws[p.first].from, to: p.ws[p.end - 1].to })
+}
+
+pub fn Model.protect_words(mut s: Model, revision: u64) needs { std.sys.Fs } {
+    if revision != s.project.revision || s.transcript.revision != revision { return }
+    let .Some(range) = s.transcript.selected_range() else { return }
+    let protect = !s.project.edit.protected_ranges.contains(range)
+    try {
+        let p = set_protection(s.root, .Some(revision), range, protect)?
+        s.take(move p)
+        s.notice = if protect { "Protected this range from agent edits." } else { "Removed the range protection." }
+    } catch { Refused { why } => s.notice = why.clone() }
+}
+
+pub struct CutPreview {
+    cut: CutWordsArgs
+    return_at: i64
+}
+
+pub fn Model.preview_cut(mut s: Model) needs { std.sys.Fs } {
+    let p = s.transcript
+    if p.revision != s.project.revision || p.end <= p.first || p.end > p.ws.len() || s.hold is .Some(_) { return }
+    let a = CutWordsArgs { expected_revision: p.revision, first: p.first + 1, last: p.end, quote: passage(p.ws, p.first, p.end) }
+    try {
+        let e = preview_words(s.root, a)?
+        if e.length() == 0 { s.notice = "This cut would leave nothing to play."; return }
+        s.cut_preview = .Some(CutPreview { cut: move a, return_at: s.at })
+        s.shown = move e
+        s.version += 1
+        s.at = std.num.clamp<i64>(p.ws[p.first].from - FPS, 0, s.shown.length() - 1)
+        s.playing = false
+        s.starting = true
+        s.pen = false
+        s.notice = ""
+    } catch { Refused { why } => s.notice = why.clone() }
+}
+
+pub fn Model.cancel_cut_preview(mut s: Model) {
+    let .Some(p) = s.cut_preview else { return }
+    s.at = p.return_at
+    s.cut_preview = .None
+    s.shown = s.project.edit.clone()
+    s.version += 1
+    s.playing = false
+    s.starting = false
 }
 
 pub fn Model.remove_words(mut s: Model) needs { std.sys.Fs } {

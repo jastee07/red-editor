@@ -15,6 +15,7 @@ pub enum Msg {
     Stop
     Play
     Seek { at: i64 }
+    PlayReview { revision: u64, at: i64 }
     Pen
     Wipe
     PenDown { x: f64, y: f64 }
@@ -38,6 +39,11 @@ pub enum Msg {
     WordPage { start: u64 }
     PickWord { index: u64, revision: u64 }
     ClearWords
+    AttachWords { revision: u64 }
+    ProtectWords { revision: u64 }
+    DetachWords
+    PreviewWords
+    CancelCutPreview
     RemoveWords { revision: u64 }
     AddFiles
     Use { media: u64 }
@@ -82,6 +88,8 @@ pub struct Model {
     zoom: i64 = 1
     tab: u64 = 0
     transcript: WordPanel = WordPanel {}
+    cut_preview: Option<CutPreview> = .None
+    attached_words: Option<AttachedWords> = .None
     /// How many of the newest notes are skipped, to read older ones.
     back: i64 = 0
     notice: str = ""
@@ -112,6 +120,10 @@ pub fn Model.open(root: str, project: Project, talk: Talk, shelf_dir: str) -> Mo
 
 /// Takes in what is on disk now, after a change by either side.
 pub fn Model.take(mut s: Model, move p: Project) needs { std.sys.Fs } {
+    if s.cut_preview is .Some(_) {
+        s.cancel_cut_preview()
+        s.notice = "The timeline changed. Preview the passage again."
+    }
     if p.edit != s.project.edit { s.version += 1 }
     s.shown = p.edit.clone()
     s.project = move p
@@ -210,7 +222,7 @@ pub fn Model.open_notes(s: Model) -> u64 {
     n
 }
 
-priv fn Model.ask(mut s: Model, text: str) needs { std.sys.Fs } {
+priv fn Model.ask(mut s: Model, text: str, context: str) needs { std.sys.Fs } {
     if !s.busy.is_empty() { return }
     let drawn = !s.strokes.is_empty()
     let id = s.note(text, drawn)
@@ -218,7 +230,8 @@ priv fn Model.ask(mut s: Model, text: str) needs { std.sys.Fs } {
     s.busy = "Reading your message"
     s.notice = ""
     s.tab = 0
-    s.wants.push(.Agent { text: text.clone(), drawing: if drawn { id } else { 0 } })
+    let request = if context.is_empty() { text.clone() } else { "${text}\n\n${context}" }
+    s.wants.push(.Agent { text: move request, drawing: if drawn { id } else { 0 } })
 }
 
 /// Undoes a step, or does it again.
@@ -239,23 +252,45 @@ const HEADER: f64 = 92.0
 
 /// Handles one message.
 pub fn update(mut s: Model, move m: Msg, mut c: ui.Cmds<Msg>) needs { std.sys.Fs } {
+    // Only playback and explicit acceptance can use the unsaved timeline.
+    if s.cut_preview is .Some(_) {
+        match m {
+            .Tick | .Play | .Seek { .. } | .Dismiss => ()
+            .CancelCutPreview | .RemoveWords { .. } | .Tab { .. } => s.cancel_cut_preview()
+            _ => return
+        }
+    }
     match move m {
         .Tick => ()
         .Draft { text } => s.draft = move text
         .Send => {
+            if !s.busy.is_empty() { return }
             let text = s.draft.trim()
+            if s.attached_words is .Some(attached) {
+                if attached.revision != s.project.revision {
+                    s.notice = "The timeline changed. Select the passage again, or remove the attachment."
+                    return
+                }
+                if text.is_empty() {
+                    s.notice = "Tell your editor what you want to do with the passage."
+                    return
+                }
+                s.ask(text, attached.context)
+                if !s.busy.is_empty() { s.attached_words = .None }
+                return
+            }
             if text.is_empty() {
                 if s.strokes.is_empty() && s.open_notes() == 0 { return }
                 text = if s.strokes.is_empty() { "Please go through my comments." } else { "Please look at what I drew." }
             }
-            s.ask(text)
+            s.ask(text, "")
         }
         .Comment => {
             let text = s.draft.trim()
             if text.is_empty() && s.strokes.is_empty() { s.notice = "Type a comment, or draw on the picture first."; return }
             if s.note(text, true) != 0 { s.notice = "" }
         }
-        .Suggest { text } => s.ask(text)
+        .Suggest { text } => s.ask(text, "")
         .Stop => s.wants.push(.StopAgent)
         .Play => {
             if s.playing || s.starting { s.playing = false; s.starting = false; return }
@@ -268,6 +303,16 @@ pub fn update(mut s: Model, move m: Msg, mut c: ui.Cmds<Msg>) needs { std.sys.Fs
             s.playing = false
             s.starting = false
             s.at = std.num.clamp<i64>(at, 0, std.num.max<i64>(s.shown.length() - 1, 0))
+        }
+        .PlayReview { revision, at } => {
+            if revision != s.project.revision || at < 0 || at >= s.shown.length() {
+                s.notice = "The timeline changed. Ask for updated review points."
+                return
+            }
+            s.at = at
+            s.playing = false
+            s.starting = true
+            s.pen = false
         }
         .Pen => {
             s.pen = !s.pen
@@ -378,6 +423,11 @@ pub fn update(mut s: Model, move m: Msg, mut c: ui.Cmds<Msg>) needs { std.sys.Fs
             s.transcript.pick(index)
         }
         .ClearWords => s.transcript.clear_selection()
+        .AttachWords { revision } => s.attach_words(revision)
+        .ProtectWords { revision } => s.protect_words(revision)
+        .DetachWords => s.attached_words = .None
+        .PreviewWords => s.preview_cut()
+        .CancelCutPreview => s.cancel_cut_preview()
         .RemoveWords { revision } => {
             if revision == s.project.revision { s.remove_words() }
         }

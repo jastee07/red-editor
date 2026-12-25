@@ -1,0 +1,57 @@
+namespace red
+
+pub fn set_protection(root: str, expected: Option<u64>, range: ProtectedRange, protect: bool) -> Project
+    needs { std.sys.Fs } fails { Refused } {
+    let what = if protect { "Protected a timeline range" } else { "Removed a timeline protection" }
+    change_at(root, expected, .You, what, { mut e => try mark_range(mut e, range, protect) })?
+}
+
+priv fn mark_range(mut e: Edit, range: ProtectedRange, protect: bool) fails { Refused } {
+    if !protect {
+        if !e.protected_ranges.contains(range) { fail Refused { why: "No protection with those exact endpoints. Read the ranges in look." } }
+        e.protected_ranges.retain({ r => r != range })
+        return
+    }
+    if range.from < 0 || range.to <= range.from || range.to > e.length() {
+        fail Refused { why: "Choose a nonempty range inside the timeline." }
+    }
+    if !e.protected_ranges.contains(range) { e.protected_ranges.push(range) }
+}
+
+/// Only compare the tracks and media that contribute clips inside the range, in layer order.
+/// Clips that straddle a boundary are compared whole because trims can change their fades.
+priv fn track_slice(e: Edit, range: ProtectedRange) -> Vec<Track> {
+    let tracks: Vec<Track> = []
+    for t in e.tracks {
+        let part = t.clone()
+        part.clips.retain({ c => c.start < range.to && c.end() > range.from })
+        if !part.clips.is_empty() { tracks.push(move part) }
+    }
+    tracks
+}
+
+pub fn check_protected(before: Edit, after: Edit) fails { Refused } {
+    if before.protected_ranges != after.protected_ranges {
+        fail Refused { why: "Only the person editing the project can change its protected ranges." }
+    }
+    for range in before.protected_ranges {
+        let a = track_slice(before, range)
+        let b = track_slice(after, range)
+        let changed = before.format != after.format || a != b ||
+            std.num.clamp<i64>(before.length(), range.from, range.to) != std.num.clamp<i64>(after.length(), range.from, range.to)
+        if !changed {
+            for t in a {
+                for c in t.clips {
+                    if c.media == 0 { continue }
+                    if before.find_media(c.media) is .Some(i) && after.find_media(c.media) is .Some(j) {
+                        if before.media[i] != after.media[j] { changed = true; break }
+                    } else { changed = true; break }
+                }
+                if changed { break }
+            }
+        }
+        if changed {
+            fail Refused { why: "That edit affects the protected range from ${decimal(seconds(range.from), 2)} to ${decimal(seconds(range.to), 2)} seconds. Leave that range as it is or ask the person to remove its protection." }
+        }
+    }
+}

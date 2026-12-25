@@ -105,7 +105,11 @@ Ranking uses word matches and English speech cues. Review the original context, 
 
 ### Editing by transcript
 
-Open **Transcript** once there is speech on the timeline. Search for a phrase and use **Previous** or **Next** to find an occurrence. Click a word to seek and select it. Click another to extend the selection. **Delete passage** removes the time between the start of the first word and the end of the last, including pauses and overlays. Music tracks stay in place. **Undo** restores the passage. Red refuses a partial cut through a manually corrected caption when it cannot safely split the text.
+Open **Transcript** once there is speech on the timeline. Search for a phrase and use **Previous** or **Next** to find an occurrence. Click a word to seek and select it. Click another to extend the selection. **Preview cut** plays across the proposed join. Use **Apply cut** to keep it or **Cancel preview** to return to the saved timeline. **Delete passage** removes the time between the start of the first word and the end of the last, including pauses and overlays. Music tracks stay in place. **Undo** restores the passage. Red refuses a partial cut through a manually corrected caption when it cannot safely split the text.
+
+Export the visible timeline captions with `red subtitles FOLDER captions.srt` or `red subtitles FOLDER captions.vtt`. Both formats use the edited caption text and timeline timing.
+
+Select a transcript passage and click **Protect from agent edits** to reserve that timeline range. Select the same passage to remove protection. The CLI also supports `red protect FOLDER FROM TO` and `red unprotect FOLDER FROM TO` using seconds. The agent can edit elsewhere, and you can still edit the protected range manually.
 
 ### Saved versions
 
@@ -142,5 +146,7 @@ Every change is on disk before Red says it is done, so a crash or power cut lose
 For a headless test of agent tools and concurrent edits, run `blood build red.cli.main -o /tmp/red-cli` and `python3 tools/test_agent.py /tmp/red-cli`. The test uses FFmpeg to create a temporary silent clip.
 
 Run `python3 tools/test_recordings.py /tmp/red-cli` for a two-recording evaluation. It uses a local Whisper test double, real FFmpeg scene changes and an exported MP4 whose frame count is checked against the proposed edit.
+
+Run `python3 tools/test_frames.py /tmp/red-cli` to compare preview stills and the exported video against known brightness levels at every frame of a short edit with reordered shots, a gap and reused footage.
 
 The other scripts take the same binary and can run side by side: `tools/test_checks.py` (timeline checks), `tools/test_export.py` (finished files), `tools/test_fillers.py`, `tools/test_compare.py` and `tools/test_recovery.py` (old, newer and damaged projects, and saves killed half-way).

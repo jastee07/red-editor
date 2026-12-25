@@ -125,12 +125,16 @@ pub struct Track {
     pub clips: Vec<Clip> = []
 }
 
+@derive(Copy, Eq, Show, std.Json)
+pub struct ProtectedRange { pub from: i64, pub to: i64 }
+
 @derive(Eq, Show, std.Json)
 pub struct Edit {
     pub format: Format = .Youtube
     pub media: Vec<Media> = []
     pub tracks: Vec<Track> = []
     pub next_id: u64 = 1
+    pub protected_ranges: Vec<ProtectedRange> = []
 }
 
 /// A new, empty edit with the layers most videos use.

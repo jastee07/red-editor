@@ -471,6 +471,9 @@ priv fn is_still(e: Edit, c: Clip) -> bool {
 /// What is wrong with `e`, if anything. Tests hold every action to this, and a project read from
 /// disk is checked with it.
 pub fn Edit.fault(e: Edit) -> Option<str> {
+    for range in e.protected_ranges {
+        if range.from < 0 || range.to <= range.from { return .Some("invalid protected range") }
+    }
     let seen: Set<u64> = Set.new<u64>()
     for t in e.tracks {
         if !seen.insert(t.id) || t.id >= e.next_id { return .Some("track ${t.id} is listed twice") }

@@ -1,0 +1,17 @@
+namespace red.subtitles_tests
+
+test "subtitle sidecars preserve timeline timing and corrected captions" {
+    let e = red.action_tests.sample()
+    red.action_tests.done(mut e, [
+        .Text { text: "Corrected <line> & café\n\nSecond line", start: 3600.0, duration: 1.0 / 30.0, look: .Caption },
+        .Text { text: "A title", start: 5.0, duration: 1.0 },
+        .Text { text: "First", start: 1.0 / 30.0, duration: 1.0 / 30.0, look: .Caption }
+    ])
+    let srt = try { red.subtitles(e, false)? } catch { _ => "" }
+    assert srt == "1\n00:00:00,033 --> 00:00:00,067\nFirst\n\n2\n01:00:00,000 --> 01:00:00,033\nCorrected &lt;line&gt; &amp; café\nSecond line\n\n"
+    let vtt = try { red.subtitles(e, true)? } catch { _ => "" }
+    assert vtt.starts_with("WEBVTT\n\n00:00:00.033 --> 00:00:00.067\nFirst\n")
+    let ti = e.tracks.find_index({ t => t.kind == .Text }) ?? 0
+    e.tracks[ti].hidden = true
+    assert (try red.subtitles(e, false)) is .Err(_)
+}
