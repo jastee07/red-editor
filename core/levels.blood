@@ -1,0 +1,239 @@
+/// How loud things are, and what to do about it: levels for the waveforms, a repair for speech, and
+/// the beat of a song.
+namespace red
+
+/// Loudness is kept as one number per frame: twice the decibels above -96, so 0 is silence and 192
+/// is as loud as a file can be.
+pub fn decibels(level: u8) -> f64 { level.to_f64() / 2.0 - 96.0 }
+
+const RATE: i64 = 12000
+
+/// Samples in one frame at [[red.RATE]].
+const HOP: u64 = 400
+
+/// One level for each `HOP` samples of 16-bit mono sound.
+pub fn levels_of(pcm: Vec<u8>) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let i: u64 = 0
+    while i + 1 < pcm.len() {
+        let sum = 0.0
+        let n: u64 = 0
+        while n < HOP && i + 1 < pcm.len() {
+            let x = sample_at(pcm, i)
+            sum += x * x
+            n += 1
+            i += 2
+        }
+        let power = sum / n.to_f64()
+        let db = if power <= 0.0000000003 { -96.0 } else { 10.0 * std.f64.log10(power) }
+        out.push(std.num.clamp<i64>(std.f64.round((db + 96.0) * 2.0).to_i64(), 0, 192).to_u8())
+    }
+    out
+}
+
+/// The sample at byte `i`, from -1 to 1.
+priv fn sample_at(pcm: Vec<u8>, i: u64) -> f64 {
+    let v = pcm[i].to_i64() + pcm[i + 1].to_i64() * 256
+    (if v >= 32768 { v - 65536 } else { v }).to_f64() / 32768.0
+}
+
+pub fn levels_file(root: str, media: u64) -> str { std.path.join(cache_dir(root), "levels-${media}.bin") }
+
+/// The levels of a whole file, for drawing it. Measured once.
+pub fn levels(root: str, m: Media) -> Vec<u8> needs { std.sys.Fs, std.sys.Process } fails { Refused } {
+    let path = levels_file(root, m.id)
+    if there(path) { return try { std.sys.Fs.read(path)? } catch { e => fail trouble("Could not read the levels", e) } }
+    let out = levels_of(mono(root, m, 0, m.frames)?)
+    try { std.sys.Fs.write_atomic(path, out)? } catch { e => fail trouble("Could not save the levels", e) }
+    out
+}
+
+priv fn mono(root: str, m: Media, from: i64, long: i64) -> Vec<u8> needs { std.sys.Process } fails { Refused } {
+    if !m.sound { fail Refused { why: "\"${m.name}\" has no sound." } }
+    let limit = ((long + FPS * 2) * HOP.to_i64() * 2).to_u64()
+    run_tool(ffmpeg(root, [
+        "-ss", decimal(seconds(from), 3), "-t", decimal(seconds(long), 3), "-i", media_path(root, m)
+        "-map", "0:a:0", "-ac", "1", "-ar", "${RATE}", "-f", "s16le", "pipe:1"
+    ]), limit)?.stdout.clone()
+}
+
+/// How a clip sounds: how loud the talking is, how loud the quiet between is, and the loudest frame.
+@derive(Copy, Eq, Show)
+pub struct Loudness { pub speech: f64, pub noise: f64, pub top: f64 }
+
+pub fn judge(levels: Vec<u8>) -> Loudness {
+    let sorted: Vec<f64> = []
+    for l in levels { if l > 8u8 { sorted.push(decibels(l)) } }
+    if sorted.is_empty() { return Loudness { speech: -96.0, noise: -96.0, top: -96.0 } }
+    // Pauses with nothing in them at all mean there is no noise.
+    let silent = (levels.len() - sorted.len()) * 20 > levels.len()
+    sorted.sort_by({ a, b => if a < b { .Less } else if a > b { .Greater } else { .Equal } })
+    let n = sorted.len()
+    let loud = sorted[n * 95 / 100]
+    // The average of what stands out, so pauses do not make a clip seem quiet.
+    let sum: f64 = 0.0
+    let count: f64 = 0.0
+    for d in sorted { if d > loud - 15.0 { sum += std.f64.pow(10.0, d / 10.0); count += 1.0f64 } }
+    Loudness { speech: 10.0 * std.f64.log10(sum / std.f64.max(count, 1.0)), noise: if silent { -96.0 } else { sorted[n * 8 / 100] }, top: sorted[n - 1] }
+}
+
+/// How clip `c` sounds on its own with its treatment, at 100 percent volume.
+priv fn listen(root: str, e: Edit, c: Clip) -> Loudness needs { std.sys.Process } fails { Refused } {
+    let one = Edit { format: e.format, media: e.media.clone(), next_id: e.next_id, tracks: [Track { id: 1, name: "", kind: .Audio }] }
+    let own = c.clone()
+    own.start = 0
+    own.volume = 100
+    own.fade_in = 0
+    own.fade_out = 0
+    let long = c.len
+    one.tracks[0].clips.push(move own)
+    let j = sound(one, root, 0, long)
+    let args = j.inputs.clone()
+    for a in ["-filter_complex", "${j.filter};[music]anullsink", "-map", "[voice]", "-ac", "1", "-ar", "${RATE}", "-f", "s16le", "pipe:1"] { args.push(a.clone()) }
+    judge(levels_of(run_tool(ffmpeg(root, args), ((long + FPS) * HOP.to_i64() * 2).to_u64())?.stdout.clone()))
+}
+
+/// The loudness every voice is brought to. The finished video is set to what the sites expect after
+/// that, so what matters here is that the clips agree.
+const SPEECH_LEVEL: f64 = -20.0
+
+/// Makes the talking in the clips `ids` clear and equally loud: takes out steady noise where there is
+/// some, evens the voice and sets the volume. Says what it found and did, one line for each clip.
+pub fn fix_sound(root: str, who: Author, ids: Vec<u64>, clean: Option<i64>, voice: Option<i64>) -> str
+    needs { std.sys.Fs, std.sys.Process } fails { Refused } {
+    let e = load(root)?.edit
+    let out = ""
+    let fixes: Vec<Action> = []
+    for id in ids {
+        let c = heard_clip(e, id)?
+        let bare = c.clone()
+        bare.level = 0
+        bare.clean = 0
+        bare.voice = 0
+        let was = listen(root, e, bare)?
+        if was.speech < -70.0 { out.push("clip ${id}: nothing to hear\n"); continue }
+        let apart = was.speech - was.noise
+        // Under 8 dB nothing stands out: music or a steady hum, which cleaning would eat.
+        let steady = apart < 8.0
+        let need = if steady || apart > 42.0 { 0 } else { std.num.clamp<i64>(((46.0 - apart) * 3.0).to_i64(), 15, 90) }
+        let new = c.clone()
+        new.level = std.num.clamp<i64>(std.f64.round(SPEECH_LEVEL - was.speech).to_i64(), -30, 40)
+        new.clean = clean ?? need
+        new.voice = voice ?? (if steady { 0 } else { 45 })
+        let now = listen(root, e, new)?
+        fixes.push(.Set { clip: id, style: Style { level: .Some(new.level), clean: .Some(new.clean), voice: .Some(new.voice), volume: .Some(100) } })
+        let room = if steady { "no pauses to compare it with" } else if was.noise < -90.0 { "no background noise" } else { "background ${decimal(apart, 0)} dB under it, now ${decimal(now.speech - now.noise, 0)}" }
+        out.push("clip ${id}: talking was at ${decimal(was.speech, 0)} dB, ${room}; set level ${new.level}, clean ${new.clean}, voice ${new.voice}, volume 100\n")
+    }
+    if !fixes.is_empty() { let _ = change(root, who, "Fixed the sound", { mut e => try e.apply_all(fixes) })? }
+    out
+}
+
+/// Clip `id`, which must have sound of its own.
+priv fn heard_clip(e: Edit, id: u64) -> Clip fails { Refused } {
+    let .Some((ti, ci)) = e.find_clip(id) else { fail Refused { why: "There is no clip ${id}." } }
+    let c = e.tracks[ti].clips[ci].clone()
+    let ok = if e.find_media(c.media) is .Some(mi) { e.media[mi].sound } else { false }
+    if !ok { fail Refused { why: "Clip ${id} has no sound." } }
+    c
+}
+
+/// Clips people talk in: everything heard that is not music.
+pub fn voices(e: Edit) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for t in e.tracks {
+        if t.muted || t.music || t.kind == .Text { continue }
+        for c in t.clips {
+            if c.volume > 0 && e.find_media(c.media) is .Some(mi) && e.media[mi].sound { out.push(c.id) }
+        }
+    }
+    out
+}
+
+/// Steps a second in the search for the beat.
+const STEPS: i64 = 100
+
+/// The beat of a song: beats a minute and the time of each beat, in seconds of the file.
+@derive(Eq, Show)
+pub struct Beat { pub tempo: f64, pub at: Vec<f64> }
+
+pub fn find_beat(root: str, m: Media) -> Beat needs { std.sys.Process } fails { Refused } {
+    let b = beat_of(mono(root, m, 0, m.frames)?)
+    if b.at.len() < 4 { fail Refused { why: "\"${m.name}\" has no clear beat." } }
+    b
+}
+
+/// Follows sudden rises in loudness, finds the pace that repeats best, and then the chain of beats
+/// at about that pace that lands on the most rises.
+pub fn beat_of(pcm: Vec<u8>) -> Beat {
+    let hop = (RATE / STEPS).to_u64()
+    let rise: Vec<f64> = []
+    let before = -60.0
+    let low_before = -60.0
+    let low = 0.0
+    let i: u64 = 0
+    while i + hop * 2 < pcm.len() {
+        let sum = 0.0
+        let deep = 0.0
+        for k in 0..hop {
+            let x = sample_at(pcm, i + k * 2)
+            // A simple low-pass near 150 Hz, where kick drums are.
+            low += (x - low) * 0.075
+            sum += x * x
+            deep += low * low
+        }
+        let a = std.f64.max(10.0 * std.f64.log10(sum / hop.to_f64() + 0.000000001), -60.0)
+        let d = std.f64.max(10.0 * std.f64.log10(deep / hop.to_f64() + 0.000000001), -60.0)
+        rise.push(std.f64.max(a - before, 0.0) + std.f64.max(d - low_before, 0.0))
+        before = a
+        low_before = d
+        i += hop * 2
+    }
+    let n = rise.len()
+    if n < STEPS.to_u64() * 3 { return Beat { tempo: 0.0, at: [] } }
+    let mean = 0.0
+    for r in rise { mean += r }
+    mean = mean / n.to_f64()
+    let spread = 0.0
+    for r in rise { spread += (r - mean) * (r - mean) }
+    spread = std.f64.sqrt(spread / n.to_f64())
+    if spread < 0.01 { return Beat { tempo: 0.0, at: [] } }
+    for k in 0..n { rise[k] = (rise[k] - mean) / spread }
+    // From 60 to 190 beats a minute, leaning towards 120.
+    let pace: u64 = 0
+    let best = 0.0
+    for lag in 31..101u64 {
+        let sum = 0.0
+        for k in lag..n { sum += rise[k] * rise[k - lag] }
+        let off = std.f64.ln(lag.to_f64() / 50.0) / 0.69
+        let score = sum / (n - lag).to_f64() * std.f64.exp(-0.5 * off * off)
+        if score > best { best = score; pace = lag }
+    }
+    if pace == 0 || best < 0.04 { return Beat { tempo: 0.0, at: [] } }
+    let total: Vec<f64> = []
+    let link: Vec<u64> = []
+    for k in 0..n {
+        let top = 0.0
+        let from = k
+        for lag in pace / 2..pace * 2 + 1 {
+            if lag > k { break }
+            let off = std.f64.ln(lag.to_f64() / pace.to_f64())
+            let score = total[k - lag] - 60.0 * off * off
+            if score > top { top = score; from = k - lag }
+        }
+        total.push(rise[k] + top)
+        link.push(from)
+    }
+    let last = n - 1
+    for k in n - std.num.min<u64>(pace * 2, n)..n { if total[k] > total[last] { last = k } }
+    let back: Vec<f64> = []
+    while true {
+        back.push(last.to_f64() / STEPS.to_f64())
+        if link[last] == last { break }
+        last = link[last]
+    }
+    let at: Vec<f64> = []
+    for k in 0..back.len() { at.push(back[back.len() - 1 - k]) }
+    let long = at[at.len() - 1] - at[0]
+    Beat { tempo: if long > 0.0 { 60.0 * (at.len() - 1).to_f64() / long } else { 0.0 }, at }
+}

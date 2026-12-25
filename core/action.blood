@@ -43,6 +43,8 @@ pub enum Action {
     Remove { clip: u64, ripple: bool = false },
     /// Takes a stretch of time out of the whole video and closes the gap.
     Cut { from: f64, to: f64 },
+    /// Puts a clip's sound on a track of its own, so it can be cut apart from the picture.
+    DetachSound { clip: u64 },
     Set { clip: u64, text: Option<str> = .None, look: Option<Look> = .None, style: Style = Style {} },
 }
 
@@ -63,7 +65,25 @@ pub struct Style {
     pub brightness: Option<i64> = .None
     pub contrast: Option<i64> = .None
     pub saturation: Option<i64> = .None
+    pub warmth: Option<i64> = .None
+    pub tint: Option<i64> = .None
+    pub shadows: Option<i64> = .None
+    pub highlights: Option<i64> = .None
+    pub zoom_from: Option<i64> = .None
+    pub zoom_to: Option<i64> = .None
+    /// Times are seconds of the video. An empty list stops following.
+    pub follow: Option<Vec<Follow>> = .None
+    pub crossfade: Option<f64> = .None
+    pub level: Option<i64> = .None
+    pub clean: Option<i64> = .None
+    pub voice: Option<i64> = .None
+    pub bass: Option<i64> = .None
+    pub treble: Option<i64> = .None
 }
+
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(deny_unknown_fields)
+pub struct Follow { pub at: f64, pub x: i64, pub y: i64 = 50 }
 
 /// Where words sit before anyone moves them, as percent of the frame.
 priv fn look_y(look: Look) -> i64 {
@@ -140,6 +160,26 @@ priv fn step(mut e: Edit, a: Action) fails { Refused } {
             let b = std.num.min<i64>(frames(to), e.length())
             if b <= a { fail Refused { why: "Nothing to cut between ${clock(frames(from))} and ${clock(frames(to))}." } }
             cut(mut e, a, b)
+        }
+        .DetachSound { clip } => {
+            let (ti, ci) = clip_at(e, clip)?
+            let c = e.tracks[ti].clips[ci].clone()
+            let heard = if e.find_media(c.media) is .Some(mi) { e.media[mi].sound } else { false }
+            if e.tracks[ti].kind != .Video || !heard { fail Refused { why: "Clip ${clip} has no sound to take off its picture." } }
+            if c.volume == 0 { fail Refused { why: "The sound of clip ${clip} is already off." } }
+            // The first sound track with room for it, or a new one.
+            let free = e.tracks.find_index({ t => t.kind == .Audio && !t.music && t.clips.find_index({ o => o.start < c.end() && c.start < o.end() }) is .None })
+            let to = match free {
+                .Some(i) => i
+                .None => {
+                    add_track(mut e, "Sound", .Audio, false)
+                    e.tracks.len() - 1
+                }
+            }
+            e.tracks[ti].clips[ci].volume = 0
+            let own = c.clone()
+            own.id = e.new_id()
+            settle(mut e, to, move own)?
         }
         .Set { clip, text, look, style } => {
             let (ti, ci) = clip_at(e, clip)?
@@ -240,6 +280,28 @@ priv fn restyle(mut c: Clip, s: Style) fails { Refused } {
     if s.brightness is .Some(v) { c.brightness = in_range("brightness", v, 0, 200)? }
     if s.contrast is .Some(v) { c.contrast = in_range("contrast", v, 0, 200)? }
     if s.saturation is .Some(v) { c.saturation = in_range("saturation", v, 0, 300)? }
+    if s.warmth is .Some(v) { c.warmth = in_range("warmth", v, -100, 100)? }
+    if s.tint is .Some(v) { c.tint = in_range("tint", v, -100, 100)? }
+    if s.shadows is .Some(v) { c.shadows = in_range("shadows", v, -100, 100)? }
+    if s.highlights is .Some(v) { c.highlights = in_range("highlights", v, -100, 100)? }
+    if s.zoom_from is .Some(v) { c.zoom_from = in_range("zoom_from", v, 100, 300)? }
+    if s.zoom_to is .Some(v) { c.zoom_to = in_range("zoom_to", v, 100, 300)? }
+    if s.crossfade is .Some(v) { c.crossfade = in_range("crossfade", frames(v), 0, 90)? }
+    if s.level is .Some(v) { c.level = in_range("level", v, -30, 40)? }
+    if s.clean is .Some(v) { c.clean = in_range("clean", v, 0, 100)? }
+    if s.voice is .Some(v) { c.voice = in_range("voice", v, 0, 100)? }
+    if s.bass is .Some(v) { c.bass = in_range("bass", v, -12, 12)? }
+    if s.treble is .Some(v) { c.treble = in_range("treble", v, -12, 12)? }
+    if s.follow is .Some(points) {
+        if points.len() > 40 { fail Refused { why: "follow takes 40 points at most." } }
+        c.follow = []
+        for p in points {
+            // Kept in the file's own time, so cutting the clip does not shift what it follows.
+            let at = c.src_in + (frames(p.at) - c.start) * c.speed / 100
+            if !c.follow.is_empty() && at <= c.follow[c.follow.len() - 1].at { fail Refused { why: "The follow points must be in order, at different times." } }
+            c.follow.push(Aim { at, x: in_range("follow x", p.x, 0, 100)?, y: in_range("follow y", p.y, 0, 100)? })
+        }
+    }
 }
 
 priv fn place(
@@ -254,7 +316,8 @@ priv fn place(
         .Some(id) => track_at(e, id)?
         .None => if kind == .Audio { first_track(mut e, .Audio, "Sound") } else { first_track(mut e, .Video, "Main") }
     }
-    let fits = if kind == .Audio { e.tracks[ti].kind == .Audio } else { e.tracks[ti].kind == .Video }
+    // A video can go on a sound track: only its sound is used there.
+    let fits = if e.tracks[ti].kind == .Audio { e.media[mi].sound } else { e.tracks[ti].kind == .Video && kind != .Audio }
     if !fits { fail Refused { why: "\"${e.media[mi].name}\" cannot go on the track \"${e.tracks[ti].name}\"." } }
     let at = if start is .Some(s) { frames(s) } else { e.tracks[ti].end() }
     let c = Clip { id: e.new_id(), media, start: at, len: b - a, src_in: a }
@@ -286,6 +349,11 @@ priv fn split_at(mut t: Track, ci: u64, at: i64, new: u64) {
     right.start = at
     right.len -= left_len
     right.fade_in = 0
+    right.crossfade = 0
+    // A slow zoom carries on through the split.
+    let mid = right.zoom_from + (right.zoom_to - right.zoom_from) * left_len / std.num.max<i64>(t.clips[ci].len, 1)
+    right.zoom_from = mid
+    t.clips[ci].zoom_to = mid
     t.clips[ci].len = left_len
     t.clips[ci].fade_out = 0
     let _ = try t.clips.insert(ci + 1, move right)
@@ -359,11 +427,28 @@ pub fn cut(mut e: Edit, from: i64, to: i64) {
                 c.len -= lost
                 c.start = to
                 c.fade_in = 0
+                c.crossfade = 0
             }
         }
         e.tracks[ti].clips.retain({ c => c.end() <= from || c.start >= to })
         for c in mut e.tracks[ti].clips { if c.start >= to { c.start -= by } }
     }
+}
+
+/// Cuts several stretches at once, given as they are before any of them is cut.
+pub fn Edit.cut_all(mut e: Edit, parts: Vec<(i64, i64)>) -> i64 {
+    let before = e.length()
+    let sorted = parts.clone()
+    sorted.sort_by({ a, b => a.0.cmp(b.0) })
+    // From the end, so the earlier times stay right. Parts that overlap are cut as one.
+    let left = before
+    for i in 0..sorted.len() {
+        let (from, to) = sorted[sorted.len() - 1 - i]
+        let end = std.num.min<i64>(to, left)
+        let start = std.num.max<i64>(from, 0)
+        if end > start { cut(mut e, start, end); left = start }
+    }
+    before - e.length()
 }
 
 /// Whether every moment of `c` looks the same.

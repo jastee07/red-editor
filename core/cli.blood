@@ -10,6 +10,7 @@ pub const HELP: str = """
     red look FOLDER         print the timeline
     red frame FOLDER SECONDS OUT.jpg   save one frame
     red export FOLDER [OUT.mp4]        write the finished video
+    red fix FOLDER sound|color|steady [CLIP...]   repair clips
     red mcp FOLDER          serve the editing tools to an agent
     red doctor              check that everything Red needs is installed
     """
@@ -17,7 +18,7 @@ pub const HELP: str = """
 /// Runs one command and returns the exit status, or `None` when it is not one of these.
 pub fn run(args: Vec<str>) -> Option<u8> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     if args.is_empty() { return .None }
-    let known: Vec<str> = ["new", "add", "edit", "look", "frame", "export", "mcp", "mix", "doctor", "help", "--help", "-h"]
+    let known: Vec<str> = ["new", "add", "edit", "look", "frame", "export", "mcp", "mix", "levels", "fix", "doctor", "help", "--help", "-h"]
     if !known.contains(args[0]) { return .None }
     if args[0] == "doctor" { return .Some(doctor()) }
     if args[0] == "mcp" && args.len() > 1 && red.is_project(full_path(args[1])) { return .Some(red.mcp.serve(full_path(args[1]))) }
@@ -39,6 +40,10 @@ pub fn full_path(path: str) -> str needs { std.sys.Env } {
     let here = std.sys.Env.var("PWD") ?? ""
     let whole = std.path.normalize(if path.starts_with("/") { path.clone() } else { std.path.join(here, path) })
     if whole.len > 1 && whole.ends_with("/") { whole[0..whole.len - 1].clone() } else { whole }
+}
+
+priv fn number(text: str) -> u64 fails { red.Refused } {
+    try { std.num.parse_u64(text)? } catch { _ => fail red.Refused { why: "\"${text}\" is not a number." } }
 }
 
 priv fn need(args: Vec<str>, i: u64, what: str) -> str fails { red.Refused } {
@@ -87,6 +92,24 @@ priv fn command(args: Vec<str>) needs { std.sys.Env, std.sys.Fs, std.sys.Process
         "mix" => {
             red.ready(root)?
             say(red.mix(root, red.load(root)?.edit, false)?)
+        }
+        // The window calls these: they take a while, and it must not wait.
+        "levels" => {
+            red.ready(root)?
+            let _ = red.levels(root, red.media_named(red.load(root)?.edit, number(need(args, 2, "which file")?)?)?)?
+        }
+        "fix" => {
+            red.ready(root)?
+            let what = need(args, 2, "what to fix: sound, color or steady")?
+            let ids: Vec<u64> = []
+            for i in 3..args.len() { ids.push(number(args[i])?) }
+            let e = red.load(root)?.edit
+            match what {
+                "sound" => say(red.fix_sound(root, .You, if ids.is_empty() { red.voices(e) } else { ids }, .None, .None)?.trim())
+                "color" => say(red.fix_color(root, .You, if ids.is_empty() { red.pictures(e) } else { ids }, .None)?.trim())
+                "steady" => for id in ids { red.steady(root, .You, id)? }
+                _ => fail red.Refused { why: "Red can fix sound, color or steady, not ${what}." }
+            }
         }
         "look" => say(std.json.encode_pretty<red.Edit>(red.load(root)?.edit))
         "frame" => {

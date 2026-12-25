@@ -26,10 +26,21 @@ pub const GUIDE: str = """
     - Footage shot in the other direction: `fit` "cover" with focus_x when there is one subject, "blur" when the whole width matters.
     - Music goes on the music track; it dips under speech and ends with the video by itself.
 
+    Finishing, once the cut is right
+    - Sound first: people forgive a poor picture, not poor sound. `fix_sound` cleans speech and brings every voice to one level. You cannot hear, so say what you measured, not how it sounds.
+    - Colour: `fix_color` corrects; with `like`, it matches one clip to another so two cameras or two rooms sit together. Look with `see` afterwards: skin should look like skin. Then add a mood with `style` if they want one. Warm and bright is warmth 15, shadows 15. Moody is brightness 85, contrast 115, saturation 85, highlights -15. Black and white is saturation 0. Small numbers go a long way.
+    - Movement: zoom_from 100 to zoom_to 108 over a still shot or a photo keeps it alive. For a quick punch in, split and give one side a larger scale.
+    - Crossfades (0.3 to 1 second) are for a change of place or time. Inside a scene, cut straight.
+    - Upright video from wide footage: look at the clip with `filmstrip`, note where the person is in each frame, and set `follow` with a point wherever they move. Two or three points are often enough.
+    - A reel cut to music: `beats` gives the times to cut on. Put cuts on every second or fourth beat, not on all of them.
+    - To let sound start before its picture or run on after it, use `detach_sound`, then trim the two apart.
+    - `steady` for shaky handheld shots.
+    - Another shape or length of a video that is already good is a new version, not a change to it: call `versions` with a name first, then edit. Everything they had stays.
+
     Times are seconds. x, y, focus_x and focus_y are percent of the frame from the top left. Pictures on later tracks cover earlier ones.
     """
 
-const STYLE_SCHEMA: str = r#"{"type":"object","additionalProperties":false,"description":"Leave out what should not change.","properties":{"volume":{"type":"integer","minimum":0,"maximum":400,"description":"Percent"},"speed":{"type":"integer","minimum":25,"maximum":400,"description":"Percent. The same part of the file plays, so the clip gets shorter or longer."},"fade_in":{"type":"number","description":"Seconds, picture and sound"},"fade_out":{"type":"number"},"fit":{"enum":["cover","contain","blur"],"description":"How a picture of another shape fills the frame: cropped, with bars, or with a blurred copy behind"},"x":{"type":"integer","description":"Centre, percent of the width"},"y":{"type":"integer","description":"Centre, percent of the height"},"scale":{"type":"integer","minimum":5,"maximum":400,"description":"Pictures: percent of the frame, over 100 zooms in, about 30 makes picture-in-picture. Words: percent of the normal size."},"focus_x":{"type":"integer","minimum":0,"maximum":100,"description":"Which part stays when cropped"},"focus_y":{"type":"integer","minimum":0,"maximum":100},"brightness":{"type":"integer","minimum":0,"maximum":200,"description":"100 is as shot"},"contrast":{"type":"integer","minimum":0,"maximum":200},"saturation":{"type":"integer","minimum":0,"maximum":300}}}"#
+const STYLE_SCHEMA: str = r#"{"type":"object","additionalProperties":false,"description":"Leave out what should not change.","properties":{"volume":{"type":"integer","minimum":0,"maximum":400,"description":"Percent"},"speed":{"type":"integer","minimum":25,"maximum":400,"description":"Percent. The same part of the file plays, so the clip gets shorter or longer."},"fade_in":{"type":"number","description":"Seconds, picture and sound"},"fade_out":{"type":"number"},"fit":{"enum":["cover","contain","blur"],"description":"How a picture of another shape fills the frame: cropped, with bars, or with a blurred copy behind"},"x":{"type":"integer","description":"Centre, percent of the width"},"y":{"type":"integer","description":"Centre, percent of the height"},"scale":{"type":"integer","minimum":5,"maximum":400,"description":"Pictures: percent of the frame, over 100 zooms in, about 30 makes picture-in-picture. Words: percent of the normal size."},"focus_x":{"type":"integer","minimum":0,"maximum":100,"description":"Which part stays when cropped"},"focus_y":{"type":"integer","minimum":0,"maximum":100},"brightness":{"type":"integer","minimum":0,"maximum":200,"description":"100 is as shot"},"contrast":{"type":"integer","minimum":0,"maximum":200},"saturation":{"type":"integer","minimum":0,"maximum":300},"warmth":{"type":"integer","minimum":-100,"maximum":100,"description":"Blue to orange"},"tint":{"type":"integer","minimum":-100,"maximum":100,"description":"Green to pink"},"shadows":{"type":"integer","minimum":-100,"maximum":100,"description":"Over 0 opens up the dark parts"},"highlights":{"type":"integer","minimum":-100,"maximum":100,"description":"Under 0 calms the bright parts"},"zoom_from":{"type":"integer","minimum":100,"maximum":300,"description":"A slow zoom goes from zoom_from to zoom_to over the clip, towards focus_x and focus_y"},"zoom_to":{"type":"integer","minimum":100,"maximum":300},"follow":{"type":"array","maxItems":40,"description":"Where the crop looks over time, for a subject that moves. Replaces focus. [] stops it.","items":{"type":"object","additionalProperties":false,"required":["at","x"],"properties":{"at":{"type":"number","description":"Seconds of the video"},"x":{"type":"integer","minimum":0,"maximum":100},"y":{"type":"integer","minimum":0,"maximum":100}}}},"crossfade":{"type":"number","minimum":0,"maximum":3,"description":"Seconds to blend, picture and sound, with the clip that ends where this one starts"},"level":{"type":"integer","minimum":-30,"maximum":40,"description":"Decibels added before cleaning, so every voice is equally loud. fix_sound sets it; use volume for taste."},"clean":{"type":"integer","minimum":0,"maximum":100,"description":"Takes out steady background noise"},"voice":{"type":"integer","minimum":0,"maximum":100,"description":"Makes speech clearer and more even"},"bass":{"type":"integer","minimum":-12,"maximum":12},"treble":{"type":"integer","minimum":-12,"maximum":12}}}"#
 
 /// Every tool with its description and the JSON Schema of its arguments.
 pub fn tool_list() -> Vec<(str, str, str)> {
@@ -43,6 +54,7 @@ pub fn tool_list() -> Vec<(str, str, str)> {
         {"type":"object","additionalProperties":false,"required":["do","clip","start"],"properties":{"do":{"const":"move"},CLIP,"start":{"type":"number"},"track":{"type":"integer"}}},
         {"type":"object","additionalProperties":false,"required":["do","clip"],"description":"ripple also closes the gap on every track","properties":{"do":{"const":"remove"},CLIP,"ripple":{"type":"boolean"}}},
         {"type":"object","additionalProperties":false,"required":["do","clip"],"properties":{"do":{"const":"set"},CLIP,"text":{"type":"string"},"look":{"enum":["title","hook","caption","label"]},"style":STYLE}},
+        {"type":"object","additionalProperties":false,"required":["do","clip"],"description":"Put a clip's sound on a sound track of its own, to cut it apart from the picture","properties":{"do":{"const":"detach_sound"},CLIP}},
         {"type":"object","additionalProperties":false,"required":["do","format"],"properties":{"do":{"const":"format"},"format":{"enum":["youtube","vertical","square","portrait"],"description":"16:9, 9:16 for reels, shorts and TikTok, 1:1, 4:5"}}},
         {"type":"object","additionalProperties":false,"required":["do","name","kind"],"description":"Video tracks go above the other video tracks","properties":{"do":{"const":"add_track"},"name":{"type":"string"},"kind":{"enum":["video","text","audio"]},"music":{"type":"boolean","description":"Dips under speech and ends with the video"}}},
         {"type":"object","additionalProperties":false,"required":["do","track"],"properties":{"do":{"const":"set_track"},"track":{"type":"integer"},"name":{"type":"string"},"hidden":{"type":"boolean"},"muted":{"type":"boolean"},"music":{"type":"boolean"}}},
@@ -56,7 +68,13 @@ pub fn tool_list() -> Vec<(str, str, str)> {
         ("save_transcript", "Store a transcript of a file that was made with another service, with a time for each word in seconds of the file.", schema(r#""media":{"type":"integer"},"words":{"type":"array","items":{"type":"object","required":["text","from","to"],"properties":{"text":{"type":"string"},"from":{"type":"number"},"to":{"type":"number"}}}}"#, r#""media","words""#)),
         ("edit", "Change the video. All the actions happen, or none do. One call is one undo step.", schema("\"summary\":{\"type\":\"string\",\"description\":\"What changed, in the person's words, under 60 characters\"},\"actions\":${actions}", r#""summary","actions""#)),
         ("captions", "Caption everything that is said, on a track of its own. Call it again after cutting; it replaces the old captions and keeps their place and look.", schema("\"words_per_caption\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":12,\"description\":\"3 suits reels, 6 suits YouTube\"},\"style\":${STYLE_SCHEMA}", "")),
-        ("tighten", "Cut the pauses out of the main track.", schema(r#""shortest_pause":{"type":"number","description":"Seconds. Default 0.6"},"keep":{"type":"number","description":"Quiet left on each side of a cut, in seconds. Default 0.12"},"quieter_than":{"type":"integer","description":"Decibels. Default -35. Use -30 for noisy rooms."}"#, "")),
+        ("tighten", "Cut the pauses out of the main track.", schema(r#""shortest_pause":{"type":"number","description":"Seconds. Default 0.6"},"keep":{"type":"number","description":"Quiet left on each side of a cut, in seconds. Default 0.12"},"quieter_than":{"type":"integer","description":"Decibels. Default -35. Use -30 for noisy rooms."},"fillers":{"type":"boolean","description":"Also cut every um and uh"}"#, "")),
+        ("cut_parts", "Cut several stretches out of the whole video at once, such as sentences or repeated takes found in the transcript. Give all the times as they are now; they do not shift while cutting.", schema("\"summary\":{\"type\":\"string\"},\"parts\":{\"type\":\"array\",\"minItems\":1,\"items\":{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"from\",\"to\"],\"properties\":{\"from\":{\"type\":\"number\"},\"to\":{\"type\":\"number\"}}}}", r#""summary","parts""#)),
+        ("fix_sound", "Measure speech and repair it: noise out, voice clearer, every clip equally loud. Tells you what it measured. Without `clips`, everything that is heard except music.", schema(r#""clips":{"type":"array","items":{"type":"integer"}},"clean":{"type":"integer","minimum":0,"maximum":100,"description":"Left out: as much as the noise needs"},"voice":{"type":"integer","minimum":0,"maximum":100}"#, "")),
+        ("fix_color", "Measure the picture and correct it: exposure, contrast and the colour of the light. With `like`, match the clips to that clip instead. Without `clips`, every picture. Tells you the measurements and the settings, which `edit` can change.", schema(r#""clips":{"type":"array","items":{"type":"integer"}},"like":{"type":"integer","description":"The clip to match"}"#, "")),
+        ("beats", "Find the beat of a song: its tempo and the times to cut on. The times are in the video when the song is on the timeline, else in the file.", schema(r#""media":{"type":"integer"}"#, r#""media""#)),
+        ("steady", "Take the shake out of a handheld clip. Takes about as long as the clip.", schema(clip, r#""clip""#)),
+        ("versions", "List the versions of this video. With `new`, copy the open one under that name and open the copy; with `open`, open another. Use it for a reel cut from a longer video.", schema(r#""new":{"type":"string","description":"A short name, such as Reel 1"},"open":{"type":"integer"}"#, "")),
         ("import_media", "Add a video, sound or picture file that is on this computer.", schema(r#""path":{"type":"string"}"#, r#""path""#)),
         ("undo", "Take back the last change to the video. With `redo` true, bring it back.", schema(r#""redo":{"type":"boolean"}"#, "")),
         ("answer_comment", "Mark a comment as dealt with and tell the person what you did about it, in one sentence.", schema(r#""comment":{"type":"integer"},"text":{"type":"string"},"done":{"type":"boolean","description":"False when you still need something from them. Default true."}"#, r#""comment","text""#)),
@@ -94,7 +112,28 @@ priv struct EditArgs { summary: str, actions: Vec<Action> }
 priv struct CaptionArgs { words_per_caption: i64 = 4, style: Style = Style {} }
 
 @derive(std.Json) @std.Json(deny_unknown_fields)
-priv struct TightenArgs { shortest_pause: f64 = 0.6, keep: f64 = 0.12, quieter_than: i64 = -35 }
+priv struct TightenArgs { shortest_pause: f64 = 0.6, keep: f64 = 0.12, quieter_than: i64 = -35, fillers: bool = false }
+
+@derive(std.Json) @std.Json(deny_unknown_fields)
+priv struct PartsArgs { summary: str, parts: Vec<Stretch> }
+
+@derive(std.Json) @std.Json(deny_unknown_fields)
+priv struct Stretch { from: f64, to: f64 }
+
+@derive(std.Json) @std.Json(deny_unknown_fields)
+priv struct SoundArgs { clips: Vec<u64> = [], clean: Option<i64> = .None, voice: Option<i64> = .None }
+
+@derive(std.Json) @std.Json(deny_unknown_fields)
+priv struct ColorArgs { clips: Vec<u64> = [], like: Option<u64> = .None }
+
+@derive(std.Json) @std.Json(deny_unknown_fields)
+priv struct BeatArgs { media: u64 }
+
+@derive(std.Json) @std.Json(deny_unknown_fields)
+priv struct ClipArgs { clip: u64 }
+
+@derive(std.Json) @std.Json(deny_unknown_fields)
+priv struct VersionArgs { new: Option<str> = .None, open: Option<u64> = .None }
 
 @derive(std.Json) @std.Json(deny_unknown_fields)
 priv struct ImportArgs { path: str }
@@ -166,6 +205,45 @@ pub fn call_tool(root: str, name: str, args: str) -> Reply
             .Text("Made ${made} captions. Check a few with `see`: speech recognition gets names wrong.")
         }
         "tighten" => tighten(root, read_args<TightenArgs>(args)?)?
+        "cut_parts" => {
+            let a = read_args<PartsArgs>(args)?
+            let parts: Vec<(i64, i64)> = []
+            for p in a.parts {
+                if p.to <= p.from { fail Refused { why: "The part from ${decimal(p.from, 2)} to ${decimal(p.to, 2)} has no length." } }
+                parts.push((frames(p.from), frames(p.to)))
+            }
+            let saved: i64 = 0
+            let p = change(root, .Editor, if a.summary.trim().is_empty() { "Cut some parts" } else { a.summary.trim() }, { mut e => saved = e.cut_all(parts); .Ok(()) })?
+            .Text("Cut ${decimal(seconds(saved), 2)} seconds. The video now:\n${timeline(p.edit)}")
+        }
+        "fix_sound" => {
+            let a = read_args<SoundArgs>(args)?
+            let e = load(root)?.edit
+            for v in [a.clean ?? 0, a.voice ?? 0] { if v < 0 || v > 100 { fail Refused { why: "clean and voice go from 0 to 100." } } }
+            let ids = if a.clips.is_empty() { voices(e) } else { a.clips.clone() }
+            if ids.is_empty() { fail Refused { why: "Nothing but music is heard in the video." } }
+            .Text(fix_sound(root, .Editor, ids, a.clean, a.voice)?)
+        }
+        "fix_color" => {
+            let a = read_args<ColorArgs>(args)?
+            let ids = if a.clips.is_empty() { pictures(load(root)?.edit) } else { a.clips.clone() }
+            if ids.is_empty() { fail Refused { why: "There are no pictures in the video yet." } }
+            .Text("${fix_color(root, .Editor, ids, a.like)?}Look at the result with `see`.")
+        }
+        "beats" => .Text(beats(root, read_args<BeatArgs>(args)?.media)?)
+        "steady" => {
+            steady(root, .Editor, read_args<ClipArgs>(args)?.clip)?
+            .Text("The clip is steady now. It is cropped a little closer; check the edges with `see`.")
+        }
+        "versions" => {
+            let a = read_args<VersionArgs>(args)?
+            if a.new is .Some(name) { let _ = new_version(root, .Editor, name)? }
+            else if a.open is .Some(id) { let _ = open_version(root, id)? }
+            let p = load(root)?
+            let out = ""
+            for (id, name) in versions(root)? { out.push("version ${id} \"${name}\"${if id == p.version { ", open now" } else { "" }}\n") }
+            .Text("${out}${timeline(p.edit)}")
+        }
         "import_media" => {
             let a = read_args<ImportArgs>(args)?
             if !a.path.starts_with("/") { fail Refused { why: "Give the full path of the file, starting with /." } }
@@ -193,7 +271,7 @@ pub fn call_tool(root: str, name: str, args: str) -> Reply
     }
 }
 
-priv fn media_named(e: Edit, id: u64) -> Media fails { Refused } {
+pub fn media_named(e: Edit, id: u64) -> Media fails { Refused } {
     if e.find_media(id) is .Some(i) { e.media[i].clone() } else { fail Refused { why: "There is no file ${id}. `look` lists the files." } }
 }
 
@@ -204,16 +282,44 @@ pub fn transcripts(root: str, e: Edit) -> Map<u64, Transcript>
     for t in e.tracks {
         if t.muted || t.music || t.kind == .Text { continue }
         for c in t.clips {
-            if out.contains(c.media) || c.volume == 0 { continue }
-            let m = media_named(e, c.media)?
-            if m.sound { out.insert(c.media, transcribe(root, m)?) }
+            let (media, _) = e.origin(c.media, 0)
+            if out.contains(media) || c.volume == 0 { continue }
+            let m = media_named(e, media)?
+            if m.sound { out.insert(media, transcribe(root, m)?) }
         }
     }
     out
 }
 
-priv fn tighten(root: str, a: TightenArgs) -> Reply needs { std.sys.Fs, std.sys.Process } fails { Refused } {
+/// When to cut to a song, as lines an agent can read.
+priv fn beats(root: str, media: u64) -> str needs { std.sys.Fs, std.sys.Process } fails { Refused } {
     let e = load(root)?.edit
+    let b = find_beat(root, media_named(e, media)?)?
+    let at: Vec<f64> = []
+    let where = "in the file"
+    for t in e.tracks {
+        for c in t.clips {
+            if c.media != media { continue }
+            where = "in the video"
+            for s in b.at {
+                let here = c.start + (frames(s) - c.src_in) * 100 / c.speed
+                if here >= c.start && here < std.num.min<i64>(c.end(), e.length()) { at.push(seconds(here)) }
+            }
+        }
+    }
+    if where == "in the file" { at = b.at.clone() }
+    let out = "${decimal(b.tempo, 0)} beats a minute. Beats ${where}, in seconds:\n"
+    for i in 0..at.len() {
+        if i >= 400 { out.push(" and so on"); break }
+        out.push(if i == 0 { "" } else if i % 8 == 0 { "\n" } else { " " })
+        out.push(decimal(at[i], 2))
+    }
+    out
+}
+
+priv fn tighten(root: str, a: TightenArgs) -> Reply needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Refused } {
+    let e = load(root)?.edit
+    let said: Vec<(i64, i64)> = if a.fillers { fillers(spoken(e, transcripts(root, e)?)) } else { [] }
     let quiet = Map.new<u64, Vec<(i64, i64)>>()
     if e.tracks.find_index({ t => t.kind == .Video }) is .Some(ti) {
         for c in e.tracks[ti].clips {
@@ -225,21 +331,26 @@ priv fn tighten(root: str, a: TightenArgs) -> Reply needs { std.sys.Fs, std.sys.
     let cuts: u64 = 0
     let saved: i64 = 0
     let p = change(root, .Editor, "Took out the pauses", { mut e =>
-        let (n, time) = e.tighten(quiet, std.num.max<i64>(frames(a.keep), 0))
+        let (n, time) = e.tighten(quiet, std.num.max<i64>(frames(a.keep), 0), said)
         cuts = n
         saved = time
         .Ok(())
     })?
-    if cuts == 0 { return .Text("There were no pauses that long.") }
-    .Text("Took out ${cuts} pauses, ${decimal(seconds(saved), 1)} seconds in all. Titles that sat over a pause got shorter, so check they can still be read. The video now:\n${timeline(p.edit)}")
+    if cuts == 0 { return .Text("There was nothing to take out.") }
+    .Text("Made ${cuts} cuts, ${decimal(seconds(saved), 1)} seconds in all. Titles that sat over a pause got shorter, so check they can still be read. The video now:\n${timeline(p.edit)}")
 }
 
-/// The project as an agent reads it.
+/// The project as an agent reads it, with the versions there are.
 pub fn overview(root: str) -> str needs { std.sys.Fs } fails { Refused } {
     let p = load(root)?
     let out = "Files\n"
     if p.edit.media.is_empty() { out.push("  none yet. The person can drop files into ${footage_dir(root)}\n") }
-    for m in p.edit.media { out.push("  ${media_line(m)}${if has_transcript(root, m.id) { ", transcribed" } else { "" }}\n") }
+    for m in p.edit.media { if m.of == 0 { out.push("  ${media_line(m)}${if has_transcript(root, m.id) { ", transcribed" } else { "" }}\n") } }
+    let all = versions(root)?
+    if all.len() > 1 {
+        out.push("Versions\n")
+        for (id, name) in all { out.push("  version ${id} \"${name}\"${if id == p.version { ", open now" } else { "" }}\n") }
+    }
     out.push(timeline(p.edit))
     let open = ""
     for n in load_talk(root)?.notes {
@@ -280,6 +391,7 @@ priv fn clip_line(e: Edit, c: Clip) -> str {
         out.push(" ${look} \"${c.text.replace("\n", " / ")}\"")
     } else if e.find_media(c.media) is .Some(mi) {
         out.push(" ${e.media[mi].name}")
+        if e.media[mi].steady { out.push(" (steadied)") }
         if e.media[mi].kind != .Image {
             out.push(" from ${decimal(seconds(c.src_in), 2)} to ${decimal(seconds(c.src_in + c.source_len(c.len)), 2)}")
         }
@@ -296,6 +408,13 @@ priv fn clip_line(e: Edit, c: Clip) -> str {
     if c.brightness != 100 { out.push(", brightness ${c.brightness}") }
     if c.contrast != 100 { out.push(", contrast ${c.contrast}") }
     if c.saturation != 100 { out.push(", saturation ${c.saturation}") }
+    for (name, v) in [
+        ("warmth", c.warmth), ("tint", c.tint), ("shadows", c.shadows), ("highlights", c.highlights)
+        ("level", c.level), ("clean", c.clean), ("voice", c.voice), ("bass", c.bass), ("treble", c.treble)
+    ] { if v != 0 { out.push(", ${name} ${v}") } }
+    if c.zoom_from != 100 || c.zoom_to != 100 { out.push(", zoom from ${c.zoom_from} to ${c.zoom_to}") }
+    if !c.follow.is_empty() { out.push(", follows ${c.follow.len()} points") }
+    if c.crossfade > 0 { out.push(", crossfade ${decimal(seconds(c.crossfade), 2)}") }
     out
 }
 

@@ -8,6 +8,8 @@
 ///   .red/project.json   the edit and its undo steps
 ///   .red/talk.json      chat, comments and drawings
 ///   .red/history/       the edit after each step
+///   .red/versions/      other versions of the video, such as a reel cut from it
+///   .red/made/          steadied footage
 ///   .red/words/         transcripts, one per file
 ///   .red/cache/         everything that can be made again
 /// ```
@@ -31,6 +33,9 @@ pub struct Project {
     pub revision: u64 = 0
     pub edit: Edit
     pub steps: Vec<Step> = []
+    /// Which version of the video this is. The others wait in `.red/versions`.
+    pub version: u64 = 1
+    pub name: str = "Version 1"
     /// How many of `steps` are in effect. Fewer than all of them after an undo.
     pub at: u64 = 0
     pub next_step: u64 = 1
@@ -167,6 +172,70 @@ pub fn travel(root: str, back: bool) -> str needs { std.sys.Fs } fails { Refused
     what
 }
 
+priv fn version_file(root: str, id: u64) -> str { std.path.join(std.path.join(red_dir(root), "versions"), "${id}.json") }
+
+/// Every version of the video as its number and name, oldest first.
+pub fn versions(root: str) -> Vec<(u64, str)> needs { std.sys.Fs } fails { Refused } {
+    let now = load(root)?
+    let out: Vec<(u64, str)> = [(now.version, now.name.clone())]
+    let entries = try { std.sys.Fs.list(std.path.join(red_dir(root), "versions"))? } catch { _ => [] }
+    for f in entries {
+        if !f.name.ends_with(".json") { continue }
+        let p = read_file<Project>(std.path.join(std.path.join(red_dir(root), "versions"), f.name))?
+        if p.version != now.version { out.push((p.version, p.name.clone())) }
+    }
+    out.sort_by({ a, b => a.0.cmp(b.0) })
+    out
+}
+
+/// Starts a new version from the one that is open, and opens it. The old one stays as it is.
+pub fn new_version(root: str, who: Author, name: str) -> Project needs { std.sys.Fs } fails { Refused } {
+    if name.trim().is_empty() { fail Refused { why: "Give the new version a name." } }
+    let turn = take_turn(root)?
+    defer std.sys.Fs.close_quiet(move turn)
+    let id: u64 = 1
+    for (other, called) in versions(root)? {
+        if called == name.trim() { fail Refused { why: "There is already a version called \"${called}\"." } }
+        id = std.num.max<u64>(id, other + 1)
+    }
+    let p = load(root)?
+    put_away(root, p)?
+    let step = Step { id: p.next_step, who, what: "Started ${name.trim()}" }
+    write_file(step_file(root, step.id), std.json.encode<Edit>(p.edit))?
+    p.steps = [move step]
+    p.at = 1
+    p.next_step += 1
+    p.version = id
+    p.name = name.trim()
+    p.revision += 1
+    write_file(project_file(root), std.json.encode<Project>(p))?
+    p
+}
+
+/// Opens version `id` in place of the one that is open.
+pub fn open_version(root: str, id: u64) -> Project needs { std.sys.Fs } fails { Refused } {
+    let turn = take_turn(root)?
+    defer std.sys.Fs.close_quiet(move turn)
+    let now = load(root)?
+    if now.version == id { return now }
+    if !there(version_file(root, id)) { fail Refused { why: "There is no version ${id}." } }
+    let p = read_file<Project>(version_file(root, id))?
+    if p.edit.fault() is .Some(why) { fail Refused { why: "That version is damaged: ${why}." } }
+    put_away(root, now)?
+    // Footage belongs to the whole project, and numbers are never used twice in it.
+    for m in now.edit.media { if p.edit.find_media(m.id) is .None { p.edit.media.push(m.clone()) } }
+    p.edit.next_id = std.num.max<u64>(p.edit.next_id, now.edit.next_id)
+    p.next_step = std.num.max<u64>(p.next_step, now.next_step)
+    p.revision = now.revision + 1
+    write_file(project_file(root), std.json.encode<Project>(p))?
+    p
+}
+
+priv fn put_away(root: str, p: Project) needs { std.sys.Fs } fails { Refused } {
+    try { std.sys.Fs.make_dir_all(std.path.join(red_dir(root), "versions"))? } catch { e => fail trouble("Could not keep this version", e) }
+    write_file(version_file(root, p.version), std.json.encode<Project>(p))?
+}
+
 /// Something said about the video: a chat message, a comment on a moment, a drawing, or a reply.
 @derive(Eq, Show, std.Json)
 pub struct Note {
@@ -252,7 +321,7 @@ priv fn picture_at(e: Edit, at: i64) -> Option<(u64, i64)> {
         if t.kind != .Video || t.hidden { continue }
         if t.clip_at(at) is .Some(ci) {
             let c = t.clips[ci]
-            return .Some((c.media, c.src_in + c.source_len(at - c.start)))
+            return .Some(e.origin(c.media, c.src_in + c.source_len(at - c.start)))
         }
     }
     .None
@@ -266,9 +335,10 @@ pub fn Note.now(n: Note, e: Edit) -> Option<i64> {
     for t in e.tracks {
         if t.kind != .Video { continue }
         for c in t.clips {
-            if c.media != n.media { continue }
+            let (media, first) = e.origin(c.media, c.src_in)
+            if media != n.media { continue }
             // A still picture has no moments of its own.
-            let gone = n.src - c.src_in
+            let gone = n.src - first
             if gone < 0 || gone >= std.num.max<i64>(c.source_len(c.len), 1) { continue }
             let here = std.num.min<i64>(c.start + gone * 100 / c.speed, c.end() - 1)
             let nearer = if best is .Some(b) { (here - at).abs() < (b - at).abs() } else { true }

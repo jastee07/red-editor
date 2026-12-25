@@ -65,6 +65,10 @@ pub struct Media {
     pub h: i64 = 0
     pub sound: bool = false
     pub hdr: bool = false
+    /// A file made from another one: `of` is that file, and this one starts at its frame `of_from`.
+    pub steady: bool = false
+    pub of: u64 = 0
+    pub of_from: i64 = 0
 }
 
 /// One piece on a track. Pictures and sound use `media` and `src_in`; words use `text` and `look`.
@@ -94,8 +98,41 @@ pub struct Clip {
     pub brightness: i64 = 100
     pub contrast: i64 = 100
     pub saturation: i64 = 100
+    /// From -100 to 100. Warmth goes from blue to orange, tint from green to pink.
+    pub warmth: i64 = 0
+    pub tint: i64 = 0
+    pub shadows: i64 = 0
+    pub highlights: i64 = 0
+    /// How close the picture is at the start and at the end of the clip, in percent. It moves
+    /// evenly from one to the other.
+    pub zoom_from: i64 = 100
+    pub zoom_to: i64 = 100
+    /// Where the crop looks over time, in frames of the file. Empty means `focus_x` and `focus_y`.
+    pub follow: Vec<Aim> = []
+    /// Frames this clip blends with the one that ends where it starts.
+    pub crossfade: i64 = 0
+    /// Decibels added before anything else is done to the sound, so that every voice is cleaned and
+    /// evened at the same loudness. `volume` stays the person's own.
+    pub level: i64 = 0
+    /// Background noise taken out and speech made clearer, from 0 to 100.
+    pub clean: i64 = 0
+    pub voice: i64 = 0
+    /// Decibels, from -12 to 12.
+    pub bass: i64 = 0
+    pub treble: i64 = 0
     pub text: str = ""
     pub look: Look = .Title
+}
+
+/// Where a crop looks at one moment, in percent of the picture.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Aim { pub at: i64, pub x: i64, pub y: i64 }
+
+/// Whether the clip's sound is changed by more than its volume.
+pub fn Clip.treated(c: Clip) -> bool { c.level != 0 || c.clean != 0 || c.voice != 0 || c.bass != 0 || c.treble != 0 }
+
+pub fn Clip.graded(c: Clip) -> bool {
+    c.brightness != 100 || c.contrast != 100 || c.saturation != 100 || c.warmth != 0 || c.tint != 0 || c.shadows != 0 || c.highlights != 0
 }
 
 pub fn Clip.end(c: Clip) -> i64 { c.start + c.len }
@@ -160,6 +197,11 @@ pub fn Edit.length(e: Edit) -> i64 {
 }
 
 pub fn Edit.find_media(e: Edit, id: u64) -> Option<u64> { e.media.find_index({ m => m.id == id }) }
+
+/// The file a frame was shot in, for files made from others.
+pub fn Edit.origin(e: Edit, media: u64, src: i64) -> (u64, i64) {
+    if e.find_media(media) is .Some(i) && e.media[i].of != 0 { (e.media[i].of, src + e.media[i].of_from) } else { (media, src) }
+}
 
 pub fn Edit.find_track(e: Edit, id: u64) -> Option<u64> { e.tracks.find_index({ t => t.id == id }) }
 

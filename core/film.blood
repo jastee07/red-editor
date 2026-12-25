@@ -340,7 +340,7 @@ pub fn sound_only(e: Edit) -> Edit {
         for c in mut own.clips {
             c = Clip {
                 id: 0, media: c.media, start: c.start, len: c.len, src_in: c.src_in, speed: c.speed, volume: c.volume
-                fade_in: c.fade_in, fade_out: c.fade_out
+                fade_in: c.fade_in, fade_out: c.fade_out, crossfade: c.crossfade, level: c.level, clean: c.clean, voice: c.voice, bass: c.bass, treble: c.treble
             }
         }
         out.tracks.push(move own)
