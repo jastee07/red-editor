@@ -1,0 +1,15 @@
+namespace red.scenes_tests
+
+test "scene starts are ordered unique project frames within the recording" {
+    let output = """
+        frame:0    pts:1000 pts_time:1
+        lavfi.scene_score=0.83
+        frame:1    pts:1004 pts_time:1.004
+        frame:2    pts:1050 pts_time:1.05
+        frame:3    pts:2000 pts_time:2
+        frame:4    pts:3000 pts_time:N/A
+        """
+    let starts = red.parse_scenes(output, 60)
+    assert starts.len() == 3 && starts[0] == 0 && starts[1] == 30 && starts[2] == 32
+    assert red.parse_scenes("", 60).len() == 1
+}

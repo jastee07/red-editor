@@ -8,7 +8,7 @@ priv fn preview(lines: Vec<str>) -> red.FirstCut {
         t.words.push(red.Word { text: line.clone(), from: start, to: start + 1.0 })
         start += 2.0
     }
-    try { red.plan_first_cut(p, p.edit.media[0], t)? } catch {
+    try { red.assemble(p.revision, [red.recording(p.edit.media[0], t)?]) } catch {
         red.Refused { why } => { assert why == ""; red.FirstCut { expected_revision: 0, duration: 0.0 } }
     }
 }
@@ -31,4 +31,51 @@ test "adjacent restarts keep the finished take, opening footage and tail" {
 test "keep short repetitions and similar lines with different endings" {
     let plan = preview(["go go", "go go again", "the price is ten dollars", "the price is twenty dollars"])
     assert plan.restarts.is_empty() && plan.actions.len() == 1 && plan.duration == 100.0
+}
+
+test "check every id and keep the requested order before transcribing" {
+    let p = red.Project { edit: red.action_tests.sample() }
+    assert (try red.plan_sources(p, red.PlanArgs {})) is .Err(_)
+    assert (try red.plan_sources(p, red.PlanArgs { media: .Some(10), media_ids: .Some([11]) })) is .Err(_)
+    assert (try red.plan_sources(p, red.PlanArgs { media_ids: .Some([]) })) is .Err(_)
+    assert (try red.plan_sources(p, red.PlanArgs { media_ids: .Some([11, 11]) })) is .Err(_)
+    assert (try red.plan_sources(p, red.PlanArgs { media_ids: .Some([10, 12]) })) is .Err(_)
+    assert (try red.plan_sources(p, red.PlanArgs { media_ids: .Some([11, 99]) })) is .Err(_)
+    assert (try red.plan_sources(p, red.PlanArgs { media: .Some(10) })) is .Ok(files) && files.len() == 1
+    assert (try red.plan_sources(p, red.PlanArgs { media_ids: .Some([11, 10]) })) is .Ok(both) && both[0].id == 11 && both[1].id == 10
+}
+
+priv fn pair(first: str, second: str, at: f64) -> red.FirstCut {
+    let e = red.action_tests.sample()
+    let a = red.Transcript { words: [red.Word { text: first.clone(), from: 28.0, to: 30.0 }] }
+    let b = red.Transcript { words: [red.Word { text: second.clone(), from: at, to: at + 1.0 }] }
+    try { red.assemble(9, [red.recording(e.media[1], a)?, red.recording(e.media[0], b)?]) } catch {
+        red.Refused { why } => { assert why == ""; red.FirstCut { expected_revision: 0, duration: 0.0 } }
+    }
+}
+
+test "a completed restart across files keeps both sources and gives the editor evidence" {
+    let plan = pair("Today I will show you how", "today I will show you how to cook", 0.1)
+    assert plan.restarts.len() == 1 && plan.actions.len() == 2
+    let r = plan.restarts[0]
+    assert r.media == 11 && r.repeated_media == 10 && r.to == 30.0
+    assert r.words == "Today I will show you how" && r.repeated_words.ends_with("to cook")
+    assert red.frames(r.repeated_at) == 3
+    let e = red.action_tests.sample()
+    let encoded = std.json.encode<Vec<red.AssemblyAction>>(plan.actions)
+    let actions = try { std.json.decode<Vec<red.Action>>(encoded)? } catch {
+        std.json.Bad { .. } => { assert false; return }
+    }
+    red.action_tests.done(mut e, actions)
+    assert e.length() == red.frames(plan.duration) && e.length() == 128 * red.FPS - 4
+    assert e.tracks[0].clips[0].media == 11 && e.tracks[0].clips[1].media == 10
+    assert e.tracks[0].clips[1].src_in == 0
+}
+
+test "across files keep short, standalone, divergent or distant repetitions" {
+    let first = "Today I will show you how"
+    assert pair("Today I will show", first, 0.0).restarts.is_empty()
+    assert pair(first, first, 0.0).restarts.is_empty()
+    assert pair(first, "Today I will show you where to start", 0.0).restarts.is_empty()
+    assert pair(first, "Today I will show you how to cook", 5.0).restarts.is_empty()
 }

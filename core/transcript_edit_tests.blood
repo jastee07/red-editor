@@ -1,0 +1,49 @@
+namespace red.transcript_edit_tests
+
+test "a passage across two uses of the same recording cuts the right words and captions, and undo restores both" {
+    provide { std.sys.MemFs } {
+        try {
+            red.open_project("/v", .Youtube)?
+            let p = red.change("/v", .You, "Repeat", { mut e =>
+                e = red.action_tests.sample()
+                try e.apply_all([.Place { media: 10, to: .Some(1.0) }, .Place { media: 10, to: .Some(1.0) }])
+            })?
+            assert (try red.cached_spoken("/v", p.edit)) is .Err(_)
+            red.save_transcript("/v", p.edit.media[0], red.Transcript { words: [
+                red.Word { text: "Red", from: 0.0, to: 0.5 },
+                red.Word { text: "car", from: 0.5, to: 1.0 },
+            ] })?
+            let ws = red.cached_spoken("/v", p.edit)?
+            assert red.passage(ws, 0, 4) == "Red car Red car"
+            let hits = red.word_matches(ws, "RED, car")
+            assert hits.len() == 2 && hits[0] == 0 && hits[1] == 2
+            assert red.word_matches(ws, "car red")[0] == 1
+            let before = red.change("/v", .Editor, "Caption", { mut e =>
+                match try e.caption(ws, 2, red.Style {}) {
+                    .Ok(_) => .Ok(())
+                    .Err(bad) => .Err(bad.clone())
+                }
+            })?
+            let a = red.CutWordsArgs { expected_revision: before.revision, first: 2, last: 3, quote: "car Red" }
+            let changed = red.cut_words("/v", .You, a)?
+            assert changed.edit.length() == 30 && changed.revision == before.revision + 1
+            let remaining = red.cached_spoken("/v", changed.edit)?
+            assert remaining.len() == 2 && red.passage(remaining, 0, 2) == "Red car"
+            let captions = changed.edit.tracks[4].clips
+            assert captions.len() == 2 && captions[0].text == "Red" && captions[1].text == "car"
+            assert captions[1].start == 15
+            assert (try red.cut_words("/v", .Editor, a)) is .Err(_)
+            let _ = red.travel("/v", true)?
+            let restored = red.load("/v")?
+            // Undo preserves the high-water mark for clip IDs allocated during a split.
+            assert restored.edit.next_id == changed.edit.next_id
+            assert restored.edit.tracks == before.edit.tracks && red.cached_spoken("/v", restored.edit)? == ws
+            a.expected_revision = restored.revision
+            a.quote = "wrong selection"
+            assert (try red.cut_words("/v", .You, a)) is .Err(_)
+            a.first = 0
+            assert (try red.cut_words("/v", .You, a)) is .Err(_)
+            assert red.load("/v")? == restored
+        } catch { red.Refused { why } => { assert why == "" } }
+    }
+}

@@ -5,6 +5,7 @@ A video editor for people who don't edit. You talk to an agent, it does the cutt
 - **Talk.** Say what you want: "Make a first cut from my footage", "Take out the pauses and add captions".
 - **Comment.** Stop the video where something is off and pin a comment there. It stays with that moment when the edit changes. Collect a few, then send them together.
 - **Draw.** Press Draw and mark the picture. The agent sees the frame with your marks on it.
+- **Edit by transcript.** Search the spoken words, select a passage and delete it from the video.
 - **Edit yourself, if you like.** Drag clips and their edges, split, delete. Every change can be undone, yours and the agent's.
 - **Motion graphics.** Counting numbers, name tags, charts, lists, titles, arrows. Ask for one, or add one from the Graphics tab. Save the ones you like and use them in every video.
 - **Layers.** Text, graphics, b-roll, main footage and music each have their own tracks.
@@ -66,22 +67,32 @@ Templates are files in `~/.red/graphics`. Copy one to another computer to use it
 - Files you add stay where they are. If you move one, Red cannot find it.
 - Speech is recognised on your computer.
 
+## Editing recordings
+
+Add your recordings and open **Footage**. Red checks one file at a time in the background. Video files get likely scene boundaries from FFmpeg. Recordings with audio get word timings from local whisper.cpp. If analysis is incomplete, run `red doctor`, then `red analyze FOLDER` to retry. Missing speech recognition does not prevent scene detection or manual editing.
+
+On an empty timeline, try asking Red:
+
+> Use the introduction, demo and wrap-up in that order. Make a first cut, keeping deliberate repetition. Show me where I restarted a sentence and save the draft as Opening A.
+
+The agent can call `plan_first_cut` with a single `media` ID or `{"media_ids":[8,5,12]}` in story order. Use videos with speech for this step. Red compares speech groups separated by half a second to four seconds. If the next group starts with all 4–30 words of the previous group, Red suggests keeping the later take. At a file boundary it requires at least six matching words, a longer continuation and at most four seconds of combined trailing and leading silence. It preserves standalone repetitions between files. The agent should review both quotes and source times before applying the proposed actions together in one `edit`. This method can miss paraphrases and flag intentional repetition.
+
+### Editing by transcript
+
+Open **Transcript** once there is speech on the timeline. Search for a phrase and use **Previous** or **Next** to find an occurrence. Click a word to seek and select it. Click another to extend the selection. **Delete passage** removes the time between the start of the first word and the end of the last, including pauses and overlays. Music tracks stay in place. **Undo** restores the passage. Red refuses a partial cut through a manually corrected caption when it cannot safely split the text.
+
+### Saved versions
+
+Ask Red to **save this cut as Opening A**, **list my saved cuts**, or **restore Opening A**. Each name is unique within a project. A saved cut stores the timeline, not copies of footage, transcripts or comments. Keep the original files in place. Restoring keeps later imports and can be undone. The MCP tools are `save_version`, `list_versions` and `restore_version`. Both save and restore need a name and the current `expected_revision` from `look`.
+
 ## Other agents
 
 `red mcp FOLDER` serves the same editing tools over MCP, so another agent can work on a project, even while the window is open. `red help` lists the other commands.
 
-### Trying a new cut
-
-On an empty timeline with a talking-head recording, try asking Red:
-
-> Make a first cut of this take. Show me where I restarted a sentence, keep deliberate repetition, and save the finished draft as Opening A.
-
-The agent can call `plan_first_cut` with a video media ID. It transcribes locally if needed and returns a preview without changing the timeline. Red compares adjacent speech groups separated by half a second to four seconds. When the next group repeats all 4–30 words of the previous group at its start, Red proposes keeping the later take. This can miss paraphrases and flag intentional repetition. The agent should review the source times and words before sending the actions in one `edit` with the returned revision and a summary.
-
-Ask Red to **save this cut as Opening A**, **list my saved cuts**, or **restore Opening A**. Each name is unique within a project. A saved cut stores the timeline, not copies of footage, transcripts or comments. Keep the original files in place. Restoring keeps later imports and can be undone. The MCP tools are `save_version`, `list_versions` and `restore_version`. Both save and restore need a name and the current `expected_revision` from `look`.
-
 ### Finding and checking cuts over MCP
 
+- `red add` and MCP `import_media` analyze synchronously. `red analyze FOLDER [ID]` and `analyze_media` report source scene times in seconds, word counts and warnings. Changing source size or modification time invalidates generated analysis. Supplied transcripts and older project transcripts remain authoritative.
+- Use `transcript` with `{"words":true}` and no media ID for numbered timeline words. Send `cut_words` the number from the revision header as `expected_revision`, one-based inclusive `first` and `last` numbers, and the exact `quote` joined with spaces. Refresh after each edit.
 - Call `transcript` with a media ID first. Then `find_moments` with `{"query":"first attempt"}` searches cached transcripts, including unused takes. Results are source seconds, up to 20 matches. Narrow by `media` to search one file. Matching ignores ASCII case and splits on ASCII punctuation.
 - Read the revision from `look` and send it as `expected_revision` with `edit`, `captions`, `tighten` and `undo`. On conflict, read the new timeline and reconsider the request. Older clients can omit this field, so their edits may still apply to a changed timeline.
 - Run `validate_edit` to check for gaps in visible video, empty text, short captions and estimated text placement issues. Times are frame ranges with an exclusive end. Pass `offset` in steps of 50 for more findings. Inspect warnings before changing anything. A title over black can be deliberate.
@@ -91,3 +102,5 @@ Ask Red to **save this cut as Opening A**, **list my saved cuts**, or **restore 
 `core/` holds the timeline, rendering and agent tools, and `app/` holds the window. Check changes with `blood check` and `blood test core`.
 
 For a headless test of agent tools and concurrent edits, run `blood build red.cli.main -o /tmp/red-cli` and `python3 tools/test_agent.py /tmp/red-cli`. The test uses FFmpeg to create a temporary silent clip.
+
+Run `python3 tools/test_recordings.py /tmp/red-cli` for a two-recording evaluation. It uses a local Whisper test double, real FFmpeg scene changes and an exported MP4 whose frame count is checked against the proposed edit.

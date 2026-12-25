@@ -1,0 +1,93 @@
+"""Exercise the recording workflow against the headless CLI with deterministic Whisper output."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+
+def evaluate(red, folder):
+    project = folder / "project"
+    env = dict(os.environ, PATH=str(folder) + os.pathsep + os.environ["PATH"],
+               RED_WHISPER_MODEL=str(folder / "fixture"), FIXTURE=str(folder))
+
+    def cli(verb, *args, request=None):
+        return subprocess.check_output([red, verb, project, *args], text=True,
+                                       input=request, env=env, timeout=30)
+
+    def call(tool, error=False, **params):
+        req = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+               "params": {"name": tool, "arguments": params}}
+        result = json.loads(cli("mcp", request=json.dumps(req) + "\n"))["result"]
+        assert result["isError"] == error, result
+        return result["content"][0]["text"]
+
+    def heard(words, start):
+        return [{"text": word, "offsets": {"from": start + 160 * i,
+                                           "to": start + 160 * i + 130}}
+                for i, word in enumerate(words.split())]
+
+    # No network, real model or speech needed. Require Red to prepare the WAV.
+    stub = folder / "whisper-cli"
+    stub.write_text("""#!/bin/sh
+set -eu
+while [ "$1" != "-of" ]; do shift; done
+test -s "$2.wav"
+cp "$FIXTURE/words.json" "$2.json"
+echo "$2" >> "$FIXTURE/calls"
+""")
+    stub.chmod(0o700)
+    cli("new")
+    ids = []
+    intro = "Today I will show you how"
+    for index, words in enumerate([heard("Welcome", 0) + heard(intro, 1000),
+                                   heard(intro + " to bake", 100)]):
+        path = folder / f"camera {index}.mp4"
+        subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i",
+                        "color=red:s=160x90:r=30:d=1[a];color=blue:s=160x90:r=30:d=1[b];[a][b]concat=n=2:v=1:a=0",
+                        "-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono", "-t", "2",
+                        "-c:v", "libx264", "-c:a", "aac", path], check=True)
+        (folder / "words.json").write_text(json.dumps({"transcription": words}))
+        ids.append(int(cli("add", path).split()[0]))
+        assert (folder / "calls").read_text().count("\n") == index + 1
+        assert (project / f".red/cache/scenes-{ids[-1]}.json").exists()
+        report = json.loads(call("analyze_media", media=ids[-1]))
+        assert report["scene_seconds"] == [0, 1] and not report["warnings"], report
+        assert report["words"] == len(words)
+
+    plan = json.loads(call("plan_first_cut", media_ids=ids))
+    assert len(plan["restarts"]) == 1 and plan["restarts"][0]["words"] == intro
+    assert [a["media"] for a in plan["actions"]] == ids
+    call("edit", actions=plan["actions"], summary="First cut",
+         expected_revision=plan["expected_revision"])
+    transcript = call("transcript", words=True)
+    revision = int(transcript.splitlines()[0].split()[1])
+    assert len(transcript.splitlines()) == 10 and transcript.count("Today") == 1, transcript
+    args = dict(first=2, last=3, expected_revision=revision)
+    call("cut_words", error=True, quote="Wrong words", **args)
+    call("cut_words", quote="Today I", **args)
+    call("cut_words", error=True, quote="Today I", **args)
+    edited = call("transcript", words=True)
+    assert "Today" not in edited and "Welcome" in edited and "bake" in edited, edited
+    report = json.loads(call("validate_edit"))
+    assert not report["findings"], report
+    call("undo", expected_revision=report["revision"])
+    assert call("transcript", words=True).splitlines()[1:] == transcript.splitlines()[1:]
+    assert (folder / "calls").read_text().count("\n") == 2
+    output = folder / "draft.mp4"
+    cli("export", output)
+    frames = subprocess.check_output(["ffprobe", "-v", "error", "-select_streams", "v:0",
+                                      "-count_frames", "-show_entries", "stream=nb_read_frames",
+                                      "-of", "csv=p=0", output], text=True)
+    assert int(frames.strip()) == round(plan["duration"] * 30), frames
+    info = path.stat()
+    os.utime(path, ns=(info.st_atime_ns, info.st_mtime_ns + 2_000_000_000))
+    cli("analyze", str(ids[-1]))
+    assert (folder / "calls").read_text().count("\n") == 3
+    print("Passed import, scene boundaries, cache reuse, multi-take edit, quote guards, undo, exported frame count and invalidation.")
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory() as temp:
+        evaluate(sys.argv[1], Path(temp))

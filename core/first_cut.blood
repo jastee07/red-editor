@@ -1,4 +1,4 @@
-/// A conservative assembly for one talking-head recording. Only suggest dropping
+/// A conservative assembly for ordered talking-head recordings. Only suggest dropping
 /// speech if the next breath group repeats the entire earlier group.
 namespace red
 
@@ -11,6 +11,9 @@ priv struct Take {
 
 @derive(std.Json)
 pub struct Restart {
+    pub media: u64
+    pub repeated_media: u64
+    pub repeated_words: str
     pub from: f64
     pub to: f64
     pub repeated_at: f64
@@ -32,22 +35,55 @@ pub struct FirstCut {
     pub actions: Vec<AssemblyAction> = []
 }
 
-priv fn repeats(a: Take, b: Take) -> bool {
+@derive(std.Json) @std.Json(deny_unknown_fields)
+pub struct PlanArgs {
+    pub media: Option<u64> = .None
+    pub media_ids: Option<Vec<u64>> = .None
+}
+
+/// Check the whole request before incurring any transcription cost.
+pub fn plan_sources(p: Project, a: PlanArgs) -> Vec<Media> fails { Refused } {
+    if p.edit.length() != 0 { fail Refused { why: "Start a first cut on an empty timeline." } }
+    let ids: Vec<u64> = if a.media is .Some(id) {
+        if a.media_ids is .Some(_) { fail Refused { why: "Give media or media_ids, not both." } }
+        [id]
+    } else { a.media_ids.clone() ?? [] }
+    if ids.is_empty() { fail Refused { why: "Give a video id or an ordered list of video ids." } }
+    let files: Vec<Media> = []
+    let seen: Set<u64> = Set.new<u64>()
+    for id in ids {
+        if !seen.insert(id) { fail Refused { why: "Video ${id} occurs twice. Use each recording once." } }
+        let .Some(i) = p.edit.find_media(id) else { fail Refused { why: "There is no file ${id}. Check look." } }
+        let m = p.edit.media[i]
+        if m.kind != .Video || m.frames <= 0 { fail Refused { why: "File ${id} must be a video with a known duration." } }
+        files.push(m.clone())
+    }
+    files
+}
+
+pub struct Recording {
+    id: u64
+    length: i64
+    takes: Vec<Take>
+}
+
+priv fn repeats(a: Take, b: Take, gap: i64, across: bool) -> bool {
     let n = a.terms.len()
-    if n < 4 || n > 30 || n > b.terms.len() || b.start - a.end > 4 * FPS { return false }
+    if n < 4 || n > 30 || n > b.terms.len() || gap > 4 * FPS { return false }
+    // Between files the context may have changed. Require a longer match and
+    // a continuation, so identical standalone lines stay in the assembly.
+    if across && (n < 6 || n == b.terms.len()) { return false }
     for i in 0..n { if a.terms[i] != b.terms[i] { return false } }
     true
 }
 
-pub fn plan_first_cut(p: Project, m: Media, t: Transcript) -> FirstCut fails { Refused } {
-    if p.edit.length() != 0 { fail Refused { why: "Start a first cut on an empty timeline." } }
-    if m.kind != .Video || m.frames <= 0 { fail Refused { why: "Choose a video with a known duration." } }
+pub fn recording(m: Media, t: Transcript) -> Recording fails { Refused } {
     let takes: Vec<Take> = []
     for w in t.words {
         let start = frames(w.from)
         let end = frames(w.to)
         let n = takes.len()
-        if start < 0 || end < start || end > m.frames || (n > 0 && start < takes[n - 1].start) {
+        if w.from < 0.0 || w.to < w.from || end < start || end > m.frames || (n > 0 && start < takes[n - 1].start) {
             fail Refused { why: "Check the transcript timings before making a first cut." }
         }
         if n == 0 || start - takes[n - 1].end >= FPS / 2 {
@@ -59,25 +95,44 @@ pub fn plan_first_cut(p: Project, m: Media, t: Transcript) -> FirstCut fails { R
         takes[i].text.push(w.text)
         for term in search_terms(w.text) { takes[i].terms.push(term.clone()) }
     }
-    if takes.is_empty() { fail Refused { why: "There is no speech to plan from." } }
-    let plan = FirstCut { expected_revision: p.revision, duration: seconds(m.frames) }
-    let cursor: i64 = 0
-    let removed: i64 = 0
-    for i in 1..takes.len() {
-        let a = takes[i - 1]
-        let b = takes[i]
-        if !repeats(a, b) { continue }
-        // Leave four frames before the next take and preserve any opening footage.
-        let left = std.num.max<i64>(0, a.start - 4)
-        let right = b.start - 4
-        if left > cursor {
-            plan.actions.push(.Place { media: m.id, from: seconds(cursor), to: seconds(left) })
+    if takes.is_empty() { fail Refused { why: "There is no speech to plan from in video ${m.id}." } }
+    Recording { id: m.id, length: m.frames, takes: move takes }
+}
+
+pub fn assemble(revision: u64, recordings: Vec<Recording>) -> FirstCut {
+    let plan = FirstCut { expected_revision: revision, duration: 0.0 }
+    let duration: i64 = 0
+    for i in 0..recordings.len() {
+        let r = recordings[i]
+        duration += r.length
+        let cursor: i64 = 0
+        for j in 0..r.takes.len() {
+            let a = r.takes[j]
+            let across = j + 1 == r.takes.len()
+            if across && i + 1 == recordings.len() { break }
+            let next = if across { i + 1 } else { i }
+            let k: u64 = if across { 0 } else { j + 1 }
+            let b = recordings[next].takes[k]
+            let gap = if across { r.length - a.end + b.start } else { b.start - a.end }
+            if !repeats(a, b, gap, across) { continue }
+            // Keep four frames before each take. A boundary cut only trims
+            // the earlier recording, preserving the next file's opening.
+            let left = std.num.max<i64>(0, a.start - 4)
+            let right = if across { r.length } else { b.start - 4 }
+            if left > cursor {
+                plan.actions.push(.Place { media: r.id, from: seconds(cursor), to: seconds(left) })
+            }
+            plan.restarts.push(Restart {
+                media: r.id, from: seconds(left), to: seconds(right), words: a.text.clone()
+                repeated_media: recordings[next].id, repeated_at: seconds(b.start), repeated_words: b.text.clone()
+            })
+            duration -= right - left
+            cursor = right
         }
-        plan.restarts.push(Restart { from: seconds(left), to: seconds(right), repeated_at: seconds(b.start), words: a.text.clone() })
-        removed += right - left
-        cursor = right
+        if cursor < r.length {
+            plan.actions.push(.Place { media: r.id, from: seconds(cursor), to: seconds(r.length) })
+        }
     }
-    plan.actions.push(.Place { media: m.id, from: seconds(cursor), to: seconds(m.frames) })
-    plan.duration = seconds(m.frames - removed)
+    plan.duration = seconds(duration)
     plan
 }

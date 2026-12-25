@@ -1,0 +1,97 @@
+/// A page of clickable words in playback order. Positions are zero-based internally.
+namespace red
+
+pub const WORD_PAGE: u64 = 36
+
+pub struct WordPanel {
+    revision: u64 = 0
+    ws: Vec<Spoken> = []
+    problem: str = ""
+    query: str = ""
+    hits: Vec<u64> = []
+    hit: u64 = 0
+    page: u64 = 0
+    first: u64 = 0
+    end: u64 = 0
+    choosing_end: bool = false
+}
+
+pub fn WordPanel.clear_selection(mut panel: WordPanel) {
+    panel.first = 0
+    panel.end = 0
+    panel.choosing_end = false
+}
+
+pub fn WordPanel.pick(mut panel: WordPanel, i: u64) {
+    if panel.choosing_end {
+        panel.end = std.num.max<u64>(panel.first, i) + 1
+        panel.first = std.num.min<u64>(panel.first, i)
+        panel.choosing_end = false
+    } else {
+        panel.first = i
+        panel.end = i + 1
+        panel.choosing_end = true
+    }
+}
+
+pub fn WordPanel.search(mut panel: WordPanel) {
+    panel.hits = word_matches(panel.ws, panel.query)
+    panel.hit = 0
+    if !panel.hits.is_empty() { panel.page = panel.hits[0] / WORD_PAGE * WORD_PAGE }
+}
+
+pub fn WordPanel.next_hit(mut panel: WordPanel, back: bool) {
+    let n = panel.hits.len()
+    if n == 0 { return }
+    panel.hit = (panel.hit + (if back { n - 1 } else { 1 })) % n
+    panel.page = panel.hits[panel.hit] / WORD_PAGE * WORD_PAGE
+}
+
+pub fn Model.reload_words(mut s: Model) needs { std.sys.Fs } {
+    if s.tab != 3 { return }
+    let ws = try { cached_spoken(s.root, s.project.edit)? } catch {
+        Refused { why } => {
+            s.transcript = WordPanel { problem: why.clone(), query: s.transcript.query.clone() }
+            return
+        }
+    }
+    // Analysis also finishes for unused footage. Keep the person's selection when
+    // neither the edit nor the audible words have changed.
+    if s.transcript.problem.is_empty() && s.transcript.revision == s.project.revision && ws == s.transcript.ws { return }
+    let near = ws.find_index({ w => w.to > s.at }) ?? (std.num.max<u64>(ws.len(), 1) - 1)
+    s.transcript = WordPanel { revision: s.project.revision, ws: move ws, query: s.transcript.query.clone(), page: near / WORD_PAGE * WORD_PAGE }
+    s.transcript.search()
+}
+
+pub fn Model.remove_words(mut s: Model) needs { std.sys.Fs } {
+    let p = s.transcript
+    if p.end <= p.first || p.end > p.ws.len() { return }
+    let at = p.ws[p.first].from
+    let a = CutWordsArgs { expected_revision: s.project.revision, first: p.first + 1, last: p.end, quote: passage(p.ws, p.first, p.end) }
+    s.playing = false
+    s.starting = false
+    try {
+        let changed = cut_words(s.root, .You, a)?
+        s.at = at
+        s.take(move changed)
+        s.notice = "Passage removed. Undo brings it back."
+    } catch { Refused { why } => { s.notice = why.clone(); s.reload_words() } }
+}
+
+test "transcript results wrap between pages and reverse selections include both ends" {
+    let p = WordPanel { query: "demo" }
+    for i in 0..40i64 {
+        p.ws.push(Spoken { text: if i == 1 || i == 38 { "Demo!" } else { "other" }, from: i * 10, to: i * 10 + 5 })
+    }
+    p.search()
+    assert p.hits.len() == 2 && p.page == 0
+    p.next_hit(true)
+    assert p.page == WORD_PAGE && p.hits[p.hit] == 38
+    p.pick(38)
+    p.next_hit(false)
+    assert p.page == 0
+    p.pick(1)
+    assert p.first == 1 && p.end == 39 && !p.choosing_end
+    p.clear_selection()
+    assert p.first == p.end
+}

@@ -17,8 +17,33 @@ pub fn read_transcript(root: str, media: u64) -> Transcript needs { std.sys.Fs }
     read_file<Transcript>(words_file(root, media))?
 }
 
+/// Generated words belong to this source revision. Imported transcripts and
+/// pre-existing project words remain authoritative until explicitly replaced.
+priv fn generated_file(root: str, m: Media) -> str needs { std.sys.Fs } fails { Refused } {
+    let path = media_path(root, m)
+    let info = try { std.sys.Fs.stat(path)? } catch { e => fail trouble("Could not inspect footage", e) }
+    std.path.join(std.path.join(red_dir(root), "words"), "${m.id}-${name_of(m.path)}-${info.len}-${info.modified.ns}.json")
+}
+
+pub fn current_transcript(root: str, m: Media) -> bool needs { std.sys.Fs } {
+    if has_transcript(root, m.id) { return true }
+    try { there(generated_file(root, m)?) } catch { _ => false }
+}
+
+pub fn cached_words(root: str, m: Media) -> Transcript needs { std.sys.Fs } fails { Refused } {
+    if has_transcript(root, m.id) { return read_transcript(root, m.id)? }
+    read_file<Transcript>(generated_file(root, m)?)?
+}
+
 /// Saves a transcript made elsewhere. Words must be in order and have a length.
 pub fn save_transcript(root: str, m: Media, move t: Transcript) needs { std.sys.Fs } fails { Refused } {
+    let turn = take_turn(root)?
+    defer std.sys.Fs.close_quiet(move turn)
+    validate_words(m, t)?
+    write_file(words_file(root, m.id), std.json.encode<Transcript>(t))?
+}
+
+priv fn validate_words(m: Media, t: Transcript) fails { Refused } {
     let last = 0.0
     if t.words.is_empty() { fail Refused { why: "The transcript has no words." } }
     for w in t.words {
@@ -26,7 +51,6 @@ pub fn save_transcript(root: str, m: Media, move t: Transcript) needs { std.sys.
         last = w.from
     }
     if frames(last) > m.frames { fail Refused { why: "The transcript is longer than \"${m.name}\". Times are in seconds." } }
-    write_file(words_file(root, m.id), std.json.encode<Transcript>(t))?
 }
 
 @derive(std.Json)
@@ -51,6 +75,8 @@ pub fn whisper_model() -> Option<str> needs { std.sys.Env, std.sys.Fs } {
 /// Listens to file `m` with whisper.cpp on this computer, one word at a time, and keeps the result.
 pub fn transcribe(root: str, m: Media) -> Transcript needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Refused } {
     if has_transcript(root, m.id) { return read_transcript(root, m.id)? }
+    let target = generated_file(root, m)?
+    if there(target) { return read_file<Transcript>(target)? }
     if !m.sound { fail Refused { why: "\"${m.name}\" has no sound." } }
     if std.sys.which("whisper-cli", .AllowScripts) is .None {
         fail Refused { why: "Red cannot listen to speech yet: `whisper-cli` is not installed. `red doctor` says how to add it." }
@@ -59,6 +85,9 @@ pub fn transcribe(root: str, m: Media) -> Transcript needs { std.sys.Env, std.sy
         fail Refused { why: "Red cannot listen to speech yet: there is no speech model in ~/.red/models. `red doctor` says how to get one." }
     }
     let dir = cache_dir(root)
+    let job = file_lock(std.path.join(dir, "speech-${m.id}.lock"))?
+    defer std.sys.Fs.close_quiet(move job)
+    if current_transcript(root, m) { return cached_words(root, m)? }
     let base = "listen-${m.id}"
     defer clear(dir, base)
     let _ = run_tool(ffmpeg(root, ["-i", media_path(root, m), "-map", "0:a:0", "-ar", "16000", "-ac", "1", "${base}.wav"]), 1_000_000)?
@@ -68,7 +97,12 @@ pub fn transcribe(root: str, m: Media) -> Transcript needs { std.sys.Env, std.sy
     cmd.args = ["-m", model, "-l", "auto", "-ml", "1", "-sow", "-oj", "-of", base.clone(), "-f", "${base}.wav"]
     let _ = run_tool(cmd, 64_000_000)?
     let heard = parse_whisper(read_file<WhisperOut>(std.path.join(dir, "${base}.json"))?)
-    save_transcript(root, m, heard.clone())?
+    let turn = take_turn(root)?
+    defer std.sys.Fs.close_quiet(move turn)
+    if has_transcript(root, m.id) { return read_transcript(root, m.id)? }
+    if generated_file(root, m)? != target { fail Refused { why: "The recording changed while listening. Try again." } }
+    if !heard.words.is_empty() { validate_words(m, heard)? }
+    write_file(target, std.json.encode<Transcript>(heard))?
     heard
 }
 

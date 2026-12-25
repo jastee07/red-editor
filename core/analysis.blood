@@ -1,0 +1,27 @@
+/// Independent results let a silent video or a missing speech model still yield scene markers.
+namespace red
+
+@derive(std.Json)
+pub struct Analysis {
+    pub media: u64
+    pub words: u64 = 0
+    pub scene_seconds: Vec<f64> = []
+    pub warnings: Vec<str> = []
+}
+
+pub fn analyze(root: str, m: Media) -> Analysis needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    let report = Analysis { media: m.id }
+    if m.sound || current_transcript(root, m) {
+        match try transcribe(root, m) {
+            .Ok(t) => report.words = t.words.len()
+            .Err(bad) => report.warnings.push(bad.why.clone())
+        }
+    }
+    if m.kind == .Video {
+        match try scenes(root, m) {
+            .Ok(starts) => { for at in starts { report.scene_seconds.push(seconds(at)) } }
+            .Err(bad) => report.warnings.push(bad.why.clone())
+        }
+    }
+    report
+}

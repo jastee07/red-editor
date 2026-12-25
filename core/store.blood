@@ -108,7 +108,12 @@ pub fn load(root: str) -> Project needs { std.sys.Fs } fails { Refused } {
 /// Waits until no other program is changing the project or the talk. Closing the file gives the
 /// turn to the next one.
 pub fn take_turn(root: str) -> std.os.Fd needs { std.sys.Fs } fails { Refused } {
-    let fd = try { std.sys.Fs.open(std.path.join(red_dir(root), "lock"), .ReadWriteCreateNoFollow)? } catch {
+    file_lock(std.path.join(red_dir(root), "lock"))?
+}
+
+/// Slow media jobs use their own per-source locks so unrelated edits can proceed.
+pub fn file_lock(path: str) -> std.os.Fd needs { std.sys.Fs } fails { Refused } {
+    let fd = try { std.sys.Fs.open(path, .ReadWriteCreateNoFollow)? } catch {
         e => fail trouble("Could not lock the project", e)
     }
     let problem: Option<Refused> = try { std.sys.Fs.lock(fd, .Exclusive)?; .None } catch {

@@ -10,7 +10,9 @@ pub const GUIDE: str = """
     - Start with `look`. It lists the files, every clip with its id and times, and the comments waiting for you.
     - When asked to keep a cut, use `save_version` with a name and expected_revision. Use `list_versions` to find it. Only `restore_version` when asked, using the current expected_revision.
     - Pass the latest revision as expected_revision to `edit`, `captions`, `tighten` and `undo`. Refresh with `look` after a conflict or when unsure. Reconsider the change before retrying.
-    - For a first cut of one talking-head video on an empty timeline, use `plan_first_cut`. Inspect each restart in context. Keep intentional repetition. Pass the reviewed actions, expected_revision and a summary to `edit` together.
+    - For a first cut on an empty timeline, use `plan_first_cut` with one talking-head video or media_ids in story order. Compare words and repeated_words in context at both source times. Keep intentional repetition. Pass the reviewed actions, expected_revision and a summary to `edit` together.
+    - Use `analyze_media` to find scene starts in source seconds. Inspect candidates with `filmstrip` using the media id.
+    - For text edits, call `transcript` with words true and no media. Give `cut_words` the timeline revision, inclusive word numbers and exact selected words. It cuts the entire time range across non-music tracks.
     - Use `find_moments` to locate a quote in transcribed files, even in unused takes.
     - Look before you cut: `filmstrip` for a file or a stretch of the video, `see` for one frame, `transcript` for what is said. Judge from what you saw and heard, not from file names.
     - A comment with a drawing marks a spot on the picture. Call `see` with that comment's id: the drawing is painted on in red.
@@ -113,8 +115,10 @@ pub fn tool_list() -> Vec<(str, str, str)> {
         ("save_version", "Save a named cut without changing history. Existing names cannot be overwritten.", revision_schema(r#""name":{"type":"string"}"#, r#""name","expected_revision""#)),
         ("list_versions", "List saved cuts with source revisions and durations.", schema("", "")),
         ("restore_version", "Restore a saved cut as one undoable edit. Keeps files imported since.", revision_schema(r#""name":{"type":"string"}"#, r#""name","expected_revision""#)),
-        ("plan_first_cut", "Preview one video on an empty timeline. Transcribes locally if needed. Returns proposed place actions, duration and possible restarts in source seconds. Review before applying. No timeline changes.", schema(r#""media":{"type":"integer"}"#, r#""media""#)),
+        ("plan_first_cut", "Preview talking-head videos on an empty timeline. Give exactly one of media or media_ids. Transcribes locally as needed. Returns proposed place actions, duration and possible restarts with both source ids, quotes and times in seconds. Review before applying. No timeline changes.", schema(r#""media":{"type":"integer"},"media_ids":{"type":"array","items":{"type":"integer"},"minItems":1,"uniqueItems":true,"description":"Recordings in story order."}"#, "")),
         ("find_moments", "Find a whole word or phrase in cached source transcripts, including unused footage. Optional media id. Returns up to 20 matches in source seconds. Use transcript on missing files first.", schema(r#""query":{"type":"string"},"media":{"type":"integer"}"#, r#""query""#)),
+        ("analyze_media", "Analyze one file locally or reuse its cache. Returns word count, likely scene starts in source seconds and any warnings.", schema(r#""media":{"type":"integer"}"#, r#""media""#)),
+        ("cut_words", "Ripple delete across non-music tracks from first through last timeline word, inclusive, as one undo step. Use transcript with words true and no media. Join selected words with single spaces for quote.", revision_schema(r#""first":{"type":"integer","minimum":1},"last":{"type":"integer","minimum":1},"quote":{"type":"string"}"#, r#""expected_revision","first","last","quote""#)),
         ("transcript", "What is said, as phrases with start and end times. With `media`, times are in that file and every word can be asked for; without, times are in the video.", schema(r#""media":{"type":"integer"},"words":{"type":"boolean","description":"Give each word its own time, for exact cuts"}"#, "")),
         ("save_transcript", "Store a transcript of a file that was made with another service, with a time for each word in seconds of the file.", schema(r#""media":{"type":"integer"},"words":{"type":"array","items":{"type":"object","required":["text","from","to"],"properties":{"text":{"type":"string"},"from":{"type":"number"},"to":{"type":"number"}}}}"#, r#""media","words""#)),
         ("edit", "Change the video. All the actions happen, or none do. One call is one undo step.", revision_schema("\"summary\":{\"type\":\"string\",\"description\":\"What changed, in the person's words, under 60 characters\"},\"actions\":${actions}", r#""summary","actions""#)),
@@ -147,9 +151,6 @@ pub enum Reply { Text { text: str }, Picture { text: str, jpeg: Vec<u8> } }
 priv struct NoArgs {}
 
 @derive(std.Json) @std.Json(deny_unknown_fields)
-priv struct PlanArgs { media: u64 }
-
-@derive(std.Json) @std.Json(deny_unknown_fields)
 priv struct ValidateArgs { offset: u64 = 0 }
 
 @derive(std.Json) @std.Json(deny_unknown_fields)
@@ -157,6 +158,9 @@ priv struct SeeArgs { at: Option<f64> = .None, comment: Option<u64> = .None }
 
 @derive(std.Json) @std.Json(deny_unknown_fields)
 priv struct StripArgs { media: Option<u64> = .None, from: Option<f64> = .None, to: Option<f64> = .None, count: i64 = 9 }
+
+@derive(std.Json) @std.Json(deny_unknown_fields)
+priv struct AnalysisArgs { media: u64 }
 
 @derive(std.Json) @std.Json(deny_unknown_fields)
 priv struct TranscriptArgs { media: Option<u64> = .None, words: bool = false }
@@ -224,16 +228,25 @@ pub fn call_tool(root: str, name: str, args: str) -> Reply
         "plan_first_cut" => {
             let a = read_args<PlanArgs>(args)?
             let p = load(root)?
-            let m = media_named(p.edit, a.media)?
-            if p.edit.length() != 0 || m.kind != .Video {
-                fail Refused { why: "Choose one video on an empty timeline." }
-            }
-            .Text(std.json.encode<FirstCut>(plan_first_cut(p, m, transcribe(root, m)?)?))
+            let files = plan_sources(p, a)?
+            let recordings: Vec<Recording> = []
+            for m in files { recordings.push(recording(m, transcribe(root, m)?)?) }
+            .Text(std.json.encode<FirstCut>(assemble(p.revision, recordings)))
         }
         "find_moments" => .Text(find_moments(root, read_args<SearchArgs>(args)?)?)
+        "analyze_media" => {
+            let a = read_args<AnalysisArgs>(args)?
+            let m = media_named(load(root)?.edit, a.media)?
+            .Text(std.json.encode<Analysis>(analyze(root, m)))
+        }
+        "cut_words" => {
+            let p = cut_words(root, .Editor, read_args<CutWordsArgs>(args)?)?
+            .Text("Removed the passage. Revision ${p.revision}. Read transcript again before the next cut.")
+        }
         "transcript" => {
             let a = read_args<TranscriptArgs>(args)?
-            let e = load(root)?.edit
+            let p = load(root)?
+            let e = p.edit
             let words = if a.media is .Some(id) {
                 let m = media_named(e, id)?
                 let out: Vec<Spoken> = []
@@ -242,8 +255,12 @@ pub fn call_tool(root: str, name: str, args: str) -> Reply
             } else { spoken(e, transcripts(root, e)?) }
             if words.is_empty() { return .Text("Nothing is said.") }
             if !a.words { return .Text(phrases(words)) }
-            let out = ""
-            for w in words { out.push("${decimal(seconds(w.from), 2)}-${decimal(seconds(w.to), 2)} ${w.text}\n") }
+            let out = if a.media is .None { "Revision ${p.revision}\n" } else { "" }
+            for i in 0..words.len() {
+                let w = words[i]
+                if a.media is .None { out.push("${i + 1} ") }
+                out.push("${decimal(seconds(w.from), 2)}-${decimal(seconds(w.to), 2)} ${w.text}\n")
+            }
             .Text(out)
         }
         "save_transcript" => {
@@ -303,7 +320,8 @@ pub fn call_tool(root: str, name: str, args: str) -> Reply
             let a = read_args<ImportArgs>(args)?
             if !a.path.starts_with("/") { fail Refused { why: "Give the full path of the file, starting with /." } }
             let id = import_file(root, .Editor, a.path)?
-            .Text(media_line(media_named(load(root)?.edit, id)?))
+            let m = media_named(load(root)?.edit, id)?
+            .Text("${media_line(m)}\n${std.json.encode<Analysis>(analyze(root, m))}")
         }
         "undo" => {
             let a = read_args<UndoArgs>(args)?
@@ -386,7 +404,7 @@ pub fn overview(root: str) -> str needs { std.sys.Fs } fails { Refused } {
     let p = load(root)?
     let out = "Revision ${p.revision}\nFiles\n"
     if p.edit.media.is_empty() { out.push("  none yet. The person can drop files into ${footage_dir(root)}\n") }
-    for m in p.edit.media { out.push("  ${media_line(m)}${if has_transcript(root, m.id) { ", transcribed" } else { "" }}\n") }
+    for m in p.edit.media { out.push("  ${media_line(m)}${if current_transcript(root, m) { ", transcribed" } else { "" }}${if has_scenes(root, m) { ", scenes indexed" } else { "" }}\n") }
     out.push(timeline(p.edit))
     let open = ""
     for n in load_talk(root)?.notes {

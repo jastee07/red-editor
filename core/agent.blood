@@ -69,6 +69,8 @@ pub fn agent_said(line: str) -> Option<Said> {
             "mcp__red__look" => "Reading the timeline"
             "mcp__red__see" | "mcp__red__filmstrip" => "Watching the video"
             "mcp__red__transcript" => "Listening to what is said"
+            "mcp__red__analyze_media" => "Finding speech and scene changes"
+            "mcp__red__cut_words" => "Removing the selected passage"
             "mcp__red__find_moments" => "Finding matching words"
             "mcp__red__plan_first_cut" => "Looking for repeated takes"
             "mcp__red__save_version" => "Saving this cut"
