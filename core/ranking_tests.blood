@@ -1,0 +1,29 @@
+namespace red.ranking_tests
+
+priv fn sample(text: str) -> red.Passage {
+    red.Passage { media: 7, start: 60, end: 210, text: text.clone() }
+}
+
+test "topic overlap counts distinct whole words, ignoring common English words" {
+    let p = sample("How do you bake bread? Bread takes time.")
+    let result = red.rank_take(p, "how do you BAKE bread, bread and tea", true)
+    assert result.matches == 2 && result.reason.contains("bake, bread")
+    assert red.rank_take(p, "how do you", false).matches == 0
+    assert red.rank_take(p, "breadfruit", true).matches == 0
+    assert red.rank_take(p, "", true).matches == 0
+}
+
+test "hook and explanation select different takes with the same topic" {
+    let lead = sample("Why does bread rise?")
+    let detail = sample("Bread rises because yeast releases gas.")
+    assert red.rank_take(lead, "bread", true).score > red.rank_take(detail, "bread", true).score
+    assert red.rank_take(detail, "bread", false).score > red.rank_take(lead, "bread", false).score
+}
+
+test "a clean sentence outranks a restart, fillers and fragments" {
+    let best = red.rank_take(sample("We baked fresh bread."), "bread", false)
+    for line in ["We baked fresh bread", "Um, we baked fresh bread.", "Bread, let me start over.", "We we baked fresh bread."] {
+        assert red.rank_take(sample(line), "bread", false).score < best.score
+    }
+    assert red.rank_take(sample("..."), "bread", false).matches == 0
+}

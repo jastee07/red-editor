@@ -1,0 +1,44 @@
+namespace red.passages_tests
+
+priv fn split_words(words: Vec<red.Word>) -> Vec<red.Passage> {
+    let m = red.action_tests.sample().media[0].clone()
+    try { red.passages(m, red.Transcript { words: words.clone() })? } catch {
+        red.Refused { why } => { assert why == ""; [] }
+    }
+}
+
+test "preserve repeated sentences, sharing the short silence between them" {
+    let parts = split_words([
+        red.Word { text: "Try again", from: 0.0, to: 1.0 },
+        red.Word { text: "!", from: 1.0, to: 1.0 },
+        red.Word { text: "Try again!", from: 1.1, to: 2.0 },
+        red.Word { text: "Final thought", from: 99.0, to: 100.0 },
+    ])
+    assert parts.len() == 3
+    assert parts[0].media == 10 && parts[0].text == "Try again!" && parts[1].text == parts[0].text
+    assert parts[0].start == 0 && parts[0].end == 31 && parts[1].start == 31
+    assert parts[1].end == 64 && parts[2].start == 2966 && parts[2].end == 3000
+}
+
+test "only cut at a gap or a sentence ending clear of overlapping speech" {
+    let parts = split_words([
+        red.Word { text: "Dr.", from: 0.2, to: 0.5 },
+        red.Word { text: "Singh explains,", from: 0.6, to: 1.0 },
+        red.Word { text: "with a long demonstration.", from: 1.4, to: 25.0 },
+        red.Word { text: "Watch this", from: 24.9, to: 26.0 },
+        red.Word { text: "Final result", from: 27.0, to: 28.0 },
+    ])
+    assert parts.len() == 2 && parts[0].text == "Dr. Singh explains, with a long demonstration. Watch this"
+    assert parts[0].start == 2 && parts[0].end == 784
+    assert parts[1].start == 806 && parts[1].end == 844
+}
+
+test "ignore empty text and reject bad source times" {
+    assert split_words([red.Word { text: " ", from: 0.0, to: 1.0 }]).is_empty()
+    let m = red.action_tests.sample().media[0].clone()
+    let a = red.Word { text: "one", from: 2.0, to: 3.0 }
+    let b = red.Word { text: "two", from: 1.0, to: 2.0 }
+    let c = red.Word { text: "three", from: 99.0, to: 101.0 }
+    assert (try red.passages(m, red.Transcript { words: [a, b] })) is .Err(_)
+    assert (try red.passages(m, red.Transcript { words: [c] })) is .Err(_)
+}

@@ -1,0 +1,118 @@
+/// The agent translates intent into ordered beats. Red grounds each one in
+/// source speech and returns a preview, never a write to the project.
+namespace red
+
+@derive(std.Json) @std.Json(deny_unknown_fields)
+pub struct Beat {
+    pub purpose: str
+    pub keywords: str
+    pub seconds: f64
+    pub pick: u64 = 1
+}
+
+@derive(std.Json) @std.Json(deny_unknown_fields)
+pub struct StoryArgs {
+    pub media_ids: Vec<u64>
+    pub brief: str
+    pub sections: Vec<Beat>
+}
+
+@derive(std.Json)
+pub struct Choice {
+    pub media: u64
+    pub from: f64
+    pub to: f64
+    pub quote: str
+    pub reason: str
+}
+
+@derive(std.Json)
+pub struct StorySection {
+    pub request: Beat
+    pub timeline_start: f64
+    pub duration: f64 = 0.0
+    pub choices: Vec<Choice> = []
+}
+
+@derive(std.Json)
+pub struct Story {
+    pub brief: str
+    pub expected_revision: u64
+    pub target_seconds: f64 = 0.0
+    pub duration: f64 = 0.0
+    pub outline: Vec<StorySection> = []
+    pub warnings: Vec<str> = []
+    pub actions: Vec<AssemblyAction> = []
+    pub checks: Option<EditReport> = .None
+}
+
+priv struct Rated { index: u64, score: i64, reason: str }
+
+pub fn story_sources(p: Project, a: StoryArgs) -> Vec<Media> fails { Refused } {
+    if a.brief.trim().is_empty() || a.sections.is_empty() || a.sections.len() > 32 {
+        fail Refused { why: "Give a brief and 1 to 32 ordered sections." }
+    }
+    for b in a.sections {
+        if b.purpose.trim().is_empty() || search_terms(b.keywords).is_empty() || !std.f64.is_finite(b.seconds) || b.seconds <= 0.0 || b.seconds > 3600.0 || b.pick < 1 || b.pick > 3 {
+            fail Refused { why: "Each section needs a purpose, source keywords, a positive duration up to 3600 seconds and a pick from 1 to 3." }
+        }
+    }
+    plan_sources(p, PlanArgs { media_ids: .Some(a.media_ids.clone()) })?
+}
+
+priv fn phrase_key(p: Passage) -> str { std.text.join(search_terms(p.text), " ") }
+
+pub fn story_preview(project: Project, a: StoryArgs, pool: Vec<Passage>) -> Story fails { Refused } {
+    let story = Story { brief: a.brief.clone(), expected_revision: project.revision }
+    let used = Set.new<str>()
+    let total: i64 = 0
+    let batch: Vec<Action> = []
+    for n in 0..a.sections.len() {
+        let b = a.sections[n]
+        story.target_seconds += b.seconds
+        let section = StorySection { request: b.clone(), timeline_start: seconds(total) }
+        let ranked: Vec<Rated> = []
+        for i in 0..pool.len() {
+            let p = pool[i]
+            let rating = rank_take(p, b.keywords, n == 0)
+            if rating.matches == 0 || used.contains(phrase_key(p)) { continue }
+            // Prefer relevance over duration. Do not slice the end off a thought.
+            let context = rank_take(p, a.brief, false)
+            let bonus = std.num.min<u64>(context.matches, 3).to_i64()
+            let delta = std.f64.abs(seconds(p.end - p.start) - b.seconds) / b.seconds
+            let loss = std.f64.round(std.f64.min(delta, 1.0) * 5.0).to_i64()
+            ranked.push(Rated { index: i, score: rating.score + bonus - loss, reason: rating.reason.clone() })
+        }
+        ranked.sort_by({ x, y => if x.score == y.score { x.index.cmp(y.index) } else { y.score.cmp(x.score) } })
+        for r in ranked {
+            if section.choices.len() == 3 { break }
+            let p = pool[r.index]
+            section.choices.push(Choice { media: p.media, from: seconds(p.start), to: seconds(p.end), quote: p.text.clone(), reason: r.reason.clone() })
+        }
+        if section.choices.len() < b.pick {
+            story.warnings.push("Section ${n + 1} (${b.purpose}) has no available choice ${b.pick}. Revise the keywords or pick and plan again.")
+        } else {
+            let p = pool[ranked[b.pick - 1].index]
+            let _ = used.insert(phrase_key(p))
+            let from = seconds(p.start)
+            let to = seconds(p.end)
+            total += p.end - p.start
+            section.duration = seconds(p.end - p.start)
+            if std.f64.abs(section.duration - b.seconds) > b.seconds * 0.25 {
+                story.warnings.push("Section ${n + 1} runs ${decimal(section.duration, 2)}s against a ${decimal(b.seconds, 2)}s target. Review the pacing.")
+            }
+            story.actions.push(.Place { media: p.media, from, to })
+            batch.push(.Place { media: p.media, from: .Some(from), to: .Some(to) })
+        }
+        story.outline.push(move section)
+    }
+    story.duration = seconds(total)
+    if batch.len() != a.sections.len() {
+        story.actions = []
+        return story
+    }
+    let draft = project.clone()
+    draft.edit.apply_all(batch)?
+    story.checks = .Some(validate_edit(draft, 0))
+    story
+}

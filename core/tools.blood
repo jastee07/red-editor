@@ -10,7 +10,9 @@ pub const GUIDE: str = """
     - Start with `look`. It lists the files, every clip with its id and times, and the comments waiting for you.
     - When asked to keep a cut, use `save_version` with a name and expected_revision. Use `list_versions` to find it. Only `restore_version` when asked, using the current expected_revision.
     - Pass the latest revision as expected_revision to `edit`, `captions`, `tighten` and `undo`. Refresh with `look` after a conflict or when unsure. Reconsider the change before retrying.
-    - For a first cut on an empty timeline, use `plan_first_cut` with one talking-head video or media_ids in story order. Compare words and repeated_words in context at both source times. Keep intentional repetition. Pass the reviewed actions, expected_revision and a summary to `edit` together.
+    - For a story driven by a creative brief on an empty timeline, read the transcripts and translate the request into an ordered outline for `plan_story`. Each section selects one spoken thought. Use source vocabulary and give each a purpose and a soft duration in seconds. Start with the viewer’s question or a reveal, then give the context, demonstration and payoff where appropriate. Include only claims the footage supports.
+    - Compare the hook alternatives and take reasons with the surrounding transcript and filmstrip. Keyword overlap cannot establish intent, delivery, or truth. Preserve qualifications and avoid misleading reordered quotes. Change a section’s pick or keywords and replan if needed. If there are missing beats or substantial timing differences, explain them. Respect requests for an outline only. Otherwise apply reviewed actions in one revision-guarded edit, validate the cut and mention important choices with timestamps.
+    - For a first cut that follows recording order on an empty timeline, use `plan_first_cut` with one talking-head video or media_ids in story order. Compare words and repeated_words in context at both source times. Keep intentional repetition. Pass the reviewed actions, expected_revision and a summary to `edit` together.
     - Use `analyze_media` to find scene starts in source seconds. Inspect candidates with `filmstrip` using the media id.
     - For text edits, call `transcript` with words true and no media. Give `cut_words` the timeline revision, inclusive word numbers and exact selected words. It cuts the entire time range across non-music tracks.
     - Use `find_moments` to locate a quote in transcribed files, even in unused takes.
@@ -115,6 +117,7 @@ pub fn tool_list() -> Vec<(str, str, str)> {
         ("save_version", "Save a named cut without changing history. Existing names cannot be overwritten.", revision_schema(r#""name":{"type":"string"}"#, r#""name","expected_revision""#)),
         ("list_versions", "List saved cuts with source revisions and durations.", schema("", "")),
         ("restore_version", "Restore a saved cut as one undoable edit. Keeps files imported since.", revision_schema(r#""name":{"type":"string"}"#, r#""name","expected_revision""#)),
+        ("plan_story", "Preview a brief-driven edit on an empty timeline. One complete passage per section, first section ranked as a hook. Review up to three choices per section in source seconds. Revise pick and rerun. Missing choices withhold the edit batch.", schema(r#""media_ids":{"type":"array","items":{"type":"integer"},"minItems":1,"uniqueItems":true},"brief":{"type":"string","description":"What the viewer should learn or feel, using concrete topic words."},"sections":{"type":"array","minItems":1,"maxItems":32,"items":{"type":"object","additionalProperties":false,"required":["purpose","keywords","seconds"],"properties":{"purpose":{"type":"string"},"keywords":{"type":"string","description":"Specific words spoken in this passage. At least one must match."},"seconds":{"type":"number","exclusiveMinimum":0,"maximum":3600},"pick":{"type":"integer","minimum":1,"maximum":3,"description":"One-based choice, default 1."}}}}"#, r#""media_ids","brief","sections""#)),
         ("plan_first_cut", "Preview talking-head videos on an empty timeline. Give exactly one of media or media_ids. Transcribes locally as needed. Returns proposed place actions, duration and possible restarts with both source ids, quotes and times in seconds. Review before applying. No timeline changes.", schema(r#""media":{"type":"integer"},"media_ids":{"type":"array","items":{"type":"integer"},"minItems":1,"uniqueItems":true,"description":"Recordings in story order."}"#, "")),
         ("find_moments", "Find a whole word or phrase in cached source transcripts, including unused footage. Optional media id. Returns up to 20 matches in source seconds. Use transcript on missing files first.", schema(r#""query":{"type":"string"},"media":{"type":"integer"}"#, r#""query""#)),
         ("analyze_media", "Analyze one file locally or reuse its cache. Returns word count, likely scene starts in source seconds and any warnings.", schema(r#""media":{"type":"integer"}"#, r#""media""#)),
@@ -224,6 +227,16 @@ pub fn call_tool(root: str, name: str, args: str) -> Reply
         "list_versions" => {
             let _ = read_args<NoArgs>(args)?
             .Text(list_versions(root)?)
+        }
+        "plan_story" => {
+            let a = read_args<StoryArgs>(args)?
+            let p = load(root)?
+            let files = story_sources(p, a)?
+            let pool: Vec<Passage> = []
+            for m in files {
+                for part in passages(m, transcribe(root, m)?)? { pool.push(part.clone()) }
+            }
+            .Text(std.json.encode<Story>(story_preview(p, a, pool)?))
         }
         "plan_first_cut" => {
             let a = read_args<PlanArgs>(args)?
