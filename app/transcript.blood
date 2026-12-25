@@ -6,6 +6,7 @@ pub const WORD_PAGE: u64 = 36
 pub struct WordPanel {
     revision: u64 = 0
     ws: Vec<Spoken> = []
+    flags: Vec<Filler> = []
     problem: str = ""
     query: str = ""
     hits: Vec<u64> = []
@@ -59,7 +60,8 @@ pub fn Model.reload_words(mut s: Model) needs { std.sys.Fs } {
     // neither the edit nor the audible words have changed.
     if s.transcript.problem.is_empty() && s.transcript.revision == s.project.revision && ws == s.transcript.ws { return }
     let near = ws.find_index({ w => w.to > s.at }) ?? (std.num.max<u64>(ws.len(), 1) - 1)
-    s.transcript = WordPanel { revision: s.project.revision, ws: move ws, query: s.transcript.query.clone(), page: near / WORD_PAGE * WORD_PAGE }
+    let flags = speech_flags(s.project, ws).items
+    s.transcript = WordPanel { flags: move flags, revision: s.project.revision, ws: move ws, query: s.transcript.query.clone(), page: near / WORD_PAGE * WORD_PAGE }
     s.transcript.search()
 }
 

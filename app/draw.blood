@@ -571,6 +571,13 @@ priv fn transcript_panel(s: Model, mut v: ui.View<Msg>) {
             v.space()
             if limit < p.ws.len() { press(mut v, "later", "Later", .Plain, .WordPage { start: limit }) }
         }
+        let page_flags: Vec<Filler> = []
+        for flag in p.flags {
+            if flag.first <= limit && flag.last > p.page { page_flags.push(flag.clone()) }
+        }
+        if !page_flags.is_empty() {
+            v.text("flag_hint", "Green words may be fillers or repeats.", hint)
+        }
         v.scroll("page${p.page}", ui.Box { w: .Fill, h: .Fill, gap: 4.0 }) { mut v =>
             let i = p.page
             while i < limit {
@@ -587,9 +594,10 @@ priv fn transcript_panel(s: Model, mut v: ui.View<Msg>) {
                         let selected = k >= p.first && k < p.end
                         let active = w.from <= s.at && s.at < w.to
                         let hit = !p.hits.is_empty() && p.hits[p.hit] == k
+                        let flagged = (page_flags.find_index({ flag => flag.first <= k + 1 && k + 1 <= flag.last }) is .Some(_))
                         let st = v.style(ui.Style {
                             bg: .Some(if selected { c_picture() } else if active { c_lit() } else { ui.Color.clear() })
-                            color: .Some(if selected { c_room() } else if hit { c_words() } else { c_ink() })
+                            color: .Some(if selected { c_room() } else if hit { c_words() } else if flagged { c_sound() } else { c_ink() })
                             hover_bg: .Some(c_lit()), hover_color: .Some(c_ink())
                             radius: 4.0, pad: ui.Insets.xy(4.0, 5.0), font: ui.Font.sized(13.0, ui.FACE_MEDIUM)
                         })
@@ -602,6 +610,9 @@ priv fn transcript_panel(s: Model, mut v: ui.View<Msg>) {
         if p.end > p.first {
             if p.choosing_end { v.text("end", "Click the final word to extend the selection.", hint) }
             v.text("selection", "Cut ${clock(p.ws[p.first].from)} – ${clock(p.ws[p.end - 1].to)} · ${p.end - p.first} selected", hint)
+            if p.flags.find_index({ flag => flag.first <= p.end && flag.last > p.first }) is .Some(i) {
+                v.text("flag_reason", p.flags[i].why, hint)
+            }
             v.row("actions", ui.Box { align: .Center, gap: 4.0 }) { mut v =>
                 press(mut v, "cut", "Delete passage", .Main, .RemoveWords { revision: s.project.revision })
                 press(mut v, "clear", "Clear", .Quiet, .ClearWords)

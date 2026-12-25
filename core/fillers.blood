@@ -343,7 +343,7 @@ priv fn Hunt.asks(h: Hunt, at: u64) -> bool {
     false
 }
 
-pub fn fillers(p: Project, ws: Vec<Spoken>, offset: u64) -> FillerReport {
+pub fn speech_flags(p: Project, ws: Vec<Spoken>) -> FillerReport {
     let h = Hunt { e: p.edit.clone(), ws: ws.clone(), pieces: pieces(ws) }
     let english = in_english(h.pieces)
     // "Uh huh" and "uh oh" are words.
@@ -364,10 +364,15 @@ pub fn fillers(p: Project, ws: Vec<Spoken>, offset: u64) -> FillerReport {
     h.items.sort_by({ a, b => a.first.cmp(b.first) })
     let note = "Word numbers are for this revision only. After each cut, call find_fillers again."
     if !english { note.push(" The speech does not seem to be English, so only repeated sentences were looked for.") }
-    let report = FillerReport { revision: p.revision, total: h.items.len(), overlapping: h.overlapping, note: move note }
-    for i in offset..h.items.len() {
+    FillerReport { revision: p.revision, total: h.items.len(), overlapping: h.overlapping, note: move note, items: h.items.clone() }
+}
+
+pub fn fillers(p: Project, ws: Vec<Spoken>, offset: u64) -> FillerReport {
+    let all = speech_flags(p, ws)
+    let report = FillerReport { revision: all.revision, total: all.total, overlapping: all.overlapping, note: all.note.clone() }
+    for i in offset..all.items.len() {
         if report.items.len() == 50 { break }
-        report.items.push(h.items[i].clone())
+        report.items.push(all.items[i].clone())
     }
     report
 }
