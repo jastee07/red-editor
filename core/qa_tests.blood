@@ -306,3 +306,22 @@ test "text that runs into a graphic is found for the time both are there" {
         assert checked(under) == []
     }
 }
+
+test "overlapping captions report only shared frames across visible tracks" {
+    let p = red.Project { edit: red.Edit.start(.Youtube) }
+    p.edit.tracks[0].clips.push(red.Clip { id: 5, start: 0, len: 90 })
+    p.edit.tracks[2].clips = [
+        red.Clip { id: 6, start: 0, len: 30, look: .Caption, text: "First" },
+        red.Clip { id: 7, start: 30, len: 30, look: .Caption, text: "Second" },
+    ]
+    p.edit.tracks.push(red.Track { id: 8, name: "Translation", kind: .Text, clips: [
+        red.Clip { id: 9, start: 29, len: 20, look: .Caption, text: "Hello" },
+        red.Clip { id: 10, start: 49, len: 30, text: "Title" },
+    ] })
+    let r = red.validate_edit(p, 0)
+    assert r.total == 2 && r == red.validate_edit(p, 0)
+    assert r.findings[0] == red.Finding { code: "overlapping_captions", from: 29, to: 30, clip: 6, other: 9 }
+    assert r.findings[1] == red.Finding { code: "overlapping_captions", from: 30, to: 49, clip: 7, other: 9 }
+    p.edit.tracks[4].hidden = true
+    assert red.validate_edit(p, 0).total == 0
+}

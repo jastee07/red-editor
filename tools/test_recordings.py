@@ -55,6 +55,13 @@ echo "$2" >> "$FIXTURE/calls"
         report = json.loads(call("analyze_media", media=ids[-1]))
         assert report["scene_seconds"] == [0, 1] and not report["warnings"], report
         assert report["words"] == len(words)
+        assert report["keyframe_seconds"] == [0.5, 1.5], report
+        assert report["pauses"] == ([{"from": 0.13, "to": 1}] if index == 0 else []), report
+        assert json.loads(call("analyze_media", media=ids[-1])) == report
+        matches = call("find_moments", query="Today I")
+        assert f"media {ids[-1]} [" in matches, matches
+        assert call("find_moments", query="Today I") == matches
+        assert (folder / "calls").read_text().count("\n") == index + 1
 
     plan = json.loads(call("plan_first_cut", media_ids=ids))
     assert len(plan["restarts"]) == 1 and plan["restarts"][0]["words"] == intro

@@ -57,6 +57,14 @@ def smoke(red, folder):
          expected_revision=plan["expected_revision"])
     draft = json.loads(call("validate_edit"))
     assert draft["total"] == 0
+    offline = video.rename(folder / "offline.mp4")
+    missing = json.loads(call("validate_edit"))
+    assert missing["revision"] == draft["revision"] and missing["total"] == 1
+    finding = missing["findings"][0]
+    assert finding["code"] == "missing_media" and finding["clip"] > 0
+    assert finding["from"] == 0 and finding["to"] > 0
+    offline.rename(video)
+    assert json.loads(call("validate_edit")) == draft
     call("plan_first_cut", media=media, error=True)
     call("save_version", name="First cut", expected_revision=draft["revision"])
     assert "First cut" in call("list_versions")

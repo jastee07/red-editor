@@ -2,10 +2,15 @@
 namespace red
 
 @derive(std.Json)
+pub struct SpeechPause { pub from: f64, pub to: f64 }
+
+@derive(std.Json)
 pub struct Analysis {
     pub media: u64
     pub words: u64 = 0
     pub scene_seconds: Vec<f64> = []
+    pub keyframe_seconds: Vec<f64> = []
+    pub pauses: Vec<SpeechPause> = []
     pub warnings: Vec<str> = []
 }
 
@@ -13,13 +18,32 @@ pub fn analyze(root: str, m: Media) -> Analysis needs { std.sys.Fs, std.sys.Env,
     let report = Analysis { media: m.id }
     if m.sound || current_transcript(root, m) {
         match try transcribe(root, m) {
-            .Ok(t) => report.words = t.words.len()
+            .Ok(t) => {
+                report.words = t.words.len()
+                // Measure gaps in transcript coverage, including overlapping words.
+                let end: f64 = 0.0
+                for i in 0..t.words.len() {
+                    let word = t.words[i]
+                    if i > 0 && word.from >= end + 0.5 {
+                        report.pauses.push(SpeechPause { from: end, to: word.from })
+                    }
+                    if word.to > end { end = word.to }
+                }
+            }
             .Err(bad) => report.warnings.push(bad.why.clone())
         }
     }
     if m.kind == .Video {
         match try scenes(root, m) {
-            .Ok(starts) => { for at in starts { report.scene_seconds.push(seconds(at)) } }
+            .Ok(starts) => {
+                for i in 0..starts.len() {
+                    let at = starts[i]
+                    let end = if i + 1 < starts.len() { starts[i + 1] } else { m.frames }
+                    report.scene_seconds.push(seconds(at))
+                    // Pick an interior frame away from the cut, even for the last scene.
+                    report.keyframe_seconds.push(seconds(at + (end - at) / 2))
+                }
+            }
             .Err(bad) => report.warnings.push(bad.why.clone())
         }
     }
