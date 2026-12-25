@@ -320,11 +320,10 @@ priv fn Studio.start(mut t: Studio, mut s: Model, mut p: Player, me: str, now: u
         t.guide.start(cmd, "", false)?
     }
     s.booth.phase = .Opening
-    t.keep_liking(s)
+    keep_liking(s)
 }
 
-priv fn Studio.keep_liking(t: Studio, s: Model) needs { std.sys.Env, std.sys.Fs } {
-    let _ = t.liked
+priv fn keep_liking(s: Model) needs { std.sys.Env, std.sys.Fs } {
     let name = if s.booth.mics.find_index({ m => m.id == s.booth.mic }) is .Some(i) { s.booth.mics[i].name.clone() } else { "" }
     let _ = try std.sys.Fs.make_dir_all(std.path.join(std.sys.Env.var("HOME") ?? "/tmp", ".red"))
     let _ = try write_file(liking_file(), std.json.encode<Liking>(Liking { mic: name, aloud: s.booth.aloud }))
