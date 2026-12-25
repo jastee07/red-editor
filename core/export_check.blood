@@ -19,7 +19,9 @@ const TARGET_LUFS: f64 = -14.0
 /// How far from the target is still fine. Short or sparse videos land well away from it.
 const LOUDNESS_SLACK: f64 = 6.0
 
-const HIGHEST_PEAK: f64 = -1.0
+/// Exports are limited to -1.5 dBTP, but AAC can lift sharp sounds to about +0.6 in a good file, and
+/// exporting again would not change that. Only more than that is a fault. The peak is always given.
+const HIGHEST_PEAK: f64 = 1.0
 
 /// A file whose loudest moment is below this cannot be heard.
 const SILENT_PEAK: f64 = -60.0
@@ -210,8 +212,7 @@ pub fn judge_export(p: Project, file: str, b: Playback, changed_since: bool) -> 
         return r
     }
     if b.peak is .Some(x) && x > HIGHEST_PEAK {
-        let what = if x > 0.0 { "so it clips and may crackle" } else { "close to clipping. Drums and other sharp sounds can do this in a good export" }
-        r.report("clipping", 0, all, "The sound peaks at ${decimal(x, 1)} dBTP, ${what}.")
+        r.report("clipping", 0, all, "The sound peaks at ${decimal(x, 1)} dBTP, so it clips and may crackle.")
     }
     if b.loudness is .Some(x) {
         if x < TARGET_LUFS - LOUDNESS_SLACK {
