@@ -1,0 +1,170 @@
+namespace red.fillers_tests
+
+/// One entry per word, a fifth of a second each. "/" is a pause of a second.
+priv fn say(text: str) -> Vec<red.Spoken> {
+    let out: Vec<red.Spoken> = []
+    let at: i64 = 0
+    for word in text.split(" ") {
+        if word == "/" { at += 30; continue }
+        out.push(red.Spoken { text: word.clone(), from: at, to: at + 6 })
+        at += 6
+    }
+    out
+}
+
+priv fn report(ws: Vec<red.Spoken>) -> red.FillerReport {
+    red.fillers(red.Project { edit: red.action_tests.sample(), revision: 7 }, ws, 0)
+}
+
+/// The kinds and quotes found, after checking that every item is one `cut_words` can take.
+priv fn found(text: str) -> str {
+    let ws = say(text)
+    let out = ""
+    let last: u64 = 0
+    for item in report(ws).items {
+        assert item.first > last && item.last >= item.first && item.last <= ws.len()
+        assert item.quote == red.passage(ws, item.first - 1, item.last)
+        assert item.from == red.seconds(ws[item.first - 1].from) && item.to == red.seconds(ws[item.last - 1].to)
+        last = item.last
+        if !out.is_empty() { out.push(" | ") }
+        out.push("${item.kind}: ${item.quote}")
+    }
+    out
+}
+
+test "ordinary speech has nothing to cut" {
+    for text in [
+        "I like the way you know what I mean, and it is kind of you to say so."
+        "He had had enough, and I know that that car is very very fast. No no, it is not."
+        "Actually, it broke. So, we fixed it. Basically, the fan had stopped."
+        "Did it work? Kind of. Is it red? Kind of, but not really. You know? So do I."
+        "What it is is a pump. I love it, it works, and I told you, you need this, this is good."
+        "Come in in the morning. This is what I came for. For years I looked at it. The thing I look at, at night, is the moon."
+        "This is the person I talked to, to be honest, and who it is for, for now."
+        "Please comment, like, and subscribe. Like, comment and share."
+        "To err is human. They went to the ER, and he said \"um\" again. Uh huh. Uh-oh. Ah ha."
+        "We went round and round and round and round. It goes on and on and on and on and on."
+        "We shall fight on the beaches. We shall fight on the landing grounds."
+        "I want to go to Paris. / I want to go to Rome."
+        "If you want to go to / Paris, take the train. If you want to go to Rome, take the bus."
+        "We will fight. We will fight. We will win. He he! I got an A, a B and a C."
+        "This is / so good and the food was / really hot."
+    ] {
+        assert found(text) == ""
+    }
+    assert report([]).total == 0
+}
+
+test "hesitations are found with their punctuation, and next to each other as one" {
+    assert found("Um, today I will, uh, show you the ummm car.") == "filler: Um, | filler: uh, | filler: ummm"
+    assert found("It is um , uh er . fast") == "filler: um , uh er ."
+    assert found("It is um / um fast") == "filler: um | filler: um"
+}
+
+test "a word that can mean something needs a break on both sides" {
+    assert found("It was, like, huge, and it was, you know, hard.") == "maybe_filler: like, | maybe_filler: you know,"
+    assert found("I mean, it is good. You know, the car is, sort of, red.") == "maybe_filler: I mean, | maybe_filler: You know, | maybe_filler: sort of,"
+    assert found("So / we fixed the car and / basically / it runs.") == "maybe_filler: So | maybe_filler: basically"
+    assert found("It is, actually, red. Actually... / it is not.") == "maybe_filler: actually, | maybe_filler: Actually..."
+    let item = report(say("It was, like, huge.")).items[0]
+    assert item.why == "Before it: a comma. After it: a comma." && item.again is .None
+}
+
+test "a stutter keeps the last word" {
+    assert found("I, I think the the the car is fast and we um we won") == "repeated_word: I, | repeated_word: the the | repeated_word: we | filler: um"
+    assert found("I want to to go") == "repeated_word: to"
+    let item = report(say("This is the the car")).items[0]
+    assert item.first == 3 && item.last == 3 && item.why == "\"the\" is said 2 times in a row."
+    assert item.again is .Some(again) && again.quote == "the" && again.from == red.seconds(18)
+}
+
+test "the earlier attempt at a sentence is found, with the later one as evidence" {
+    let r = report(say("Hello. Today I will show you. / Today, I will show you how to bake. Enjoy!"))
+    assert r.revision == 7 && r.total == 1 && r.note.contains("find_fillers again")
+    let item = r.items[0]
+    assert item.kind == "repeated_sentence" && item.first == 2 && item.last == 6 && item.quote == "Today I will show you."
+    assert item.why == "The same words come again 1s later."
+    assert item.again is .Some(again) && again.quote == "Today, I will show you how to bake." && again.from == red.seconds(66)
+    // Hesitations do not hide the match, and are not listed again inside it.
+    assert found("Today I will um show you, today I will show you, uh, how to bake.") == "repeated_sentence: Today I will um show you, | filler: uh,"
+    // Every attempt but the last.
+    assert found("This is my first video. This is my first video. This is my first video.") == "repeated_sentence: This is my first video. | repeated_sentence: This is my first video."
+    // Broken off in the word that changes.
+    assert found("Today I will show the— Today I will show you how.") == "repeated_sentence: Today I will show the—"
+    // An aside between them needs a longer match.
+    assert found("Today I will show you how. Sorry, again. Today I will show you how to bake.") == "repeated_sentence: Today I will show you how."
+    assert found("Today I will show you. Sorry, again. Today I will show you how to bake.") == ""
+    // Too far apart to be a second attempt.
+    assert found("Today I will show you. / / / / / Today I will show you how.") == ""
+}
+
+test "an entry of several words is taken whole or not at all" {
+    let ws: Vec<red.Spoken> = [
+        red.Spoken { text: "Um, the bread rises.", from: 0, to: 20 },
+        red.Spoken { text: "This is my first", from: 30, to: 45 },
+        red.Spoken { text: "This is my first video.", from: 60, to: 90 },
+        red.Spoken { text: "It is,", from: 90, to: 100 },
+        red.Spoken { text: "you know,", from: 100, to: 110 },
+        red.Spoken { text: "red.", from: 110, to: 120 },
+    ]
+    let items = report(ws).items
+    assert items.len() == 2 && items[0].quote == "This is my first" && items[0].first == 2 && items[0].last == 2
+    assert items[1].kind == "maybe_filler" && items[1].quote == "you know,"
+}
+
+test "a passage that shares its time with another word is counted, not listed" {
+    let ws = say("It is um fast")
+    ws[3].from = ws[2].from
+    let r = report(ws)
+    assert r.total == 0 && r.items.is_empty() && r.overlapping == 1
+}
+
+test "single words are left alone in other languages" {
+    assert found("Eu comprei um carro que não é o meu.") == ""
+    assert found("Er geht um die Ecke und das ist gut.") == ""
+    assert found("Wir gehen jetzt nach Hause. Wir gehen jetzt nach Hause und das ist gut.") == "repeated_sentence: Wir gehen jetzt nach Hause."
+    assert report(say("Er geht um die Ecke.")).note.contains("English")
+}
+
+test "long lists come in pages" {
+    let text = "It is"
+    for _ in 0..60 { text.push(" um fast") }
+    let p = red.Project { edit: red.action_tests.sample(), revision: 7 }
+    let first = red.fillers(p, say(text), 0)
+    let rest = red.fillers(p, say(text), 50)
+    assert first.total == 60 && first.items.len() == 50 && rest.total == 60 && rest.items.len() == 10
+    assert rest.items[0].first > first.items[49].last && red.fillers(p, say(text), 99).items.is_empty()
+}
+
+test "a recording used twice is not a repeat, an item can be cut as it is, and nothing changes by looking" {
+    provide { std.sys.MemFs } {
+        try {
+            red.open_project("/v", .Youtube)?
+            let p = red.change("/v", .You, "Twice", { mut e =>
+                e = red.action_tests.sample()
+                try e.apply_all([.Place { media: 10, to: .Some(3.0) }, .Place { media: 10, to: .Some(3.0) }])
+            })?
+            assert (try red.find_fillers("/v", red.FillerArgs {})) is .Err(_)
+            let words: Vec<red.Word> = []
+            let at = 0.0
+            for word in "The um big red car is the".split(" ") {
+                words.push(red.Word { text: word.clone(), from: at, to: at + 0.4 })
+                at += 0.4
+            }
+            red.save_transcript("/v", p.edit.media[0], red.Transcript { words })?
+            let r = red.find_fillers("/v", red.FillerArgs {})?
+            // "the | The" across the join was said once by itself each time, so it is a repeat;
+            // the whole sentence is the same recording again, so it is not.
+            assert r.items.len() == 3 && r.items[0].kind == "filler" && r.items[1].kind == "repeated_word" && r.items[2].kind == "filler"
+            assert red.load("/v")? == p
+            let um = r.items[2]
+            let cut = red.cut_words("/v", .Editor, red.CutWordsArgs { expected_revision: r.revision, first: um.first, last: um.last, quote: um.quote.clone() })?
+            let left = red.cached_spoken("/v", cut.edit)?
+            assert red.passage(left, 0, left.len()) == "The um big red car is the The big red car is the"
+            // The old list is refused until it is asked for again.
+            let old = r.items[0]
+            assert (try red.cut_words("/v", .Editor, red.CutWordsArgs { expected_revision: r.revision, first: old.first, last: old.last, quote: old.quote.clone() })) is .Err(_)
+            assert red.find_fillers("/v", red.FillerArgs {})?.revision == cut.revision
+        } catch { red.Refused { why } => { assert why == "" } }
+    }
+}

@@ -1,0 +1,219 @@
+namespace red.compare_tests
+
+/// Two takes of ten seconds on the main track (clips 7 and 8) and a title over the second (9).
+priv fn two_takes() -> red.Edit fails { red.Refused } {
+    let e = red.Edit.start(.Youtube)
+    e.media.push(red.Media { id: 5, name: "a.mp4", path: "a.mp4", kind: .Video, frames: 600, sound: true })
+    e.media.push(red.Media { id: 6, name: "b.jpg", path: "b.jpg", kind: .Image })
+    e.next_id = 7
+    e.apply_all([
+        .Place { media: 5, from: .Some(0.0), to: .Some(10.0) },
+        .Place { media: 5, from: .Some(10.0), to: .Some(20.0) },
+        .Text { text: "Second", start: 12.0, duration: 3.0 },
+    ])?
+    e
+}
+
+/// "kind clip" for each change, which is what most tests are about.
+priv fn told(before: red.Edit, after: red.Edit) -> str {
+    std.text.join([if c.clip is .Some(id) { "${c.kind} ${id}" } else { c.kind.clone() } for c in red.compare_cuts(before, after)], ", ")
+}
+
+priv fn check_story(actions: Vec<red.Action>, there: str, back: str) {
+    try {
+        let a = two_takes()?
+        let b = a.clone()
+        b.apply_all(actions)?
+        assert told(a, b) == there
+        assert told(b, a) == back
+        assert red.compare_cuts(a, a).is_empty() && red.compare_cuts(b, b).is_empty()
+        assert red.compare_cuts(a, b) == red.compare_cuts(a, b)
+    } catch { red.Refused { why } => { assert why == "" } }
+}
+
+test "adding, removing, moving and changing are told apart" {
+    check_story([.Text { text: "New", start: 1.0, duration: 2.0 }], "added 10", "removed 10")
+    check_story([.Move { clip: 9, start: 16.0 }], "moved 9", "moved 9")
+    check_story([.Trim { clip: 9, end: .Some(14.0) }], "trimmed 9", "trimmed 9")
+    check_story([.Trim { clip: 9, start: .Some(13.0) }], "trimmed 9", "trimmed 9")
+    check_story([.Trim { clip: 8, start: .Some(11.0) }], "trimmed 8", "trimmed 8")
+    check_story([.Trim { clip: 8, start: .Some(11.0), end: .Some(19.0) }], "trimmed 8", "trimmed 8")
+    check_story([.Set { clip: 9, text: .Some("Other"), style: red.Style { scale: .Some(120) } }], "changed 9", "changed 9")
+    check_story([.Set { clip: 8, style: red.Style { speed: .Some(300) } }], "changed 8", "changed 8")
+}
+
+test "changed values are named, with fades in seconds and the source range of files" {
+    try {
+        let a = two_takes()?
+        let b = a.clone()
+        b.apply_all([
+            .Set { clip: 8, style: red.Style { volume: .Some(50), fade_in: .Some(0.5) } },
+            .Trim { clip: 8, start: .Some(10.0), end: .Some(18.5) },
+            .Set { clip: 9, text: .Some("Say \"hi\"") },
+        ])?
+        let all = red.compare_cuts(a, b)
+        assert all.len() == 3 && all[0].kind == "trimmed" && all[1].kind == "changed"
+        assert all[0].what == "a.mp4" && all[0].was_clip is .None
+        assert all[0].before == .Some(red.Spell { track: .Some(1), from: 10.0, to: 20.0, source_from: .Some(10.0), source_to: .Some(20.0) })
+        assert all[0].after == .Some(red.Spell { track: .Some(1), from: 10.0, to: 18.5, source_from: .Some(10.0), source_to: .Some(18.5) })
+        assert all[1].changed == [
+            red.Property { name: "volume", before: "100", after: "50" },
+            red.Property { name: "fade_in", before: "0.0", after: "0.5" },
+        ]
+        assert all[2].changed == [red.Property { name: "text", before: "\"Second\"", after: "\"Say \\\"hi\\\"\"" }]
+        assert all[2].before == .Some(red.Spell { track: .Some(3), from: 12.0, to: 15.0 })
+    } catch { red.Refused { why } => { assert why == "" } }
+}
+
+test "a cut near the start is one shift after the real change" {
+    try {
+        let a = two_takes()?
+        for i in 0..30i64 { a.apply(.Text { text: "Line ${i}", start: 20.0 + i.to_f64(), duration: 1.0 })? }
+        let b = a.clone()
+        b.apply(.Trim { clip: 7, end: .Some(8.0), ripple: true })?
+        b.apply(.Set { clip: 20, text: .Some("Fixed") })?
+        let all = red.compare_cuts(a, b)
+        assert told(a, b) == "trimmed 7, changed 20, shifted"
+        assert all[2].count == .Some(32) && all[2].by == .Some(-2.0) && all[2].clips.len() == 32 && all[2].clips[0] == 8
+        assert all[2].before == .Some(red.Spell { from: 10.0, to: 50.0 }) && all[2].after == .Some(red.Spell { from: 8.0, to: 48.0 })
+        // A clip that loses its beginning to the cut still belongs to the shift around it.
+        let c = a.clone()
+        c.apply(.Cut { from: 9.0, to: 11.0 })?
+        assert told(a, c) == "trimmed 7, trimmed 8, shifted"
+        assert red.compare_cuts(a, c)[2].count == .Some(32)
+    } catch { red.Refused { why } => { assert why == "" } }
+}
+
+test "a split is a split, whichever way it is read, and loses nothing" {
+    check_story([.Split { clip: 8, at: 13.0 }], "split 10", "joined 8")
+    check_story([.Split { clip: 9, at: 13.0 }], "split 10", "joined 9")
+    check_story([.Split { clip: 8, at: 13.0 }, .Split { clip: 10, at: 15.0 }], "split 10, split 11", "joined 8, joined 8")
+    check_story([.Split { clip: 8, at: 13.0 }, .Remove { clip: 10 }], "trimmed 8", "trimmed 8")
+    check_story([.Split { clip: 8, at: 13.0 }, .Remove { clip: 8 }], "trimmed 10", "trimmed 8")
+    // Taking out the middle does lose something.
+    check_story([.Split { clip: 7, at: 3.0 }, .Trim { clip: 10, start: .Some(4.0) }], "trimmed 7, split 10", "trimmed 7, joined 7")
+    try {
+        let a = two_takes()?
+        a.apply(.Set { clip: 8, style: red.Style { fade_in: .Some(1.0), fade_out: .Some(1.0) } })?
+        let b = a.clone()
+        b.apply_all([.Split { clip: 8, at: 13.0 }])?
+        let all = red.compare_cuts(a, b)
+        assert all.len() == 1 && all[0].was_clip == .Some(8) && all[0].changed.is_empty()
+        assert all[0].before == all[0].after && all[0].after is .Some(s) && s.from == 13.0 && s.source_from == .Some(13.0)
+        b.apply(.Set { clip: 10, style: red.Style { volume: .Some(0) } })?
+        assert red.compare_cuts(a, b)[0].changed == [red.Property { name: "volume", before: "100", after: "0" }]
+    } catch { red.Refused { why } => { assert why == "" } }
+}
+
+test "the same material under a new id is the same clip" {
+    let again = red.Action.Text { text: "Second", start: 12.0, duration: 3.0 }
+    check_story([.Remove { clip: 9 }, again], "", "")
+    check_story([.Remove { clip: 9 }, .Text { text: "Second", start: 16.0, duration: 3.0 }], "moved 10", "moved 9")
+    check_story([.Remove { clip: 9 }, .Text { text: "Third", start: 12.0, duration: 3.0 }], "changed 10", "changed 9")
+    check_story([.Remove { clip: 9 }, .Text { text: "Third", start: 13.0, duration: 3.0 }], "removed 9, added 10", "added 9, removed 10")
+    check_story([.Remove { clip: 8 }, .Place { media: 5, from: .Some(10.0), to: .Some(20.0), start: .Some(10.0) }], "", "")
+    check_story([.Remove { clip: 8 }, .Place { media: 5, from: .Some(12.0), to: .Some(20.0), start: .Some(10.0) }], "trimmed 10", "trimmed 8")
+}
+
+test "captions made again show only what is new" {
+    try {
+        let a = two_takes()?
+        let words = [red.Spoken { text: "yeah", from: 30 * i, to: 30 * i + 20 } for i in 0..20i64]
+        let _ = a.caption(words, 1, red.Style {})?
+        let b = a.clone()
+        let _ = b.caption(words, 1, red.Style {})?
+        assert a != b && red.compare_cuts(a, b).is_empty()
+        words[4].text = "yes"
+        let _ = b.caption(words, 1, red.Style {})?
+        let all = red.compare_cuts(a, b)
+        assert all.len() == 1 && all[0].kind == "changed" && all[0].was_clip is .Some(_)
+        assert all[0].changed == [red.Property { name: "text", before: "\"yeah\"", after: "\"yes\"" }]
+    } catch { red.Refused { why } => { assert why == "" } }
+}
+
+test "tracks, files and graphics" {
+    try {
+        let a = two_takes()?
+        let g = red.Graphic { name: "Name card", fields: [red.Field { name: "name", value: "Ana" }], layers: [red.Layer { kind: .Text, text: "{name}" }] }
+        a.apply(.Graphic { start: 1.0, duration: .Some(4.0), design: .Some(g.clone()) })?
+        let card = a.next_id - 2
+        assert a.find_clip(card) is .Some(_) || a.find_clip(card + 1) is .Some(_)
+        let id = if a.find_clip(card) is .Some(_) { card } else { card + 1 }
+        let b = a.clone()
+        b.apply(.Set { clip: id, fields: [red.Field { name: "name", value: "Eva" }] })?
+        assert red.compare_cuts(a, b)[0].changed == [red.Property { name: "field name", before: "\"Ana\"", after: "\"Eva\"" }]
+        g.layers[0].size = 9.0
+        b.apply(.Set { clip: id, design: .Some(g) })?
+        assert red.compare_cuts(a, b)[0].changed[1].name == "design"
+        assert told(a, b) == "changed ${id}"
+
+        let c = a.clone()
+        c.apply_all([
+            .SetTrack { track: 1, name: .Some("Talk"), hidden: .Some(true) },
+            .RemoveTrack { track: 2 },
+            .AddTrack { name: "Sound", kind: .Audio },
+        ])?
+        let first = c.tracks.try_remove(0)
+        if first is .Some(t) { c.tracks.push(t.clone()) }
+        c.media.push(red.Media { id: 90, name: "c.mp4", path: "c.mp4", kind: .Video })
+        let all = red.compare_cuts(a, c)
+        assert told(a, c) == "track_removed, track_added, track_changed, tracks_reordered, media_added"
+        assert all[0].what == "B-roll" && all[0].count == .Some(0)
+        assert all[2].changed == [
+            red.Property { name: "name", before: "\"Main\"", after: "\"Talk\"" },
+            red.Property { name: "hidden", before: "false", after: "true" },
+        ]
+        assert all[4].what == "c.mp4" && told(c, a).contains("media_removed")
+        // To another track is a move, even at the same time.
+        let d = a.clone()
+        d.apply(.Move { clip: 8, start: 10.0, track: .Some(2) })?
+        assert told(a, d) == "moved 8"
+    } catch { red.Refused { why } => { assert why == "" } }
+}
+
+/// An edit without ids and without the file times that words and photos carry but do not use.
+priv fn seen(e: red.Edit) -> red.Edit {
+    let out = e.clone()
+    out.next_id = 0
+    for t in mut out.tracks {
+        for c in mut t.clips {
+            c.id = 0
+            if c.graphic is .None && (c.media == 0 || c.media == 6) { c.src_in = 0 }
+        }
+    }
+    out
+}
+
+test "no difference between two edits goes untold, and nothing is made up" {
+    try {
+        let a = two_takes()?
+        a.apply(.Graphic { start: 16.0, duration: .Some(3.0), design: .Some(red.Graphic { name: "Card", layers: [red.Layer { kind: .Box, w: 9.0, h: 9.0 }] }) })?
+        let b = a.clone()
+        let r: u64 = 7
+        let done: u64 = 0
+        for _ in 0..400 {
+            r = (r * 48271) % 2147483647
+            let at = (r / 64 % 300).to_f64() / 10.0
+            let span = (r / 4096 % 40 + 1).to_f64() / 10.0
+            let clip = r / 1024 % b.next_id
+            let step: red.Action = match r / 8 % 9 {
+                0 => .Cut { from: at, to: at + span }
+                1 => .Split { clip, at }
+                2 => .Remove { clip, ripple: r % 2 == 0 }
+                3 => .Move { clip, start: at }
+                4 => .Set { clip, style: red.Style { speed: .Some(50 + (r / 512 % 250).to_i64()) } }
+                5 => .Text { text: "Word ${r / 512 % 3}", start: at, duration: span }
+                6 => .Place { media: 5 + r % 2, start: .Some(at), from: .Some(span), to: .Some(span * 2.0 + 0.1), insert: true }
+                7 => .Trim { clip, end: .Some(at), ripple: r % 2 == 0 }
+                _ => .Set { clip, style: red.Style { fade_out: .Some(span), x: .Some((r / 512 % 90).to_i64()) } }
+            }
+            let was = b.clone()
+            if (try b.apply(step)) is .Err(_) { continue }
+            done += 1
+            let same = seen(was) == seen(b)
+            assert red.compare_cuts(was, b).is_empty() == same && red.compare_cuts(b, was).is_empty() == same
+            assert red.compare_cuts(a, b).is_empty() == (seen(a) == seen(b))
+        }
+        assert done > 100
+    } catch { red.Refused { why } => { assert why == "" } }
+}

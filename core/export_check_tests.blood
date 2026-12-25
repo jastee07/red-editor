@@ -1,0 +1,169 @@
+namespace red.export_check_tests
+
+/// A log ffmpeg 6.1 wrote, cut down to what matters and a few lines that only look like it.
+const LOG: str = """
+    [info] Input #0, mov,mp4,m4a,3gp,3g2,mj2, from '/v/exports/a [error] b.mp4':
+    [info]     title           : [error] black_start:0 black_end:3
+    [info]   Duration: 00:00:03.00, start: 0.000000, bitrate: 88 kb/s
+    [blackdetect @ 0x5584fd2377c0] [info] black_start:1 black_end:2 black_duration:1
+    [Parsed_blackdetect_1 @ 0x5584fd2377c0] [info] black_start:2.5 black_end:2.53333 black_duration:0.0333333
+    [info] frame=   90 fps=0.0 q=-0.0 Lsize=N/A time=00:00:03.00 bitrate=N/A speed=39.6x
+    [Parsed_ebur128_0 @ 0x5584fd282ac0] [info] Summary:
+
+      Integrated loudness:
+        I:         -21.8 LUFS
+        Threshold: -31.8 LUFS
+
+      Loudness range:
+        LRA:        20.0 LU
+        Threshold: -41.8 LUFS
+
+      True peak:
+        Peak:      -16.1 dBFS
+    """
+
+const PROGRESS: str = "frame=31\nprogress=continue\nframe=90\nprogress=end\n"
+
+/// A three-second video with sound, and how a good export of it plays.
+priv fn cut() -> red.Project {
+    let p = red.Project { revision: 4, edit: red.action_tests.sample() }
+    p.edit.tracks[0].clips = [red.Clip { id: 20, media: 10, start: 0, len: 90 }]
+    p
+}
+
+priv fn good() -> red.Playback {
+    red.Playback { opened: true, frames: 90, sound: true, loudness: .Some(-14.2), peak: .Some(-1.4) }
+}
+
+priv fn codes(p: red.Project, b: red.Playback) -> str {
+    std.text.join([f.code.clone() for f in red.judge_export(p, "a.mp4", b, false).findings], " ")
+}
+
+test "a playback log gives length, black, loudness and peak, whatever the file is called" {
+    let b = red.parse_playback(LOG, PROGRESS)
+    assert b.opened && b.errors == 0 && b.frames == 90
+    assert b.black == [(30, 60), (75, 76)]
+    assert b.sound && b.loudness == .Some(-21.8) && b.peak == .Some(-16.1)
+}
+
+test "silence and missing measurements become nulls in valid JSON" {
+    let quiet = LOG.replace("-21.8 LUFS", "-70.0 LUFS").replace("-16.1 dBFS", "-inf dBFS")
+    for said in [quiet, LOG.replace("-21.8 LUFS", "nan LUFS").replace("-16.1 dBFS", "nan dBFS")] {
+        let b = red.parse_playback(said, PROGRESS)
+        assert b.sound && b.loudness == .None && b.peak == .None
+        let r = red.judge_export(cut(), "a.mp4", b, false)
+        let json = std.json.encode<red.ExportReport>(r)
+        assert !json.contains("inf,") && !json.contains("nan,")
+        assert (try { std.json.decode<red.ExportReport>(json)? == r } catch { _ => false })
+    }
+    let none = red.parse_playback(LOG.split("[Parsed_ebur128")[0], PROGRESS)
+    assert !none.sound && none.loudness == .None && none.peak == .None && none.frames == 90
+}
+
+test "errors are counted by their level and the first is kept" {
+    let b = red.parse_playback("""
+        [info] Input #0, mov,mp4, from 'a.mp4':
+        [mov,mp4 @ 0x1] [warning] Packet corrupt (stream = 1, dts = 73728).
+        [mov,mp4 @ 0x1] [error] stream 1, offset 0x4e85: partial file
+        [vist#0:0/h264 @ 0x2] [h264 @ 0x3] [error] Error splitting the input into NAL units.
+        """, "frame=49\n")
+    assert b.opened && b.errors == 2 && b.frames == 49
+    assert b.first_error == "stream 1, offset 0x4e85: partial file"
+    let shut = red.parse_playback("[in#0 @ 0x1] [error] moov atom not found\n[fatal] Error opening input files", "")
+    assert !shut.opened && shut.errors == 2
+    let r = red.judge_export(cut(), "a.mp4", shut, false)
+    assert r.total == 1 && r.findings[0].code == "unreadable" && r.findings[0].detail.contains("moov atom")
+}
+
+test "a good export has no findings, and length may be off by two frames" {
+    assert codes(cut(), good()) == ""
+    let b = good()
+    b.frames = 88
+    assert codes(cut(), b) == ""
+    b.frames = 93
+    assert codes(cut(), b) == "wrong_length"
+    b.frames = 87
+    b.errors = 1
+    assert codes(cut(), b) == "decode_errors wrong_length"
+    b.frames = 0
+    assert codes(cut(), b) == "decode_errors no_picture"
+    b.sound = false
+    assert codes(cut(), b) == "unreadable"
+}
+
+test "only black the timeline does not explain is reported" {
+    assert red.unexplained([(10, 40)], [(0, 12), (20, 25), (24, 30)]) == [(12, 20), (30, 40)]
+    assert red.unexplained([(0, 32), (50, 52)], [(0, 30)]).is_empty()
+    let p = cut()
+    let b = good()
+    b.black = [(30, 60)]
+    let r = red.judge_export(p, "a.mp4", b, false)
+    assert r.total == 1 && r.findings[0].code == "unexpected_black"
+    assert r.findings[0].from == 30 && r.findings[0].to == 60
+    // A fade out of one clip and into the next.
+    p.edit.tracks[0].clips = [
+        red.Clip { id: 20, media: 10, start: 0, len: 45, fade_out: 15 },
+        red.Clip { id: 21, media: 10, start: 45, len: 45, fade_in: 15 },
+    ]
+    assert codes(p, b) == ""
+    p.edit.tracks[0].clips = [red.Clip { id: 20, media: 10, start: 0, len: 30 }, red.Clip { id: 21, media: 10, start: 60, len: 30 }]
+    assert codes(p, b) == ""
+    // A graphic that fills the frame, until its track is hidden.
+    p.edit = cut().edit
+    let card = red.Graphic { name: "Card", layers: [red.Layer { kind: .Fill }] }
+    p.edit.tracks[2].clips = [red.Clip { id: 22, start: 30, len: 30, graphic: .Some(card) }]
+    assert codes(p, b) == ""
+    p.edit.tracks[2].hidden = true
+    assert codes(p, b) == "unexpected_black"
+}
+
+test "gaps past the first page of timeline findings still explain black" {
+    let p = red.Project { edit: red.Edit.start(.Youtube) }
+    let b = red.Playback { opened: true, frames: 600 }
+    for i in 0..60i64 {
+        p.edit.tracks[0].clips.push(red.Clip { id: i.to_u64() + 5, start: 10 * i + 5, len: 5 })
+        b.black.push((10 * i, 10 * i + 5))
+    }
+    assert codes(p, b) == ""
+    p.edit.tracks[0].clips = [red.Clip { id: 5, start: 0, len: 600 }]
+    let r = red.judge_export(p, "a.mp4", b, false)
+    assert r.total == 60 && r.findings.len() == 50
+}
+
+test "sound is only a problem when it is clearly off" {
+    let b = good()
+    for (loudness, peak, found) in [
+        (-19.9f64, -1.0f64, ""), (-20.1, -9.0, "too_quiet"), (-8.1, -1.2, ""), (-7.9, -1.2, "too_loud"), (-14.0, 0.6, ""), (-14.0, 1.1, "clipping")
+    ] {
+        b.loudness = .Some(loudness)
+        b.peak = .Some(peak)
+        assert codes(cut(), b) == found
+    }
+    b.loudness = .None
+    b.peak = .Some(-80.0)
+    assert codes(cut(), b) == "silent"
+    b.sound = false
+    b.peak = .None
+    assert codes(cut(), b) == "silent"
+    let p = cut()
+    p.edit.tracks[0].clips[0].volume = 0
+    assert codes(p, b) == ""
+    p.edit.tracks[0].clips[0].volume = 100
+    p.edit.tracks[0].muted = true
+    assert codes(p, b) == ""
+}
+
+test "only plain names inside the exports folder are looked for" {
+    provide { std.sys.MemFs } {
+        try {
+            red.open_project("/v", .Youtube)?
+            red.write_file("/v/exports/a... b.mp4", "x")?
+            assert red.find_export("/v", "a... b.mp4")? == .Some("/v/exports/a... b.mp4")
+            assert red.find_export("/v", "gone.mp4")? == .None
+        } catch { red.Refused { why } => { assert why == "" } }
+        for name in ["", ".", "..", "../.red/project.json", "/v/exports/a.mp4", "sub/a.mp4", "..\\a.mp4"] {
+            let why = try { let _ = red.find_export("/v", name)?; "" } catch { red.Refused { why } => why }
+            assert why.contains("exports folder")
+        }
+    }
+}

@@ -8,11 +8,23 @@
 ///   .red/project.json   the edit and its undo steps
 ///   .red/talk.json      chat, comments and drawings
 ///   .red/history/       the edit after each step
+///   .red/project.damaged-1.json   what `red recover` set aside
 ///   .red/versions/      named cuts independent of undo history
 ///   .red/words/         transcripts, one per file
 ///   .red/cache/         everything that can be made again
 /// ```
 namespace red
+
+/// The shape of the files in `.red`. Raise it whenever one of them gains a field or a field changes
+/// its meaning: an older Red would drop what it does not know the next time it saves, so it has to
+/// be told to keep away. Then teach [[red.Edit.upgrade]] to bring older files up to date.
+/// Files from before there was a number have none, which reads as 0.
+const SCHEMA: u64 = 1
+
+/// Brings an edit written at `schema` up to [[red.SCHEMA]], in memory only: a file is rewritten when
+/// the person next changes something. The project and each undo step are upgraded on their own,
+/// because old steps stay in `history/` as they were. Nothing has needed a change yet.
+pub fn Edit.upgrade(mut _e: Edit, _schema: u64) {}
 
 /// One undo step. `file` is the edit after it.
 @derive(Eq, Show, std.Json)
@@ -28,6 +40,8 @@ pub enum Author { You, Editor }
 
 @derive(Eq, Show, std.Json)
 pub struct Project {
+    /// First in the file, so it can be read even when the rest was cut short.
+    pub schema: u64 = 0
     /// Goes up with every change, undo included, so a watcher can tell something is new.
     pub revision: u64 = 0
     pub edit: Edit
@@ -43,6 +57,16 @@ pub fn Project.can_redo(p: Project) -> bool { p.at < p.steps.len() }
 
 const KEPT_STEPS: u64 = 300
 
+/// What is in a step's file: the edit after it, and what the project says about the step, so the
+/// list can be rebuilt when the project file is lost.
+@derive(std.Json)
+priv struct SavedStep {
+    schema: u64 = 0
+    who: Author = .You
+    what: str = ""
+    @std.Json(flatten: true) edit: Edit
+}
+
 pub fn red_dir(root: str) -> str { std.path.join(root, ".red") }
 
 pub fn cache_dir(root: str) -> str { std.path.join(red_dir(root), "cache") }
@@ -51,10 +75,17 @@ pub fn footage_dir(root: str) -> str { std.path.join(root, "footage") }
 
 priv fn project_file(root: str) -> str { std.path.join(red_dir(root), "project.json") }
 
-priv fn step_file(root: str, id: u64) -> str { std.path.join(std.path.join(red_dir(root), "history"), "${id}.json") }
+priv fn history_dir(root: str) -> str { std.path.join(red_dir(root), "history") }
+
+priv fn step_file(root: str, id: u64) -> str { std.path.join(history_dir(root), "${id}.json") }
 
 /// Whether `path` is there. A folder that cannot be read counts as "no".
 pub fn there(path: str) -> bool needs { std.sys.Fs } { try { std.sys.Fs.exists(path)? } catch { _ => false } }
+
+/// Like [[red.there]], for when taking "cannot tell" for "no" could write over someone's work.
+priv fn surely_there(path: str) -> bool needs { std.sys.Fs } fails { Refused } {
+    try { std.sys.Fs.exists(path)? } catch { e => fail trouble("Could not read", e) }
+}
 
 pub fn is_project(root: str) -> bool needs { std.sys.Fs } { there(project_file(root)) }
 
@@ -70,22 +101,41 @@ pub fn stamp(root: str) -> (i64, i64) needs { std.sys.Fs } {
 /// A file problem in words.
 pub fn trouble(what: str, e: std.sys.IoError) -> Refused { Refused { why: "${what}: ${e}." } }
 
+/// Replaces the file whole. It is on the disk before this returns, so files written one after the
+/// other also survive a power cut in that order.
 pub fn write_file(path: str, text: str) needs { std.sys.Fs } fails { Refused } {
-    let bytes = std.bytes.of_str(text)
-    try { std.sys.Fs.write_atomic(path, bytes)? } catch { e => fail trouble("Could not save", e) }
+    write_bytes(path, std.bytes.of_str(text))?
+}
+
+priv fn write_bytes(path: str, bytes: [u8]) needs { std.sys.Fs } fails { Refused } {
+    try { std.sys.Fs.write_durable(path, bytes, .Ordered)? } catch { e => fail trouble("Could not save", e) }
 }
 
 pub fn read_file<T: std.Json>(path: str) -> T needs { std.sys.Fs } fails { Refused } {
-    let text = try { std.sys.Fs.read_text(path)? } catch {
-        std.sys.IoError { kind, path } => fail trouble("Could not read", std.sys.IoError { kind, path: path.clone() })
-        std.Malformed { .. } => fail Refused { why: "${path} is not text." }
-    }
-    try { std.json.decode<T>(text)? } catch {
+    decoded<T>(path, read_bytes(path)?)?
+}
+
+priv fn read_bytes(path: str) -> Vec<u8> needs { std.sys.Fs } fails { Refused } {
+    try { std.sys.Fs.read(path)? } catch { e => fail trouble("Could not read", e) }
+}
+
+priv fn decoded<T: std.Json>(path: str, bytes: [u8]) -> T fails { Refused } {
+    refuse_newer(path, bytes)?
+    try { std.json.decode_bytes<T>(bytes)? } catch {
         std.json.Bad { .. } => fail Refused { why: "${path} is damaged and could not be read." }
     }
 }
 
-/// Makes `root` a project if it is not one yet. Never touches files that are already there.
+/// Reading a newer file would lose the parts this Red does not know, without a word.
+priv fn refuse_newer(path: str, bytes: [u8]) fails { Refused } {
+    let schema = try { std.json.Cursor.new(bytes).field("schema")?.as_u64()? } catch { _ => 0 }
+    if schema > SCHEMA {
+        fail Refused { why: "${path} was saved by a newer Red. Update Red to open it. Nothing was changed." }
+    }
+}
+
+/// Makes `root` a project if it is not one yet. Never touches files that are already there: when
+/// only the project file is gone, starting over would write over the steps it can be rebuilt from.
 pub fn open_project(root: str, format: Format) needs { std.sys.Fs } fails { Refused } {
     try {
         for d in ["footage", "exports", ".red/history", ".red/words", ".red/cache"] {
@@ -93,16 +143,127 @@ pub fn open_project(root: str, format: Format) needs { std.sys.Fs } fails { Refu
         }
     } catch { e => fail trouble("Could not set up the project folder", e) }
     if is_project(root) { return }
+    let turn = take_turn(root)?
+    defer std.sys.Fs.close_quiet(move turn)
+    // Another program may have made it since.
+    if surely_there(project_file(root))? { return }
+    // Step 1 alone is an empty video, left when the program was stopped right here.
+    if step_ids(root)?.find_index({ id => id > 1 }) is .Some(_) {
+        fail Refused { why: "The project file is missing, but its undo steps are still there. ${recover_hint(root)}" }
+    }
     let first = Step { id: 1, who: .You, what: "New video" }
-    let p = Project { edit: Edit.start(format), steps: [move first], at: 1, next_step: 2 }
-    write_file(step_file(root, 1), std.json.encode<Edit>(p.edit))?
+    let p = Project { schema: SCHEMA, edit: Edit.start(format), steps: [move first], at: 1, next_step: 2 }
+    write_step(root, p.steps[0], p.edit)?
     write_file(project_file(root), std.json.encode<Project>(p))?
 }
 
 pub fn load(root: str) -> Project needs { std.sys.Fs } fails { Refused } {
-    let p = read_file<Project>(project_file(root))?
-    if p.edit.fault() is .Some(why) { fail Refused { why: "The project file is damaged: ${why}." } }
+    project_in(root, read_bytes(project_file(root))?)?
+}
+
+priv fn project_in(root: str, bytes: [u8]) -> Project fails { Refused } {
+    refuse_newer(project_file(root), bytes)?
+    let p = try { std.json.decode_bytes<Project>(bytes)? } catch {
+        std.json.Bad { .. } => fail Refused { why: "The project file is damaged and could not be read. ${recover_hint(root)}" }
+    }
+    p.edit.upgrade(p.schema)
+    p.schema = SCHEMA
+    if p.edit.fault() is .Some(why) { fail Refused { why: "The project file is damaged: ${why}. ${recover_hint(root)}" } }
     p
+}
+
+priv fn recover_hint(root: str) -> str { "To bring back the last saved edit, run: red recover \"${root}\"" }
+
+priv fn write_step(root: str, s: Step, e: Edit) needs { std.sys.Fs } fails { Refused } {
+    let saved = SavedStep { schema: SCHEMA, who: s.who, what: s.what.clone(), edit: e.clone() }
+    write_file(step_file(root, s.id), std.json.encode<SavedStep>(saved))?
+}
+
+priv fn step_in(path: str, bytes: [u8]) -> SavedStep fails { Refused } {
+    let s = decoded<SavedStep>(path, bytes)?
+    s.edit.upgrade(s.schema)
+    if s.edit.fault() is .Some(why) { fail Refused { why: "${path} is damaged: ${why}." } }
+    s
+}
+
+/// The steps that have a file, oldest first.
+priv fn step_ids(root: str) -> Vec<u64> needs { std.sys.Fs } fails { Refused } {
+    let out: Vec<u64> = []
+    for f in try { std.sys.Fs.list(history_dir(root))? } catch { e => fail trouble("Could not read the undo steps", e) } {
+        let id = try { std.num.parse_u64(f.name.replace(".json", ""))? } catch { _ => continue }
+        if f.name == "${id}.json" { out.push(id) }
+    }
+    out.sort()
+    out
+}
+
+/// Far past any number that can have been given out, for when the last one is not known.
+const FAR: u64 = 1_000_000
+
+/// Rebuilds a project whose file is damaged or gone from its undo steps, and says what it did. The
+/// person has to ask for this: the last step is the best guess at the edit, not a certain one.
+pub fn recover(root: str) -> str needs { std.sys.Fs } fails { Refused } {
+    if !there(history_dir(root)) { fail Refused { why: "${root} is not a Red project." } }
+    let turn = take_turn(root)?
+    defer std.sys.Fs.close_quiet(move turn)
+    let path = project_file(root)
+    let old: Option<Vec<u8>> = if surely_there(path)? { .Some(read_bytes(path)?) } else { .None }
+    if old is .Some(bytes) {
+        refuse_newer(path, bytes)?
+        if (try project_in(root, bytes)) is .Ok(_) { fail Refused { why: "This project opens as it is. There is nothing to recover." } }
+    }
+    let steps: Vec<Step> = []
+    let last: Option<Edit> = .None
+    let next_id: u64 = 1
+    let top: u64 = 0
+    let lost: u64 = 0
+    for id in step_ids(root)? {
+        let file = step_file(root, id)
+        let bytes = read_bytes(file)?
+        refuse_newer(file, bytes)?
+        top = id
+        let s = try { step_in(file, bytes)? } catch { Refused { .. } => { lost += 1; continue } }
+        lost = 0
+        steps.push(Step { id, who: s.who, what: if s.what.is_empty() { "Step ${id}" } else { s.what.clone() } })
+        next_id = std.num.max<u64>(next_id, s.edit.next_id)
+        last = .Some(s.edit.clone())
+    }
+    let .Some(edit) = last else {
+        fail Refused { why: "None of the undo steps can be read, so there is nothing to rebuild the project from. Nothing was changed." }
+    }
+    // A media id also names a transcript, so one given out in a lost step must not come back.
+    edit.next_id = if lost > 0 { next_id + FAR } else { next_id }
+    while steps.len() > KEPT_STEPS { let _ = steps.try_remove(0) }
+    // Undo raises the revision but leaves no file, so without the old number only a big jump is sure
+    // to pass it. A step never has a higher number than the revision after it plus one.
+    let before: Option<u64> = if old is .Some(bytes) { revision_in(bytes) } else { .None }
+    let revision = 1 + if before is .Some(n) { std.num.max<u64>(n, top) } else { top + FAR }
+    let p = Project { schema: SCHEMA, revision, edit: move edit, steps: move steps, at: 0, next_step: revision + 1 }
+    p.at = p.steps.len()
+    let said = "Brought back the edit after \"${p.steps[p.at - 1].what}\", ${clock(p.edit.length())} long, with ${p.at} steps of history."
+    if lost > 0 { said.push("\nNewer steps could not be read (${lost}), so the latest changes are missing.") }
+    said.push("\nIf you had just undone something, it may be back. Undo takes it away again.")
+    // Copied, not moved: there is a project file at every moment, so nothing takes this for a new folder.
+    if old is .Some(bytes) {
+        let n: u64 = 1
+        while surely_there(aside_file(root, n))? { n += 1 }
+        write_bytes(aside_file(root, n), bytes)?
+        said.push("\nThe damaged file is kept as ${aside_file(root, n)}")
+    }
+    write_file(path, std.json.encode<Project>(p))?
+    said
+}
+
+priv fn aside_file(root: str, n: u64) -> str { std.path.join(red_dir(root), "project.damaged-${n}.json") }
+
+/// The revision in a damaged project file. It is near the start, so it often outlives the rest. The
+/// edit has to follow it, or the number itself may have been cut short.
+priv fn revision_in(bytes: [u8]) -> Option<u64> {
+    let c = std.json.Cursor.new(bytes)
+    try {
+        let _ = c.field("edit")?
+        .Some(c.field("revision")?.as_u64()?)
+    } catch { _ => .None }
 }
 
 /// Waits until no other program is changing the project or the talk. Closing the file gives the
@@ -143,20 +304,19 @@ pub fn change_at(root: str, expected: Option<u64>, who: Author, what: str, f: |m
     if p.edit == before { return p }
     if p.edit.fault() is .Some(why) { fail Refused { why: "That would break the timeline: ${why}." } }
     // A change after an undo drops the steps that were undone.
-    while p.steps.len() > p.at { drop_step(root, p.steps.try_pop()) }
-    let id = p.next_step
-    write_file(step_file(root, id), std.json.encode<Edit>(p.edit))?
-    p.steps.push(Step { id, who, what: what.clone() })
+    let gone: Vec<u64> = []
+    while p.steps.len() > p.at { if p.steps.try_pop() is .Some(s) { gone.push(s.id) } }
+    p.steps.push(Step { id: p.next_step, who, what: what.clone() })
     p.next_step += 1
-    while p.steps.len() > KEPT_STEPS { drop_step(root, p.steps.try_remove(0)) }
+    while p.steps.len() > KEPT_STEPS { if p.steps.try_remove(0) is .Some(s) { gone.push(s.id) } }
     p.at = p.steps.len()
     p.revision += 1
+    // The order matters when the program stops half-way: the project never names a step that has no
+    // file. A step nobody names does no harm, because its number is written over or never used again.
+    write_step(root, p.steps[p.at - 1], p.edit)?
     write_file(project_file(root), std.json.encode<Project>(p))?
+    for id in gone { let _ = try std.sys.Fs.remove(step_file(root, id)) }
     p
-}
-
-priv fn drop_step(root: str, move s: Option<Step>) needs { std.sys.Fs } {
-    if s is .Some(step) { let _ = try std.sys.Fs.remove(step_file(root, step.id)) }
 }
 
 /// Steps back (or forward) through the undo steps. Returns what was undone or redone.
@@ -173,8 +333,9 @@ pub fn travel_at(root: str, expected: Option<u64>, back: bool) -> str needs { st
     if !back && !p.can_redo() { fail Refused { why: "There is nothing to redo." } }
     let to = if back { p.at - 1 } else { p.at + 1 }
     let what = p.steps[if back { p.at - 1 } else { p.at }].what.clone()
-    let then = read_file<Edit>(step_file(root, p.steps[to - 1].id))?
-    p.edit.restore_cut(move then)
+    let file = step_file(root, p.steps[to - 1].id)
+    let then = step_in(file, read_bytes(file)?)?
+    p.edit.restore_cut(then.edit.clone())
     p.at = to
     p.revision += 1
     write_file(project_file(root), std.json.encode<Project>(p))?
@@ -215,6 +376,7 @@ pub struct Spot { pub x: i64, pub y: i64 }
 
 @derive(Eq, Show, std.Json)
 pub struct Talk {
+    pub schema: u64 = 0
     pub revision: u64 = 0
     pub notes: Vec<Note> = []
     pub next_id: u64 = 1
@@ -234,6 +396,7 @@ pub fn change_talk(root: str, f: |mut Talk| -> Result<(), Refused>) -> Talk need
     defer std.sys.Fs.close_quiet(move turn)
     let t = load_talk(root)?
     f(mut t)?
+    t.schema = SCHEMA
     t.revision += 1
     write_file(talk_file(root), std.json.encode<Talk>(t))?
     t
