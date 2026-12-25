@@ -105,7 +105,9 @@ Ranking uses word matches and English speech cues. Review the original context, 
 
 ### Editing by transcript
 
-Open **Transcript** once there is speech on the timeline. Search for a phrase and use **Previous** or **Next** to find an occurrence. Click a word to seek and select it. Click another to extend the selection. **Delete passage** removes the time between the start of the first word and the end of the last, including pauses and overlays. Music tracks stay in place. **Undo** restores the passage. Red refuses a partial cut through a manually corrected caption when it cannot safely split the text.
+Open **Transcript** once there is speech on the timeline. Search for a phrase and use **Previous** or **Next** to find an occurrence. Click a word to seek and select it. Click another to extend the selection. **Preview cut** plays across the proposed join. Use **Apply cut** to keep it or **Cancel preview** to return to the saved timeline. **Delete passage** removes the time between the start of the first word and the end of the last, including pauses and overlays. Music tracks stay in place. **Undo** restores the passage. Red refuses a partial cut through a manually corrected caption when it cannot safely split the text.
+
+Export the visible timeline captions with `red subtitles FOLDER captions.srt` or `red subtitles FOLDER captions.vtt`. Both formats use the edited caption text and timeline timing.
 
 ### Saved versions
 
