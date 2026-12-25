@@ -121,7 +121,7 @@ Ask Red to **save this cut as Opening A**, **list my saved cuts**, or **restore 
 - Use `transcript` with `{"words":true}` and no media ID for numbered timeline words. Send `cut_words` the number from the revision header as `expected_revision`, one-based inclusive `first` and `last` numbers, and the exact `quote` joined with spaces. Refresh after each edit.
 - Call `transcript` with a media ID first. Then `find_moments` with `{"query":"first attempt"}` searches cached transcripts, including unused takes. Results are source seconds, up to 20 matches. Narrow by `media` to search one file. Matching ignores ASCII case and splits on ASCII punctuation.
 - Read the revision from `look` and send it as `expected_revision` with `edit`, `captions`, `tighten` and `undo`. On conflict, read the new timeline and reconsider the request. Older clients can omit this field, so their edits may still apply to a changed timeline.
-- Run `validate_edit` to check for gaps in visible video, empty text, short captions and estimated text placement issues. Times are frame ranges with an exclusive end. Pass `offset` in steps of 50 for more findings. Inspect warnings before changing anything. A title over black can be deliberate.
+- Run `validate_edit` to check for gaps in visible video, missing source files, empty text, short or overlapping captions (identified by `clip` and `related_clip` for overlaps) and estimated text placement issues. Times are frame ranges with an exclusive end. Pass `offset` in steps of 50 for more findings. Inspect warnings before changing anything. A title over black can be deliberate.
 
 ## Work on Red
 

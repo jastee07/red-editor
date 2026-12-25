@@ -7,6 +7,7 @@ pub struct Finding {
     pub from: i64
     pub to: i64
     pub clip: u64 = 0
+    pub related_clip: u64 = 0
 }
 
 @derive(Eq, Show, std.Json)
@@ -17,13 +18,42 @@ pub struct EditReport {
     pub findings: Vec<Finding> = []
 }
 
+priv struct CaptionSpan { from: i64, to: i64, id: u64 }
 priv struct PictureSpan { from: i64, to: i64 }
 
 /// A title over black may be deliberate. Report uncovered stretches for inspection,
 /// taking the union of all visible video layers so cutaways can cover the main track.
 pub fn validate_edit(p: Project, offset: u64) -> EditReport {
-    let spans: Vec<PictureSpan> = []
+    timeline_report(p, offset, [])
+}
+
+/// Check files only for live projects. Draft planning stays independent of the filesystem.
+pub fn validate_project(root: str, p: Project, offset: u64) -> EditReport needs { std.sys.Fs } {
     let issues: Vec<Finding> = []
+    let length = p.edit.length()
+    for t in p.edit.tracks {
+        if t.kind == .Text { continue }
+        for c in t.clips {
+            let end = std.num.min<i64>(length, c.end())
+            if end <= c.start { continue }
+            let visible = t.kind == .Video && !t.hidden
+            let audible = !t.muted && c.volume > 0
+            if !visible && !audible { continue }
+            if p.edit.find_media(c.media) is .Some(i) {
+                let m = p.edit.media[i]
+                if !visible && !m.sound { continue }
+                if there(media_path(root, m)) { continue }
+            }
+            issues.push(Finding { code: "missing_media", from: c.start, to: end, clip: c.id })
+        }
+    }
+    timeline_report(p, offset, issues)
+}
+
+priv fn timeline_report(p: Project, offset: u64, initial: Vec<Finding>) -> EditReport {
+    let captions: Vec<CaptionSpan> = []
+    let spans: Vec<PictureSpan> = []
+    let issues = initial.clone()
     let (w, h) = p.edit.format.size()
     for t in p.edit.tracks {
         if t.hidden || t.kind == .Audio { continue }
@@ -38,6 +68,9 @@ pub fn validate_edit(p: Project, offset: u64) -> EditReport {
                 issues.push(Finding { code: "empty_text", from: c.start, to: c.end(), clip: c.id })
                 continue
             }
+            if c.look == .Caption {
+                captions.push(CaptionSpan { from: c.start, to: c.end(), id: c.id })
+            }
             if c.look == .Caption && c.len < FPS / 2 {
                 issues.push(Finding { code: "short_caption", from: c.start, to: c.end(), clip: c.id })
             }
@@ -50,6 +83,16 @@ pub fn validate_edit(p: Project, offset: u64) -> EditReport {
                     break
                 }
             }
+        }
+    }
+    captions.sort_by({ a, b => a.from.cmp(b.from) })
+    for i in 0..captions.len() {
+        let a = captions[i]
+        for j in (i + 1)..captions.len() {
+            let b = captions[j]
+            if b.from >= a.to { break }
+            issues.push(Finding { code: "caption_overlap", from: b.from,
+                to: std.num.min<i64>(a.to, b.to), clip: a.id, related_clip: b.id })
         }
     }
     spans.sort_by({ a, b => a.from.cmp(b.from) })
