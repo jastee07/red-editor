@@ -1,1 +1,64 @@
-# red-editor
+# Red
+
+A video editor for people who don't edit. You talk to an agent, it does the cutting. You both work on the same timeline.
+
+- **Talk.** Say what you want: "Make a first cut from my footage", "Take out the pauses and add captions".
+- **Comment.** Stop the video where something is off and pin a comment there. It stays with that moment when the edit changes. Collect a few, then send them together.
+- **Draw.** Press Draw and mark the picture. The agent sees the frame with your marks on it.
+- **Edit yourself, if you like.** Drag clips and their edges, split, delete. Every change can be undone, yours and the agent's.
+- **Layers.** Text, b-roll, main footage and music each have their own tracks.
+- **Shapes.** YouTube (16:9), Reel (9:16, also for Shorts and TikTok), Square (1:1) and Portrait (4:5). Switch at any time. Text wraps to fit; ask the agent to check the framing.
+
+Red is a native app written in [Blood](https://github.com/anomalyco/blood), with its own window and no web browser inside. ffmpeg makes the pictures and the sound. The agent is [Claude Code](https://code.claude.com/docs), using your own sign-in.
+
+> Blood is an early pre-alpha language, so expect rough edges. Red never changes your original files.
+
+## Set up on a Mac
+
+You need macOS 15 or newer on Apple Silicon, and [Homebrew](https://brew.sh). Red has been tested on Linux only, so the Mac steps have not been tried yet.
+
+```sh
+xcode-select --install
+brew install ffmpeg-full && brew link --force ffmpeg-full
+
+curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh && sh install.sh
+export PATH="$HOME/.blood/bin:$PATH"
+
+git clone https://github.com/jastee07/red-editor && cd red-editor
+blood build red.main -o red
+./red doctor
+```
+
+`red doctor` says what is still missing and how to get it. You need Claude Code, signed in. Captions, and cutting by what is said, also need speech recognition: `brew install whisper-cpp` and the model that `red doctor` names.
+
+## Set up on Linux
+
+You need Clang 16 or newer, ffmpeg, Claude Code, a Vulkan driver, and [wgpu-native](https://github.com/gfx-rs/wgpu-native/releases) with its headers in `/usr/local/include/webgpu` and its library in `/usr/local/lib`. Then run `tools/build-linux.sh`, which explains why Linux needs its own script.
+
+## Make a video
+
+```sh
+./red                          # opens ~/Red/My first video
+./red "$HOME/Red/Bread reel"   # opens or starts another one
+```
+
+1. Press **Add files**, or put files in the project's `footage` folder.
+2. Say what you are making, who it is for and how long it should be.
+3. Watch it. Comment and draw where you want changes, then send.
+4. Press **Export**. The finished video goes in the project's `exports` folder.
+
+Click the picture or the timeline first to use these keys: Space plays, the arrows step one frame (one second with Shift), S splits, D draws, Delete removes the selected clip, and Cmd+Z undoes.
+
+## Good to know
+
+- Your message goes to Claude, and so do the frames and transcripts it asks to see. The footage files stay on your computer.
+- Files you add stay where they are. If you move one, Red cannot find it.
+- Speech is recognised on your computer.
+
+## Other agents
+
+`red mcp FOLDER` serves the same editing tools over MCP, so another agent can work on a project, even while the window is open. `red help` lists the other commands.
+
+## Work on Red
+
+`core/` holds the timeline, rendering and agent tools, and `app/` holds the window. Check changes with `blood check` and `blood test core`.

@@ -46,6 +46,48 @@ pub fn run_tool(cmd: std.sys.Command, limit: u64) -> std.sys.BytesOutput needs {
     out
 }
 
+/// Encodes one piece of the video, telling `told` how far the whole of it is: `from` frames were
+/// done before, of `total`. A failure carries the last line that is not progress.
+priv fn encode(cmd: std.sys.Command, from: i64, total: i64, told: |i64| -> ()) needs { std.sys.Process } fails { Refused } {
+    let options = std.sys.SpawnOptions.piped()
+    options.stderr = .MergeStdout
+    // It stays in this program's group, so stopping the export stops it too.
+    options.own_group = false
+    let c = try { std.sys.spawn_io(cmd, options)? } catch {
+        e => fail Refused { why: if e.kind is .NotFound { "`${cmd.program}` is not installed. Run `red doctor` to see what is missing." } else { "`${cmd.program}` could not start." } }
+    }
+    c.close_stdin()
+    let said = "it gave no reason"
+    let heard = std.bytes.Bytes.new()
+    let last = from * 92 / total
+    while (try { c.read_stdout_some(mut heard)? } catch { _ => 0u64 }) > 0 {
+        for line in take_lines(mut heard) {
+            if line.starts_with("frame=") {
+                let now = (from + (std.num.parse_i64(line[6..].trim()) ?? 0)) * 92 / total
+                if now > last { last = now; told(now) }
+            } else if !line.trim().is_empty() && !line.contains("=") { said = line.trim() }
+        }
+    }
+    let worked = try { c.close_exit()? is .Code { code: 0 } } catch { _ => false }
+    if !worked { fail Refused { why: "`${cmd.program}` failed: ${said}" } }
+}
+
+/// The whole lines in `b`. What follows the last line break stays in `b`.
+pub fn take_lines(mut b: std.bytes.Bytes) -> Vec<str> {
+    let out: Vec<str> = []
+    let from: u64 = 0
+    let all = b.view_of()
+    for i in 0..all.len {
+        if all[i] != 10u8 { continue }
+        out.push(std.bytes.to_str(all[from..i]) ?? "")
+        from = i + 1
+    }
+    let rest = std.bytes.Bytes.new()
+    rest.push_bytes(all[from..])
+    b = move rest
+    out
+}
+
 priv fn last_line(s: str) -> str {
     let best = "it gave no reason"
     for line in s.lines() { if !line.trim().is_empty() { best = line.trim() } }
@@ -336,11 +378,10 @@ pub fn export_video(root: str, e: Edit, out: str, told: |i64| -> ()) needs { std
             "-filter_complex", j.filter.clone(), "-map", "[v]", "-frames:v", "${to - from}"
             "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p", "-g", "${FPS * 2}"
             "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv"
-            "-video_track_timescale", "30000", name.clone()
+            "-video_track_timescale", "30000", "-progress", "pipe:1", "-stats_period", "0.5", name.clone()
         ] { args.push(a.clone()) }
-        let _ = run_tool(ffmpeg(root, args), 1_000_000)?
+        encode(ffmpeg(root, args), from, total, { percent => told(percent) })?
         from = to
-        told(from * 92 / total)
     }
     let sound_file = file_name(mix(root, e, true)?)
     told(96)

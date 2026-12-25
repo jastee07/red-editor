@@ -308,10 +308,13 @@ fn hear_export(mut s: Model, mut c: Crew) -> bool needs { std.sys.Process } {
 }
 
 fn hear_helper(mut s: Model, mut c: Crew) -> bool needs { std.sys.Process } fails { Refused } {
-    if !(c.helper.hear(mut c.helper_said, 1_000_000) is .Finished { .. }) { return false }
+    let .Finished { code } = c.helper.hear(mut c.helper_said, 1_000_000) else { return false }
     c.helper_said.push_bytes(std.bytes.of_str("\n"))
     let paths: Vec<str> = []
-    for line in take_lines(mut c.helper_said) { if line.starts_with("/") { paths.push(line.clone()) } }
+    for line in take_lines(mut c.helper_said) {
+        if line.starts_with("/") { paths.push(line.clone()) }
+        if s.adding && code != 0 && line.starts_with("red: ") { s.notice = line[5..].clone() }
+    }
     let picked = c.picking
     c.picking = false
     s.adding = false
@@ -325,7 +328,7 @@ fn add_files(mut s: Model, mut c: Crew, paths: Vec<str>) needs { std.sys.Process
     for p in paths { cmd.args.push(p.clone()) }
     c.helper_said.clear()
     s.adding = true
-    c.helper.start(cmd, "", false)?
+    c.helper.start(cmd, "", true)?
 }
 
 /// Adds files that were dropped in the footage folder, once they have stopped growing.

@@ -29,6 +29,7 @@ pub enum Msg {
     Redo
     Export
     ShowExport
+    ShowFootage
     Shape { choice: u64 }
     Closer { by: i64 }
     Tab { choice: u64 }
@@ -277,6 +278,7 @@ pub fn update(mut s: Model, move m: Msg, mut c: ui.Cmds<Msg>) needs { std.sys.Fs
         .Export => {
             if s.percent is .Some(_) { s.wants.push(.StopExport) } else { s.exported = ""; s.notice = ""; s.wants.push(.Export) }
         }
+        .ShowFootage => s.wants.push(.OpenFolder { path: footage_dir(s.root) })
         .ShowExport => s.wants.push(.OpenFolder { path: std.path.join(s.root, "exports") })
         .Shape { choice } => {
             let shapes: Vec<Format> = [.Youtube, .Vertical, .Square, .Portrait]

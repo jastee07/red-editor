@@ -65,10 +65,15 @@ priv fn command(args: Vec<str>) needs { std.sys.Env, std.sys.Fs, std.sys.Process
     match verb {
         "add" => {
             let _ = need(args, 2, "which file")?
+            // One file that cannot be used does not keep the others out.
+            let bad = ""
             for i in 2..args.len() {
-                let id = red.import_file(root, .You, full_path(args[i]))?
-                say("${id} ${red.file_name(args[i])}")
+                try {
+                    let id = red.import_file(root, .You, full_path(args[i]))?
+                    say("${id} ${red.file_name(args[i])}")
+                } catch { red.Refused { why } => bad.push(" ${why}") }
             }
+            if !bad.is_empty() { fail red.Refused { why: bad.trim() } }
         }
         "edit" => {
             let actions = try { std.json.decode<Vec<red.Action>>(need(args, 2, "what to change")?)? } catch {

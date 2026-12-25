@@ -37,7 +37,7 @@ pub fn Kid.end(move k: Kid) needs { std.sys.Process } {
 }
 
 priv fn drop(move c: Option<std.sys.IoChild>) needs { std.sys.Process } {
-    if move c is .Some(c) { c.abort() }
+    if move c is .Some(running) { running.abort() }
 }
 
 /// Moves what the helper has written into `into`, until there is nothing more or `into` holds
@@ -59,20 +59,4 @@ pub fn Kid.hear(mut k: Kid, mut into: std.bytes.Bytes, enough: u64) -> Heard nee
     }
     let code: i64 = try { match c.close_exit()? { .Code { code } => code.to_i64(), _ => -1 } } catch { _ => -1 }
     .Finished { code }
-}
-
-/// The whole lines in `b`. What follows the last line break stays in `b`.
-pub fn take_lines(mut b: std.bytes.Bytes) -> Vec<str> {
-    let out: Vec<str> = []
-    let from: u64 = 0
-    let all = b.view_of()
-    for i in 0..all.len {
-        if all[i] != 10u8 { continue }
-        out.push(std.bytes.to_str(all[from..i]) ?? "")
-        from = i + 1
-    }
-    let rest = std.bytes.Bytes.new()
-    rest.push_bytes(all[from..])
-    b = move rest
-    out
 }

@@ -83,6 +83,7 @@ priv fn welcome(s: Model, mut v: ui.View<Msg>) {
     if s.shown.media.is_empty() {
         v.text("w1", "Start with your footage", big)
         v.text("w2", "Add clips, photos and music, or drop them in the footage folder. Then say what you want to make, and your editor builds it.", body)
+        press(mut v, "folder", "Open the footage folder", .Plain, .ShowFootage)
         return
     }
     v.text("w1", "What are we making?", big)
