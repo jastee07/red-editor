@@ -240,6 +240,8 @@ The desktop keeps up to 16 MiB of recently requested still pixels and keys in me
 
 Run `python3 tools/benchmark_preview.py` after fetching the Blood packages. It builds the desktop player in a temporary workspace without opening a window, counts FFmpeg launches and compares decoded pixels. It times the player call through delivery of a 1280×720 frame. Screen drawing and input latency are excluded. It also checks 2,000 playhead lookups and project durations against a full scan of an hour-long timeline with 3,600 captions. This second timing excludes media decoding.
 
+On Linux and macOS the same command plays the last three seconds of an hour-long edit with 1,200 cuts of one source and 3,600 captions. It reports first and repeat seek times, time to the first moving picture and frames delivered at 640×360. It samples resident memory every 50 ms with `ps`. The combined figure includes FFmpeg, may count shared pages twice and can miss short peaks. The test excludes audio playback and the rest of the desktop app.
+
 Run `python3 tools/benchmark_captions.py /path/to/baseline /path/to/candidate` to time caption generation for an hour of synthetic word timings. It compares three runs per build, including the MCP request and save, checks output and verifies Undo. Transcription time is excluded.
 
 Run `python3 tools/benchmark_graphics.py /path/to/baseline /path/to/candidate` with both CLI builds on the same idle machine. By default each renders a five-second square video with two animated graphics three times. The tool reports median still capture time, export throughput, peak child memory and how many frames of the final exports differ after decoding. It measures the headless CLI, so use a separate desktop playback test for interactive frame rates.
