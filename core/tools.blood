@@ -20,6 +20,7 @@ pub const GUIDE: str = """
     - Look before you cut: `filmstrip` for a file or a stretch of the video, `see` for one frame, `transcript` for what is said. Judge from what you saw and heard, not from file names.
     - A comment with a drawing marks a spot on the picture. Call `see` with that comment's id: the drawing is painted on in red.
     - Make changes with `edit`, several at once when they belong together. The person sees them at once and can undo each `edit` as one step, so `summary` should name the change in their words ("Cut the slow start").
+    - For a smooth zoom toward a drawing use zoom_point, review its action and pass it to edit with the returned revision. A zoom replaces the previous move on that clip. Split first for separate moves.
     - To follow a moving detail use track_point with a drawing number or a point. Review the proposed action, then use edit with its revision. For a label or arrow reuse its keys on a layer with bleed and no entrance. Stop at lost or cut and ask for a new point if uncertain.
     - To balance speech, check_audio on representative sections of each speaker. Only use suggested_volume for a clip you know contains dialogue. Set its volume in edit using the report revision. If music covers word starts try duck with lookahead_ms 10. Recheck and listen for possible clicks before changing joins.
     - After cutting or adding text, run `validate_edit` and inspect warnings. A gap may be intentional, such as a title over black. So may a graphic near text: `see` it before you change it.
@@ -100,6 +101,7 @@ const FIELDS_SCHEMA: str = r#"{"type":"array","description":"New values for the 
 pub fn tool_list() -> Vec<(str, str, str)> {
     let clip = r#""clip":{"type":"integer"}"#
     let actions = r#"{"type":"array","minItems":1,"items":{"oneOf":[
+        {"type":"object","additionalProperties":false,"required":["do","clip"],"description":"Replace the zoom on one full-frame cover clip. at is timeline seconds. duration includes both ramps in seconds. x and y are frame percentages. Use percent 100 to clear.","properties":{"do":{"const":"zoom"},CLIP,"at":{"type":"number","minimum":0},"x":{"type":"number","minimum":0,"maximum":100},"y":{"type":"number","minimum":0,"maximum":100},"percent":{"type":"integer","minimum":100,"maximum":300},"duration":{"type":"number"},"ramp":{"type":"number"}}},
         {"type":"object","additionalProperties":false,"required":["do","lookahead_ms"],"description":"Lower music just before speech, for the whole video. Use 0 to reset.","properties":{"do":{"const":"duck"},"lookahead_ms":{"type":"integer","minimum":0,"maximum":30}}},
         {"type":"object","additionalProperties":false,"required":["do","media"],"description":"Put a file on the timeline","properties":{"do":{"const":"place"},"media":{"type":"integer"},"track":{"type":"integer","description":"Left out: the main track, or the first sound track"},"start":{"type":"number","description":"Left out: after the last clip on the track"},"from":{"type":"number","description":"Start of the part to use, in the file"},"to":{"type":"number","description":"End of the part to use, in the file"},"insert":{"type":"boolean","description":"Push everything after start later to make room"},"style":STYLE}},
         {"type":"object","additionalProperties":false,"required":["do","text","start","duration"],"description":"Put words on screen","properties":{"do":{"const":"text"},"text":{"type":"string"},"start":{"type":"number"},"duration":{"type":"number"},"track":{"type":"integer"},"look":{"enum":["title","hook","caption","label"],"description":"title: large, centred. hook: dark on white boxes near the top, for the opening of a reel. caption: outlined, low. label: small on a dark box, for names and places."},"style":STYLE}},
@@ -144,6 +146,7 @@ pub fn tool_list() -> Vec<(str, str, str)> {
         ("undo", "Take back the last change to the video. With `redo` true, bring it back.", revision_schema(r#""redo":{"type":"boolean"}"#, "")),
         ("answer_comment", "Mark a comment as dealt with and tell the person what you did about it, in one sentence.", schema(r#""comment":{"type":"integer"},"text":{"type":"string"},"done":{"type":"boolean","description":"False when you still need something from them. Default true."}"#, r#""comment","text""#)),
         ("export", "Write the finished video to the project's exports folder. Takes a while.", schema("", "")),
+        ("zoom_point", "Read-only. Propose a zoom on the top visible picture toward a drawing at its timeline time. Duration includes both ramps. Returns an action and revision.", schema(r#""note":{"type":"integer"},"duration":{"type":"number","default":2},"ramp":{"type":"number","default":0.4},"percent":{"type":"integer","minimum":101,"maximum":300,"default":160}"#, r#""note""#)),
         ("track_point", "Read-only. Follow the center of a drawing's first stroke (note), or give from in seconds and x,y as percentages from top left. Returns an editable ring action, similarity per key, and first excluded frame at 30 fps. Reseed after lost or cut. Review before applying.", schema(r#""note":{"type":"integer"},"from":{"type":"number","minimum":0},"x":{"type":"number","minimum":0,"maximum":100},"y":{"type":"number","minimum":0,"maximum":100},"seconds":{"type":"number","maximum":5,"default":2}"#, "")),
         ("check_audio", "Read-only section of the timeline. Input in seconds, output times in frames. Measures non-music and music separately before ducking. Null means unmeasurable. suggested_volume is a whole-clip percent for one audible non-music clip, assuming speech. Review possible_clicks at clip edges.", schema(r#""from":{"type":"number","minimum":0},"seconds":{"type":"number","exclusiveMinimum":0,"maximum":30,"default":5}"#, "")),
         ("check_export", "Play an exported video through and report problems in JSON: a missing or damaged file, a length that no longer matches the timeline, black the timeline does not explain, and sound that is silent, clipping or far from -14 LUFS. Also gives loudness and true peak. Frames are [from,to) at fps. Takes a while on long videos. Changes nothing. A clean result does not prove the export shows the latest edit: see project_changed_since.", schema(r#""file":{"type":"string","description":"Name of a file in the exports folder. Left out: the newest export"}"#, "")),
@@ -228,6 +231,7 @@ pub fn call_tool(root: str, name: str, args: str) -> Reply
             let _ = read_args<NoArgs>(args)?
             .Text(overview(root)?)
         }
+        "zoom_point" => .Text(zoom_point(root, read_args<ZoomArgs>(args)?)?)
         "track_point" => .Text(track_point(root, read_args<TrackArgs>(args)?)?)
         "check_audio" => .Text(std.json.encode<Balance>(check_audio(root, read_args<AudioArgs>(args)?)?))
         "validate_edit" => {
@@ -497,6 +501,7 @@ priv fn clip_line(e: Edit, c: Clip) -> str {
     if c.fit != .Cover { out.push(if c.fit == .Blur { ", fit blur" } else { ", fit contain" }) }
     if c.x != plain.x || c.y != plain.y { out.push(", at x ${c.x} y ${c.y}") }
     if c.scale != 100 { out.push(", scale ${c.scale}") }
+    if c.zoom is .Some(z) { out.push(", zoom ${z.percent}% from frame ${c.start + z.start} for ${z.len} frames, ramp ${z.ramp} frames toward ${decimal(z.x.to_f64() / 100.0, 2)}% ${decimal(z.y.to_f64() / 100.0, 2)}%") }
     if c.focus_x != 50 || c.focus_y != 50 { out.push(", focus ${c.focus_x} ${c.focus_y}") }
     if c.brightness != 100 { out.push(", brightness ${c.brightness}") }
     if c.contrast != 100 { out.push(", contrast ${c.contrast}") }

@@ -74,13 +74,13 @@ def old_project(project):
 def older(red, project):
     file = project / ".red/project.json"
     before = file.read_bytes()
-    assert saved(project).get("schema", 0) < 7
+    assert saved(project).get("schema", 0) < 8
     assert shown(red, project) == ["One"]
     assert not calls(red, project, [("look", {})])[0][0]
     assert file.read_bytes() == before, "opening rewrote the file"
     check_history(red, project)
     edit(red, project, "Three", 1)
-    assert saved(project)["schema"] == 7 and shown(red, project) == ["One", "Three"]
+    assert saved(project)["schema"] == 8 and shown(red, project) == ["One", "Three"]
     check_history(red, project)
 
 

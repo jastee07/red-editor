@@ -1,0 +1,44 @@
+namespace red.zoom_tests
+
+test "zoom retains its clock when split, trimmed or moved and can be cleared" {
+    let e = red.action_tests.sample()
+    red.action_tests.done(mut e, [
+        .Place { media: 10, start: .Some(1.0), to: .Some(4.0) },
+        .Zoom { clip: 20, at: 1.5, duration: 2.0, x: 95.0, y: 5.0 }
+    ])
+    let c = e.tracks[0].clips[0].clone()
+    assert c.zoom_filter(0, 15, 320, 180) == ""
+    let before = c.zoom_filter(24, 10, 320, 180)
+    assert before.contains("zoompan")
+    red.action_tests.done(mut e, [.Split { clip: 20, at: 1.8 }])
+    assert e.tracks[0].clips[1].zoom_filter(0, 10, 320, 180) == before
+    red.action_tests.done(mut e, [.Trim { clip: 21, start: .Some(2.0), ripple: false }, .Move { clip: 21, start: 6.0 }])
+    assert e.tracks[0].clips[1].zoom_filter(0, 10, 320, 180) == c.zoom_filter(30, 10, 320, 180)
+    red.action_tests.done(mut e, [.Zoom { clip: 21, percent: 100 }])
+    assert e.tracks[0].clips[1].zoom is .None
+}
+
+test "zoom rejects unsafe timing and framing atomically" {
+    let e = red.action_tests.sample()
+    red.action_tests.done(mut e, [.Place { media: 10, to: .Some(3.0) }, .Place { media: 13 }])
+    let original = e.clone()
+    for a in [
+        red.Action.Zoom { clip: 20, at: 2.0 }, red.Action.Zoom { clip: 21 },
+        red.Action.Zoom { clip: 20, x: -1.0 }, red.Action.Zoom { clip: 20, percent: 301 },
+        red.Action.Zoom { clip: 20, ramp: 0.0 }, red.Action.Zoom { clip: 20, ramp: 1.0 }
+    ] {
+        assert (try e.apply(a)) is .Err(_)
+        assert e == original
+    }
+    assert (try e.apply_all([.Zoom { clip: 20 }, .Set { clip: 20, style: red.Style { fit: .Some(.Contain) } }])) is .Err(_)
+    assert e == original
+}
+
+test "a moving photo keeps its zoom phase across a ripple cut" {
+    let e = red.action_tests.sample()
+    red.action_tests.done(mut e, [.Place { media: 12 }, .Zoom { clip: 20 }])
+    let after = e.tracks[0].clips[0].zoom_filter(15, 5, 320, 180)
+    red.action_tests.done(mut e, [.Cut { from: 0.2, to: 0.5 }])
+    assert e.tracks[0].clips.len() == 2
+    assert e.tracks[0].clips[1].zoom_filter(0, 5, 320, 180) == after
+}

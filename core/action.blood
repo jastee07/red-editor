@@ -8,6 +8,7 @@ namespace red
 pub enum Action {
     Format { format: Format },
     Duck { lookahead_ms: i64 },
+    Zoom { clip: u64, at: f64 = 0.0, x: f64 = 50.0, y: f64 = 50.0, percent: i64 = 160, duration: f64 = 2.0, ramp: f64 = 0.4 },
     AddTrack { name: str, kind: TrackKind, music: bool = false },
     SetTrack {
         track: u64
@@ -112,6 +113,11 @@ pub fn Edit.apply(mut e: Edit, a: Action) fails { Refused } { e.apply_all([a.clo
 /// [[red.Edit.apply_all]] calls this, on a copy.
 priv fn step(mut e: Edit, a: Action) fails { Refused } {
     match a {
+        .Zoom { clip, at, x, y, percent, duration, ramp } => {
+            let (ti, ci) = clip_at(e, clip)?
+            if e.tracks[ti].kind != .Video { fail Refused { why: "Choose a picture clip to zoom." } }
+            e.tracks[ti].clips[ci].set_zoom(at, duration, ramp, percent, x, y)?
+        }
         .Duck { lookahead_ms } => e.duck_ms = in_range("lookahead_ms", lookahead_ms, 0, 30)?,
         .Format { format } => { e.format = format }
         .AddTrack { name, kind, music } => add_track(mut e, name, kind, music)
@@ -291,6 +297,7 @@ priv fn check_clip(e: Edit, c: Clip) fails { Refused } {
         g.check()?
         if c.src_in < 0 || c.src_in + c.len > c.whole() || c.speed != 100 { fail Refused { why: "Clip ${c.id} shows a part of its graphic that is not there." } }
     }
+    c.check_zoom()?
     if c.speed_keys.is_empty() && c.speed_offset != 0 { fail Refused { why: "Missing speed curve." } }
     if c.media == 0 {
         if !c.speed_keys.is_empty() { fail Refused { why: "Speed keys need a video clip." } }
@@ -426,7 +433,7 @@ priv fn trim(mut e: Edit, id: u64, start: Option<f64>, end: Option<f64>, ripple:
     let c = lift(mut e, ti, now)
     let from = if ripple { c.start } else { a }
     let isImage = if e.find_media(c.media) is .Some(mi) { e.media[mi].kind == .Image } else { true }
-    if !isImage {
+    if !isImage || c.zoom is .Some(_) {
         let moved = from - c.start
         c.advance_source(moved)
     }
@@ -503,6 +510,7 @@ pub fn cut(mut e: Edit, from: i64, to: i64) {
 
 /// Whether every moment of `c` looks the same.
 priv fn is_still(e: Edit, c: Clip) -> bool {
+    if c.zoom is .Some(_) { return false }
     if c.media == 0 { return true }
     if e.find_media(c.media) is .Some(mi) { e.media[mi].kind == .Image } else { false }
 }
