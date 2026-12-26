@@ -48,6 +48,7 @@ def measure(red, folder, count=3600):
             assert c["start"] == i * 30 and c["len"] == 30
             assert c["text"] == " ".join(w["text"] for w in words[i*4:i*4+4])
             del c["id"]
+            assert not c.pop("caption_original", "")
         call("undo")
         assert json.loads(cli("look"))["tracks"] == prior
     digest = hashlib.sha256(json.dumps(cues, sort_keys=True).encode()).hexdigest()

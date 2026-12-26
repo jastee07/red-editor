@@ -196,6 +196,10 @@ priv fn step(mut e: Edit, a: Action) fails { Refused } {
             if text is .Some(t) {
                 if c.media != 0 { fail Refused { why: "Clip ${clip} is not text." } }
                 if t.trim().is_empty() { fail Refused { why: "The text is empty." } }
+                if e.tracks[ti].name == "Captions" && t.trim() != c.text {
+                    if c.caption_original.is_empty() { c.caption_original = c.text.clone() }
+                    if t.trim() == c.caption_original { c.caption_original = "" }
+                }
                 c.text = t.trim()
             }
             if look is .Some(l) {

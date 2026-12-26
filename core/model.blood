@@ -101,6 +101,8 @@ pub struct Clip {
     pub contrast: i64 = 100
     pub saturation: i64 = 100
     pub text: str = ""
+    /// Speech before a hand correction on the generated Captions track.
+    pub caption_original: str = ""
     pub look: Look = .Title
     pub graphic: Option<Graphic> = .None
     /// For a graphic that was split: how long all of it is. This clip shows it from `src_in` on.
