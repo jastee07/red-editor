@@ -86,6 +86,7 @@ pub fn agent_said(line: str) -> Option<Said> {
             "mcp__red__check_audio" => "Checking speech and music levels"
             "mcp__red__check_export" => "Checking the finished video"
             "mcp__red__validate_edit" => "Checking the timeline"
+            "mcp__red__plan_edit" => "Previewing the edit"
             "mcp__red__edit" => "Making the edit"
             "mcp__red__templates" | "mcp__red__graphic" => "Looking through your graphics"
             "mcp__red__save_template" => "Saving the graphic"

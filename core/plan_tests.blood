@@ -1,0 +1,100 @@
+namespace red.plan_tests
+
+priv fn titles(n: i64) -> Vec<red.Action> {
+    let out: Vec<red.Action> = []
+    for i in 0..n { out.push(.Text { text: "T${i}", start: i.to_f64(), duration: 0.5 }) }
+    out
+}
+
+priv fn words(n: i64) -> Vec<red.Word> {
+    let out: Vec<red.Word> = []
+    for i in 0..n {
+        let at = i.to_f64() * 0.2
+        out.push(red.Word { text: "w${i}", from: at, to: at + 0.15 })
+    }
+    out
+}
+
+test "look stays whole on a small project and pages a long one" {
+    provide { std.sys.MemFs } {
+        try {
+            red.open_project("/v", .Youtube)?
+            let empty = red.overview("/v", red.LookArgs {})?
+            assert empty.starts_with("Revision ") && empty.contains("Files") && !empty.contains("Clips ")
+            let p = red.change("/v", .You, "Titles", { mut e => try e.apply_all(titles(3)) })?
+            let whole = red.overview("/v", red.LookArgs {})?
+            assert whole.contains("clip ") && whole.contains("T0") && whole.contains("T2") && !whole.contains("Next: look")
+            let window = red.overview("/v", red.LookArgs { from: .Some(1.0), to: .Some(2.0) })?
+            assert window.contains("T1") && !window.contains("T0") && !window.contains("\"T2\"")
+            assert window.contains("Clips 1, comments 0") && window.contains("Window from 1 to 2 seconds")
+            let extra: Vec<red.Action> = []
+            let all = titles(60)
+            for i in 3..all.len() { extra.push(all[i].clone()) }
+            let _ = red.change("/v", .You, "More", { mut e => try e.apply_all(extra) })?
+            let page = red.overview("/v", red.LookArgs {})?
+            assert page.contains("Clips 60, comments 0") && page.contains("Showing clips 1-50 of 60") && page.contains("Next: look with offset 50")
+            assert page.contains("T0") && !page.contains("\"T50\"")
+            let rest = red.overview("/v", red.LookArgs { offset: 50 })?
+            assert rest.contains("T50") && rest.contains("T59") && !rest.contains("\"T0\"")
+            assert rest.contains("Showing clips 51-60 of 60") && !rest.contains("Next: look")
+            assert red.load("/v")?.revision == p.revision + 1
+        } catch { red.Refused { why } => { assert why == "" } }
+    }
+}
+
+test "transcript pages keep timeline word numbers for cut_words" {
+    provide { std.sys.MemFs } {
+        try {
+            red.open_project("/v", .Youtube)?
+            let p = red.change("/v", .You, "Talk", { mut e =>
+                e = red.action_tests.sample()
+                try e.apply(.Place { media: 10, to: .Some(8.0) })
+            })?
+            red.save_transcript("/v", p.edit.media[0], red.Transcript { words: words(12) })?
+            let heard = red.cached_spoken("/v", p.edit)?
+            let whole = red.transcript_text(p.revision, true, heard.clone(), red.TranscriptArgs { words: true })?
+            assert whole.starts_with("Revision ${p.revision}\n") && whole.contains("1 ") && whole.contains("12 ") && !whole.contains("Words ")
+            let page = red.transcript_text(p.revision, true, heard.clone(), red.TranscriptArgs { words: true, offset: 4, limit: .Some(3) })?
+            assert page.contains("5 ") && page.contains("w4") && page.contains("7 ") && page.contains("w6")
+            assert !page.contains("\n4 ") && !page.contains("\n8 ")
+            assert page.contains("Words 12. Showing 5-7") && page.contains("Next: transcript with words true, offset 7, limit 3")
+            let window = red.transcript_text(p.revision, true, heard.clone(), red.TranscriptArgs { words: true, from: .Some(1.0), to: .Some(1.5) })?
+            assert window.contains("w5") && !window.contains("w0") && window.contains("6 ")
+            let phrases = red.transcript_text(p.revision, true, heard.clone(), red.TranscriptArgs { limit: .Some(1) })?
+            assert phrases.contains("Phrases ") && phrases.contains("Showing 1-1")
+            let cut = red.cut_words("/v", .Editor, red.CutWordsArgs { expected_revision: p.revision, first: 5, last: 7, quote: "w4 w5 w6" })?
+            let left = red.cached_spoken("/v", cut.edit)?
+            assert red.passage(left, 0, left.len()) == "w0 w1 w2 w3 w7 w8 w9 w10 w11"
+        } catch { red.Refused { why } => { assert why == "" } }
+    }
+}
+
+test "plan_edit reports the cut without writing it" {
+    provide { std.sys.MemFs } {
+        try {
+            red.open_project("/v", .Youtube)?
+            let p = red.change("/v", .You, "Two titles", { mut e =>
+                try e.apply_all([
+                    .Text { text: "Keep", start: 0.0, duration: 1.0 },
+                    .Text { text: "Drop", start: 2.0, duration: 1.0 },
+                ])
+            })?
+            let saved = red.load("/v")?
+            let plan = red.preview_edit("/v", p, "Cut the later title", [.Cut { from: 2.0, to: 3.0 }])?
+            assert plan.revision == p.revision && plan.ready_to_apply && plan.summary == "Cut the later title"
+            assert plan.duration_before == 3.0 && plan.duration_after == 1.0 && plan.delta_seconds == -2.0
+            assert plan.steps.len() == 1 && plan.steps[0].kind == "cut"
+            assert plan.removed_clips.len() == 1 && plan.removed_clips[0].what == "Drop"
+            assert red.load("/v")? == saved
+            assert (try red.check_revision(p, .Some(0))) is .Err(bad) && bad.why.contains("look")
+            let clip = p.edit.tracks[2].clips[0].id
+            let locked = red.set_protection("/v", .Some(p.revision), red.ProtectedRange { from: 0, to: 30 }, true)?
+            let blocked = try { let _ = red.preview_edit("/v", locked, "Change the opening", [.Set { clip, text: .Some("Changed") }])?; "" } catch { red.Refused { why } => why }
+            assert blocked.contains("protected")
+            assert red.load("/v")? == locked
+            let gap = red.preview_edit("/v", locked, "Title over a gap", [.Text { text: "Later", start: 4.0, duration: 1.0 }])?
+            assert gap.added_clips.len() == 1 && gap.warnings.find_index({ f => f.code == "picture_gap" }) is .Some(_)
+            assert red.load("/v")?.revision == locked.revision
+        } catch { red.Refused { why } => { assert why == "" } }
+    }
+}
