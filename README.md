@@ -121,7 +121,11 @@ To lower music slightly ahead of speech, include `{"do":"duck","lookahead_ms":10
 
 ## Editing recordings
 
-Add your recordings and open **Footage**. Red checks one file at a time in the background. Video files get likely scene boundaries from FFmpeg. Recordings with audio get word timings from local whisper.cpp. If analysis is incomplete, run `red doctor`, then `red analyze FOLDER` to retry. Missing speech recognition does not prevent scene detection or manual editing.
+Add your recordings and open **Footage**. Red checks one file at a time in the background. Video files get likely scene boundaries from FFmpeg. Recordings with audio get word timings from local whisper.cpp. You can edit while Red works.
+
+Press **Pause** in **Footage** to finish the current file and hold the rest of the queue. **Resume** continues it. For an incomplete recording, fix the problem shown under the file and press **Retry**. If analysis is paused, the retry waits until you resume. Red reuses completed transcripts and scene markers. Reopening the project resumes background analysis. The pause control affects this window's queue only.
+
+Missing speech recognition still lets you find scenes and edit manually. Run `red doctor` for setup help or `red analyze FOLDER` to retry from the command line.
 
 On an empty timeline, try asking Red:
 
