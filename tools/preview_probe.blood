@@ -20,6 +20,7 @@ priv fn seek(mut player: red.Player, root: str, e: red.Edit, version: i64, at: i
 }
 
 priv fn run(root: str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } fails { red.Refused } {
+    timeline()?
     red.ready(root)?
     let e = red.Edit.start(.Youtube)
     e.media.push(red.Media { id: 5, name: "screen", path: "screen.mp4", kind: .Video, frames: 90, w: 1280, h: 720 })
@@ -48,4 +49,48 @@ pub fn main() -> u8 {
         let args = std.os.args()
         try { run(args[0])?; 0u8 } catch { red.Refused { why } => { red.cli.say(why); 1u8 } }
     }
+}
+
+/// Keep the previous linear implementations as a reference for the same
+/// workload. This measures timeline bookkeeping separately from decoding.
+priv fn scan_length(e: red.Edit) -> i64 {
+    let main: i64 = 0
+    let music: i64 = 0
+    for t in e.tracks {
+        for c in t.clips {
+            if t.music { music = std.num.max<i64>(music, c.end()) }
+            else { main = std.num.max<i64>(main, c.end()) }
+        }
+    }
+    if main > 0 { main } else { music }
+}
+
+priv fn lookups(e: red.Edit, indexed: bool) -> i64 {
+    let sum: i64 = 0
+    let t = e.tracks[2]
+    for i in 0i64..2000 {
+        let frame = (i * 7919) % 108000
+        let at = if indexed { t.clip_at(frame) } else { t.clips.find_index({ c => c.start <= frame && frame < c.end() }) }
+        sum += (at ?? t.clips.len()).to_i64()
+        sum += if indexed { e.length() } else { scan_length(e) }
+    }
+    sum
+}
+
+priv fn timeline() needs { std.sys.Clock, std.sys.Stdio } fails { red.Refused } {
+    let e = red.Edit.start(.Youtube)
+    for i in 0..3600 {
+        let at = i.to_i64() * 30
+        e.tracks[2].clips.push(red.Clip { id: 10 + i, start: at, len: 29, text: "Caption", look: .Caption })
+    }
+    e.tracks[0].clips.push(red.Clip { id: 6, start: 0, len: 108000, media: 5 })
+    e.tracks[3].clips.push(red.Clip { id: 8, start: 0, len: 109000, media: 7 })
+    let start = std.sys.Clock.now()
+    let expected = lookups(e, false)
+    let split = std.sys.Clock.now()
+    let actual = lookups(e, true)
+    let end = std.sys.Clock.now()
+    if actual != expected { fail red.Refused { why: "Timeline lookup mismatch." } }
+    red.cli.say("scan ${split - start}")
+    red.cli.say("indexed ${end - split}")
 }

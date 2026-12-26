@@ -58,6 +58,7 @@ def evaluate(probe, folder):
     assert count == 6, (count, elapsed)
     cold = [ms for key, ms in elapsed.items() if key.startswith("pass0")]
     warm = [ms for key, ms in elapsed.items() if key.startswith(("pass1", "pass2", "pass3"))]
+    print(f"2,000 lookups on 3,600 captions: scan {elapsed['scan']:.3f} ms, indexed {elapsed['indexed']:.3f} ms.")
     print(f"1280x720 median first seek {statistics.median(cold):.2f} ms, "
           f"repeat {statistics.median(warm):.2f} ms. {count} FFmpeg launches.")
     print("Verified repeated pixels, audio-only and later edits, visible title and superseded seek.")

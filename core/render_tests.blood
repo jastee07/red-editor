@@ -134,3 +134,19 @@ test "a half-frame source offset skips another 800 samples without adding a fade
     assert audio.contains("atrim=start_sample=7200,")
     assert audio.split("afade").len() == 3
 }
+
+test "one-frame windows keep both sides of a crossfade while pictures switch at the join" {
+    let e = red.action_tests.sample()
+    red.action_tests.done(mut e, [
+        .Place { media: 10, from: .Some(1.0), to: .Some(3.0) }
+        .Place { media: 11, from: .Some(5.0), to: .Some(7.0) }
+        .Set { clip: 20, style: red.Style { crossfade: .Some(0.4) } }
+    ])
+    for frame in 53i64..67 {
+        let count: i64 = if frame >= 54 && frame < 66 { 2 } else { 1 }
+        assert red.sound(e, "/v", frame, frame + 1).count == count
+        let video = red.picture(e, "/v", frame, frame + 1, 320, 180)
+        assert video.count == 1
+        assert video.inputs.contains(if frame < 60 { "/v/footage/talk.mp4" } else { "/v/footage/phone.mov" })
+    }
+}

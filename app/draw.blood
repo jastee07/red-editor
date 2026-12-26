@@ -543,7 +543,9 @@ priv fn lane(s: Model, l: Lane, scale: Scale, mut v: ui.View<Msg>) {
     let bed = v.style(ui.Style { bg: .Some(c_panel()), radius: 4.0, opacity: if t.hidden || t.muted { 0.4 } else { 1.0 }, clip_children: true })
     v.row("l${t.id}", ui.Box { w: .Fill, h: .Fixed(l.h.to_f32()), style: bed }) { mut v =>
         let used = 0.0
-        for c in t.clips {
+        for ci in t.first_after(scale.left)..t.clips.len() {
+            let c = t.clips[ci]
+            if c.start >= scale.left + scale.span { break }
             // Only the part on show is drawn. A hair is left between neighbours.
             let a = std.f64.max(scale.x(c.start), 0.0)
             let b = std.f64.min(scale.x(c.end()), scale.width)

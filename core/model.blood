@@ -186,10 +186,8 @@ pub fn Edit.length(e: Edit) -> i64 {
     let main: i64 = 0
     let music: i64 = 0
     for t in e.tracks {
-        for c in t.clips {
-            if t.music { music = std.num.max<i64>(music, c.end()) }
-            else { main = std.num.max<i64>(main, c.end()) }
-        }
+        if t.music { music = std.num.max<i64>(music, t.end()) }
+        else { main = std.num.max<i64>(main, t.end()) }
     }
     if main > 0 { main } else { music }
 }
@@ -211,9 +209,23 @@ pub fn Track.for_graphics(t: Track) -> bool { t.kind == .Text && t.name.starts_w
 
 pub const GRAPHICS: str = "Graphics"
 
-/// The clip on `track` that covers `frame`.
+/// Index of the first clip ending strictly after frame, or clips.len().
+/// Edit.fault checks that clips are sorted and never overlap, so their
+/// exclusive ends also increase. In a gap this finds the next clip.
+pub fn Track.first_after(t: Track, frame: i64) -> u64 {
+    let lo: u64 = 0
+    let hi = t.clips.len()
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        if t.clips[mid].end() <= frame { lo = mid + 1 } else { hi = mid }
+    }
+    lo
+}
+
+/// The clip on this track that covers frame.
 pub fn Track.clip_at(t: Track, frame: i64) -> Option<u64> {
-    t.clips.find_index({ c => c.start <= frame && frame < c.end() })
+    let i = t.first_after(frame)
+    if i < t.clips.len() && t.clips[i].start <= frame { .Some(i) } else { .None }
 }
 
 pub fn Track.end(t: Track) -> i64 {

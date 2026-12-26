@@ -39,3 +39,29 @@ test "two decimal agent timestamps seek back to the same frame" {
         }
     }
 }
+
+test "indexed lookups agree with a scan at gaps, joins and outside a long track" {
+    let e = red.Edit.start(.Youtube)
+    let t = red.Track { id: 5, name: "Captions", kind: .Text }
+    assert t.first_after(0) == 0 && t.clip_at(0) is .None
+    let end: i64 = 0
+    for i in 0..3600 {
+        let start = end + (i % 3).to_i64()
+        let len = 29 + (i % 2).to_i64()
+        t.clips.push(red.Clip { id: i + 6, start, len })
+        end = start + len
+    }
+    for i in 0i64..600 {
+        let frame = (i * 3149) % (end + 100) - 1
+        let expected = t.clips.find_index({ c => c.end() > frame }) ?? t.clips.len()
+        assert t.first_after(frame) == expected
+        assert t.clip_at(frame) == t.clips.find_index({ c => c.start <= frame && frame < c.end() })
+    }
+    assert t.clip_at(-1) is .None && t.clip_at(0) == .Some(0)
+    assert t.clip_at(29) is .None && t.clip_at(30) == .Some(1)
+    assert t.first_after(end) == t.clips.len() && t.clip_at(end) is .None
+    e.tracks[3].clips.push(red.Clip { id: 4_000, start: 0, len: end + 60 })
+    assert e.length() == end + 60
+    e.tracks.push(move t)
+    assert e.length() == end
+}
