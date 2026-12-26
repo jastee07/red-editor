@@ -72,6 +72,14 @@ To use a graphic again, give it a name and press **Save template**, or ask the a
 
 Templates are files in `~/.red/graphics`. Copy one to another computer to use it there. Graphics are made of text, numbers, boxes, rings and lines; they cannot hold pictures or logos yet.
 
+### Zoom in on a detail
+
+Pause where the zoom should begin, press **Draw** and circle a detail. Try “Zoom in on this button for two seconds, then return to the full view.” Red uses the center of your first stroke. Titles and audio stay in place. Near an edge, the button may stay slightly off center so the picture fills the screen.
+
+The default move lasts two seconds including 0.4 seconds each way, reaching 160%. Use a centered, full-frame clip with **Cover** fit. Each clip has one zoom. Split a shot before adding separate moves. Undo restores the previous framing.
+
+For agents, `zoom_point` with `{"note":7,"percent":180,"duration":2,"ramp":0.4}` returns a proposed action for the top visible picture and a revision. Review it and use `edit` with that revision. For a specific point use `{"do":"zoom","clip":5,"at":1,"x":80,"y":30,"percent":180,"duration":2,"ramp":0.4}`. Times are in seconds on the timeline. The move must fit the clip. Choose 101–300% or use `{"do":"zoom","clip":5,"percent":100}` to clear the move.
+
 ### Follow something that moves
 
 Pause on the first frame, press **Draw**, circle a small detail with a clear edge and ask “Keep a yellow ring around this for the next two seconds.” Red follows the center of the first stroke. Check the result, especially near other similar objects. If the ring drifts, undo, choose a more distinctive detail or try a shorter section. After an obstruction or cut, draw again where the subject becomes visible.
@@ -209,6 +217,8 @@ Run `python3 tools/test_subtitles.py /tmp/red-cli` to check SRT and WebVTT round
 Run `python3 tools/test_balance.py /tmp/red-cli` to check voice and music levels, preview, export and undo.
 
 Run `python3 tools/test_retime.py /tmp/red-cli` for speed curves, holds, reverse, cuts, undo and seeks on 24 and 30 fps footage.
+
+Run `python3 tools/test_zoom.py /tmp/red-cli` to compare a screen-style fixture before and after zooming, including export time, audio, overlays, splits, stills and undo.
 
 Run `python3 tools/test_tracking.py /tmp/red-cli` to check moving targets, drawing selection, occlusion, cuts and preview/export alignment.
 

@@ -131,6 +131,7 @@ priv fn draw_picture(mut j: Job, c: Clip, m: Media, root: str, n: i64, from: i64
             f.push(";[p${n}]${inside}[q${n}];[g${n}][q${n}]overlay=(W-w)/2:(H-h)/2")
         }
     }
+    f.push(c.zoom_filter(first, count, w, h))
     f.push(",setsar=1")
     if c.brightness != 100 || c.contrast != 100 || c.saturation != 100 {
         f.push(",eq=brightness=${decimal((c.brightness - 100).to_f64() / 200.0, 3)}")

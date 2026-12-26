@@ -68,7 +68,7 @@ priv fn scene_changed(data: [u8], offset: i64, size: i64) -> bool {
     delta > 256 * 48
 }
 
-priv fn seed_point(root: str, e: Edit, a: TrackArgs) -> (i64, f64, f64) needs { std.sys.Fs } fails { Refused } {
+pub fn seed_point(root: str, e: Edit, a: TrackArgs) -> (i64, f64, f64) needs { std.sys.Fs } fails { Refused } {
     if a.note is .Some(id) {
         if a.from is .Some(_) || a.x is .Some(_) || a.y is .Some(_) { fail Refused { why: "Choose a drawing or a point, not both." } }
         let talk = load_talk(root)?

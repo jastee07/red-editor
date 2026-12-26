@@ -1,0 +1,84 @@
+/// A reversible move on a full-frame picture. Time is relative to the clip,
+/// so a split can give the right half a negative start without restarting it.
+namespace red
+
+@derive(Copy, Eq, Show, std.Json)
+pub struct Zoom {
+    pub start: i64
+    pub len: i64
+    pub ramp: i64
+    pub percent: i64
+    pub x: i64
+    pub y: i64
+}
+
+pub fn Clip.check_zoom(c: Clip) fails { Refused } {
+    let .Some(z) = c.zoom else { return }
+    if c.media == 0 || c.fit != .Cover || c.scale < 100 || c.x != 50 || c.y != 50 {
+        fail Refused { why: "Zoom needs a centered, full-frame picture with cover fit." }
+    }
+    if z.percent < 101 || z.percent > 300 || z.x < 0 || z.x > 10000 || z.y < 0 || z.y > 10000 {
+        fail Refused { why: "Choose 101–300% zoom and a point inside the frame." }
+    }
+    if z.ramp < 1 || z.ramp > (z.len - 1) / 2 {
+        fail Refused { why: "Leave at least one frame at full zoom between the two ramps." }
+    }
+}
+
+pub fn Clip.set_zoom(mut c: Clip, at: f64, duration: f64, ramp: f64, percent: i64, x: f64, y: f64) fails { Refused } {
+    if percent == 100 { c.zoom = .None; return }
+    let start = frames(at) - c.start
+    let len = frames(duration)
+    if at < 0.0 || start < 0 || len < 3 || start + len > c.len {
+        fail Refused { why: "Keep the entire zoom inside one clip, including the return to normal." }
+    }
+    if x < 0.0 || x > 100.0 || y < 0.0 || y > 100.0 { fail Refused { why: "Choose x and y from 0 to 100." } }
+    c.zoom = .Some(Zoom { start, len, ramp: frames(ramp), percent,
+        x: std.f64.round(x * 100.0).to_i64(), y: std.f64.round(y * 100.0).to_i64() })
+    c.check_zoom()?
+}
+
+/// Fraction of the available pan that centers the mark at maximum zoom.
+/// Following that same fraction throughout the ramp avoids a sudden stop
+/// when the crop hits an edge.
+priv fn anchor(point: i64, percent: i64) -> str {
+    let shift = (point * percent - 500000).to_f64() / ((percent - 100) * 10000).to_f64()
+    decimal(std.f64.clamp(shift, 0.0, 1.0), 7)
+}
+
+pub fn Clip.zoom_filter(c: Clip, first: i64, count: i64, w: i64, h: i64) -> str {
+    let .Some(z) = c.zoom else { return "" }
+    let a = z.start - first
+    let b = a + z.len - 1
+    if b <= 0 || a >= count - 1 { return "" }
+    // Output frame zero is the beginning of this render window, even on a seek.
+    let phase = "clip(min(on-(${a}),${b}-on)/${z.ramp},0,1)"
+    let zoom = "st(0,${phase});1+(${z.percent}-100)/100*ld(0)*ld(0)*(3-2*ld(0))"
+    let x = anchor(z.x, z.percent)
+    let y = anchor(z.y, z.percent)
+    ",zoompan=z='${zoom}':x='(iw-iw/zoom)*${x}':y='(ih-ih/zoom)*${y}':d=1:s=${w}x${h}:fps=${FPS}"
+}
+
+@derive(std.Json) @std.Json(deny_unknown_fields)
+pub struct ZoomArgs {
+    pub note: u64
+    pub duration: f64 = 2.0
+    pub ramp: f64 = 0.4
+    pub percent: i64 = 160
+}
+
+pub fn zoom_point(root: str, args: ZoomArgs) -> str needs { std.sys.Fs } fails { Refused } {
+    let p = load(root)?
+    if args.percent == 100 { fail Refused { why: "Choose a zoom between 101 and 300 percent." } }
+    let (frame, x, y) = seed_point(root, p.edit, TrackArgs { note: .Some(args.note) })?
+    let target: Option<Clip> = .None
+    for t in p.edit.tracks {
+        if t.hidden || t.kind != .Video { continue }
+        if t.clip_at(frame) is .Some(i) { target = .Some(t.clips[i].clone()) }
+    }
+    let .Some(selected) = target else { fail Refused { why: "Choose a drawing on visible footage." } }
+    let trial = selected.clone()
+    trial.set_zoom(seconds(frame), args.duration, args.ramp, args.percent, x, y)?
+    let action = Action.Zoom { clip: selected.id, at: seconds(frame), x, y, duration: args.duration, ramp: args.ramp, percent: args.percent }
+    "{\"revision\":${p.revision},\"action\":${std.json.encode<Action>(action)}}"
+}

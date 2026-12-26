@@ -96,6 +96,7 @@ pub struct Clip {
     /// Which part of the picture stays when it is cropped, in percent.
     pub focus_x: i64 = 50
     pub focus_y: i64 = 50
+    pub zoom: Option<Zoom> = .None
     /// 100 is the file as shot.
     pub brightness: i64 = 100
     pub contrast: i64 = 100
@@ -123,6 +124,7 @@ pub fn Clip.phase_at(c: Clip, offset: i64) -> i64 { (c.src_phase + offset * c.sp
 
 /// Keep the remainder when moving either edge back and forth across a frame.
 pub fn Clip.advance_source(mut c: Clip, offset: i64) {
+    if c.zoom is .Some(z) { c.zoom = .Some(Zoom { start: z.start - offset, len: z.len, ramp: z.ramp, percent: z.percent, x: z.x, y: z.y }) }
     if !c.speed_keys.is_empty() { c.speed_offset += offset; return }
     let ticks = c.src_phase + offset * c.speed
     c.src_phase = (ticks % 100 + 100) % 100
