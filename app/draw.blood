@@ -412,6 +412,47 @@ priv fn stage(s: Model, w: f32, h: f32, mut v: ui.View<Msg>) {
     }
 }
 
+/// Move between picture changes without stopping on every caption or
+/// music cue. A gap has two edges. At a join, skip the current edge.
+priv fn video_cut(e: Edit, at: i64, back: bool) -> i64 {
+    let target = if back { 0i64 } else { std.num.max<i64>(0, e.length() - 1) }
+    for track in e.tracks {
+        if track.hidden || track.kind != .Video { continue }
+        if back {
+            let i = track.first_after(at - 1)
+            if i < track.clips.len() && track.clips[i].start < at {
+                target = std.num.max<i64>(target, track.clips[i].start)
+            } else if i > 0 {
+                target = std.num.max<i64>(target, track.clips[i - 1].end())
+            }
+        } else {
+            let i = track.first_after(at)
+            if i == track.clips.len() { continue }
+            let c = track.clips[i]
+            target = std.num.min<i64>(target, if c.start > at { c.start } else { c.end() })
+        }
+    }
+    target
+}
+
+test "cut navigation skips the current join, hidden video, text and music" {
+    let e = Edit.start(.Youtube)
+    assert video_cut(e, 0, true) == 0 && video_cut(e, 0, false) == 0
+    e.tracks[0].clips.push(Clip { id: 5, start: 0, len: 20 })
+    e.tracks[0].clips.push(Clip { id: 6, start: 20, len: 10 })
+    e.tracks[0].clips.push(Clip { id: 7, start: 40, len: 20 })
+    e.tracks[1].clips.push(Clip { id: 8, start: 15, len: 10 })
+    e.tracks[2].clips.push(Clip { id: 9, start: 2, len: 3 })
+    e.tracks[3].clips.push(Clip { id: 10, start: 4, len: 80 })
+    for (a, b) in [(0i64, 15i64), (15, 20), (20, 25), (25, 30), (30, 40), (40, 59)] {
+        assert video_cut(e, a, false) == b && video_cut(e, b, true) == a
+    }
+    assert video_cut(e, 59, false) == 59 && video_cut(e, 0, true) == 0
+    assert video_cut(e, 32, true) == 30 && video_cut(e, 32, false) == 40
+    e.tracks[1].hidden = true
+    assert video_cut(e, 0, false) == 20 && video_cut(e, 30, true) == 20
+}
+
 /// Keys that work once the picture or the timeline has been clicked, so they never get in the way
 /// of typing.
 priv fn keys(s: Model, key: ui.KeyIn, mods: ui.Mods) -> ui.Reply<Msg> {
@@ -421,6 +462,8 @@ priv fn keys(s: Model, key: ui.KeyIn, mods: ui.Mods) -> ui.Reply<Msg> {
         .Space => .Send(.Play)
         .Left => .Send(.Seek { at: s.at - far })
         .Right => .Send(.Seek { at: s.at + far })
+        .Up => .Send(.Seek { at: video_cut(s.shown, s.at, true) })
+        .Down => .Send(.Seek { at: video_cut(s.shown, s.at, false) })
         .Home => .Send(.Seek { at: 0 })
         .End => .Send(.Seek { at: s.shown.length() })
         .Delete | .Backspace => .Send(.Remove)
