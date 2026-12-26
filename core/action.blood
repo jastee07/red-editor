@@ -255,6 +255,17 @@ priv fn lift(mut e: Edit, ti: u64, ci: u64) -> Clip {
     e.tracks[ti].clips.try_remove(ci) ?? Clip { id: 0, start: 0, len: 1 }
 }
 
+/// Captions arrive in timeline order. The caller stages the track and
+/// guarantees that each new caption begins at or after the previous end.
+pub fn append_caption(mut e: Edit, ti: u64, text: str, start: i64, len: i64, style: Style) fails { Refused } {
+    let words = text.trim()
+    if words.is_empty() { fail Refused { why: "The text is empty." } }
+    let c = Clip { id: e.new_id(), start, len, text: words, look: .Caption, y: look_y(.Caption) }
+    restyle(mut c, style)?
+    check_clip(e, c)?
+    e.tracks[ti].clips.push(move c)
+}
+
 /// Puts `c` on track `ti` in time order, or says what is in the way.
 priv fn settle(mut e: Edit, ti: u64, move c: Clip) fails { Refused } {
     check_clip(e, c)?

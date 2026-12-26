@@ -181,17 +181,25 @@ pub fn phrases(words: Vec<Spoken>) -> str {
 /// words show at once. Returns how many captions were made.
 pub fn Edit.caption(mut e: Edit, words: Vec<Spoken>, per_line: i64, style: Style) -> u64 fails { Refused } {
     if words.is_empty() { fail Refused { why: "Nothing is said in the video, or its files have no transcript yet." } }
+    let next = e.clone()
+    let made = build_captions(mut next, words, per_line, style)?
+    e = move next
+    made
+}
+
+priv fn build_captions(mut e: Edit, words: Vec<Spoken>, per_line: i64, style: Style) -> u64 fails { Refused } {
     let ti = match e.tracks.find_index({ t => t.name == "Captions" && t.kind == .Text }) {
         .Some(ti) => ti
         .None => {
-            e.apply(.AddTrack { name: "Captions", kind: .Text })?
+            let id = e.new_id()
+            e.tracks.push(Track { id, name: "Captions", kind: .Text })
             e.tracks.len() - 1
         }
     }
-    let track = e.tracks[ti].id
     // New captions keep the place and size the person gave the old ones.
     let old: Option<Clip> = if e.tracks[ti].clips.is_empty() { .None } else { .Some(e.tracks[ti].clips[0].clone()) }
     e.tracks[ti].clips = []
+    let length = e.length()
     let made: u64 = 0
     let i: u64 = 0
     while i < words.len() {
@@ -208,10 +216,10 @@ pub fn Edit.caption(mut e: Edit, words: Vec<Spoken>, per_line: i64, style: Style
         // Hold a caption until the next one when the gap is short, so the words do not flicker.
         let next = if j < words.len() { words[j].from } else { words[j - 1].to + FPS / 2 }
         let end = if next - words[j - 1].to < FPS / 2 { next } else { words[j - 1].to + FPS / 5 }
-        let to = std.num.max<i64>(std.num.min<i64>(end, e.length()), from + 1)
+        let to = std.num.max<i64>(std.num.min<i64>(end, length), from + 1)
         let own = std.num.max<i64>(from, e.tracks[ti].end())
         if to > own {
-            e.apply(.Text { text, start: seconds(own), duration: seconds(to - own), track: .Some(track), look: .Caption, style: style.clone() })?
+            append_caption(mut e, ti, text, own, to - own, style)?
             let last = e.tracks[ti].clips.len() - 1
             if old is .Some(o) {
                 if style.x is .None { e.tracks[ti].clips[last].x = o.x }

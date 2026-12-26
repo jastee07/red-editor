@@ -63,3 +63,14 @@ test "an attached passage identifies both occurrences of reused footage" {
     assert context.contains("Clip ${words[1].clip}, media 10: timeline [12, 21), source [36, 45)")
     assert context.contains("Clip ${words[2].clip}, media 10: timeline [24, 33), source [24, 33)")
 }
+
+test "failed regeneration preserves existing captions and IDs" {
+    let e = red.action_tests.sample()
+    red.action_tests.done(mut e, [.Place { media: 10, to: .Some(10.0) }])
+    let words = red.spoken(e, heard())
+    assert (try e.caption(words, 3, red.Style {})) is .Ok(_)
+    let before = e.clone()
+    words[4].text = " "
+    assert (try e.caption(words, 1, red.Style {})) is .Err(_)
+    assert e == before
+}
