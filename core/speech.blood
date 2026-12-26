@@ -198,19 +198,35 @@ priv fn build_captions(mut e: Edit, words: Vec<Spoken>, per_line: i64, style: St
     }
     // New captions keep the place and size the person gave the old ones.
     let old: Option<Clip> = if e.tracks[ti].clips.is_empty() { .None } else { .Some(e.tracks[ti].clips[0].clone()) }
+    // Anchor each correction to the words still under that specific cue.
+    // A repeated phrase elsewhere in the timeline must never inherit it.
+    let fixes: Vec<Clip> = []
+    for c in e.tracks[ti].clips {
+        if !c.caption_original.is_empty() { fixes.push(c.clone()) }
+    }
+    let fix: u64 = 0
     e.tracks[ti].clips = []
     let length = e.length()
     let made: u64 = 0
     let i: u64 = 0
     while i < words.len() {
-        let text = words[i].text.clone()
-        let n: i64 = 1
         let j = i + 1
-        while j < words.len() && n < per_line && words[j].from - words[j - 1].to < FPS / 2 && !ends_phrase(words[j - 1].text) {
-            text.push(" ")
-            text.push(words[j].text)
-            n += 1
-            j += 1
+        let corrected = fix < fixes.len() && fixes[fix].start <= words[i].from
+        let text = words[i].text.clone()
+        if corrected {
+            let c = fixes[fix]
+            while j < words.len() && words[j].from < c.end() { j += 1 }
+            if words[i].from != c.start || passage(words, i, j) != c.caption_original {
+                fail Refused { why: "The speech under corrected caption ${c.id} changed. Check that caption before rebuilding." }
+            }
+            text = c.text.clone()
+        } else {
+            while j < words.len() && (j - i).to_i64() < per_line && words[j].from - words[j - 1].to < FPS / 2 && !ends_phrase(words[j - 1].text) {
+                if fix < fixes.len() && words[j].from >= fixes[fix].start { break }
+                text.push(" ")
+                text.push(words[j].text)
+                j += 1
+            }
         }
         let from = words[i].from
         // Hold a caption until the next one when the gap is short, so the words do not flicker.
@@ -221,6 +237,10 @@ priv fn build_captions(mut e: Edit, words: Vec<Spoken>, per_line: i64, style: St
         if to > own {
             append_caption(mut e, ti, text, own, to - own, style)?
             let last = e.tracks[ti].clips.len() - 1
+            if corrected {
+                e.tracks[ti].clips[last].caption_original = fixes[fix].caption_original.clone()
+                fix += 1
+            }
             if old is .Some(o) {
                 if style.x is .None { e.tracks[ti].clips[last].x = o.x }
                 if style.y is .None { e.tracks[ti].clips[last].y = o.y }
@@ -231,6 +251,7 @@ priv fn build_captions(mut e: Edit, words: Vec<Spoken>, per_line: i64, style: St
         }
         i = j
     }
+    if fix != fixes.len() { fail Refused { why: "A corrected caption no longer lines up with speech. Check it before rebuilding." } }
     made
 }
 

@@ -74,3 +74,31 @@ test "failed regeneration preserves existing captions and IDs" {
     assert (try e.caption(words, 1, red.Style {})) is .Err(_)
     assert e == before
 }
+
+test "caption corrections follow a recut, stay with one take and refuse changed speech" {
+    let e = red.action_tests.sample()
+    red.action_tests.done(mut e, [.Place { media: 10, to: .Some(4.0) }, .Place { media: 10, to: .Some(4.0) }])
+    let words = red.spoken(e, heard())
+    assert (try e.caption(words, 3, red.Style {})) is .Ok(_)
+    let ti = e.tracks.len() - 1
+    let id = e.tracks[ti].clips[6].id
+    assert e.tracks[ti].clips[6].text == "Bread needs time,"
+    red.action_tests.done(mut e, [
+        .Set { clip: id, text: .Some("Brad needs time,") },
+        .Set { clip: id, text: .Some("Brad needs thyme,") },
+        .Cut { from: 0.0, to: 0.8 }
+    ])
+    let after = red.spoken(e, heard())
+    assert (try e.caption(after, 1, red.Style {})) is .Ok(_)
+    let clips = e.tracks[ti].clips.clone()
+    assert clips[3].text == "Bread" && clips[13].text == "Brad needs thyme,"
+    assert clips[13].caption_original == "Bread needs time,"
+    assert e.fault() == .None
+    let before = e.clone()
+    after[13].text = "Someone"
+    assert (try e.caption(after, 4, red.Style {})) is .Err(_)
+    assert e == before
+    red.action_tests.done(mut e, [.Set { clip: clips[13].id, text: .Some("Bread needs time,") }])
+    assert (try e.caption(after, 1, red.Style {})) is .Ok(_)
+    assert e.tracks[ti].clips[13].text == "Someone"
+}
