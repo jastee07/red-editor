@@ -238,7 +238,7 @@ The other scripts take the same binary and can run side by side: `tools/test_che
 
 The desktop keeps up to 16 MiB of recently requested still pixels and keys in memory. Revisiting a frame can reuse it after changes to volume, hidden layers or other parts of the timeline. Changing a visible layer or replacing a source file invalidates that match. Closing the window releases the cache.
 
-Run `python3 tools/benchmark_preview.py` after fetching the Blood packages. It builds the desktop player in a temporary workspace without opening a window, counts FFmpeg launches and compares decoded pixels. It times the player call through delivery of a 1280×720 frame. Screen drawing and input latency are excluded.
+Run `python3 tools/benchmark_preview.py` after fetching the Blood packages. It builds the desktop player in a temporary workspace without opening a window, counts FFmpeg launches and compares decoded pixels. It times the player call through delivery of a 1280×720 frame. Screen drawing and input latency are excluded. It also checks 2,000 playhead lookups and project durations against a full scan of an hour-long timeline with 3,600 captions. This second timing excludes media decoding.
 
 Run `python3 tools/benchmark_captions.py /path/to/baseline /path/to/candidate` to time caption generation for an hour of synthetic word timings. It compares three runs per build, including the MCP request and save, checks output and verifies Undo. Transcription time is excluded.
 

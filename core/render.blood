@@ -40,8 +40,9 @@ pub fn picture(e: Edit, root: str, from: i64, to: i64, w: i64, h: i64) -> Job {
     let n: i64 = 0
     for t in e.tracks {
         if t.hidden || t.kind == .Audio { continue }
-        for c in t.clips {
-            if c.end() <= from || c.start >= to { continue }
+        for ci in t.first_after(from)..t.clips.len() {
+            let c = t.clips[ci]
+            if c.start >= to { break }
             let under = "[b${n}]"
             let over = "[b${n + 1}]"
             if c.graphic is .Some(g) { draw_graphic(mut j, c, g, n, from, to, w, h, under, over) }
@@ -342,8 +343,13 @@ pub fn sound(e: Edit, root: str, from: i64, to: i64) -> Job {
     let music: Vec<str> = []
     for t in e.tracks {
         if t.muted || t.kind == .Text { continue }
-        for ci in 0..t.clips.len() {
+        // Crossfades extend at most into the immediate neighbour on
+        // either side. Keep both even for a single-frame meter request.
+        let first = t.first_after(from)
+        let begin = if first == 0 { 0u64 } else { first - 1 }
+        for ci in begin..t.clips.len() {
             let c = t.clips[ci]
+            if ci > first && t.clips[ci - 1].start >= to { break }
             // Music ends with the video, fading out instead of stopping dead.
             let end = std.num.min<i64>(c.end(), total)
             let (pre, post, in_len, out_len) = clip_crossfade(e, t, ci)

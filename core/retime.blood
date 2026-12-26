@@ -113,8 +113,10 @@ pub fn Edit.picture_end(e: Edit, from: i64, limit: i64) -> i64 {
     let end = std.num.min<i64>(limit, e.length())
     for t in e.tracks {
         if t.hidden || t.kind != .Video { continue }
-        for c in t.clips {
-            if c.speed_keys.is_empty() || c.end() <= from || c.start >= end { continue }
+        for ci in t.first_after(from)..t.clips.len() {
+            let c = t.clips[ci]
+            if c.start >= end { break }
+            if c.speed_keys.is_empty() { continue }
             let start = std.num.max<i64>(from, c.start)
             let lo = c.source_frame(start - c.start)
             let hi = lo
