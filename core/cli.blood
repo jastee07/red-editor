@@ -13,6 +13,7 @@ pub const HELP: str = """
     red look FOLDER         print the timeline
     red frame FOLDER SECONDS OUT.jpg   save one frame
     red export FOLDER [OUT.mp4]        write the finished video
+    red import-subtitles FOLDER FILE.srt|FILE.vtt   add editable captions
     red subtitles FOLDER OUT.srt|OUT.vtt   export the visible timeline captions
     red mcp FOLDER          serve the editing tools to an agent
     red recover FOLDER      rebuild a project that is damaged and will not open
@@ -22,7 +23,7 @@ pub const HELP: str = """
 /// Runs one command and returns the exit status, or `None` when it is not one of these.
 pub fn run(args: Vec<str>) -> Option<u8> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     if args.is_empty() { return .None }
-    let known: Vec<str> = ["new", "add", "ingest", "analyze", "edit", "protect", "unprotect", "look", "frame", "export", "subtitles", "mcp", "mix", "recover", "doctor", "help", "--help", "-h"]
+    let known: Vec<str> = ["new", "add", "ingest", "analyze", "edit", "protect", "unprotect", "look", "frame", "export", "import-subtitles", "subtitles", "mcp", "mix", "recover", "doctor", "help", "--help", "-h"]
     if !known.contains(args[0]) { return .None }
     if args[0] == "doctor" { return .Some(doctor()) }
     if args[0] == "mcp" && args.len() > 1 && red.is_project(full_path(args[1])) { return .Some(red.mcp.serve(full_path(args[1]))) }
@@ -132,6 +133,14 @@ priv fn command(args: Vec<str>) needs { std.sys.Env, std.sys.Fs, std.sys.Process
             say(if verb == "protect" { "Protected the range from agent edits." } else { "Removed the protection." })
         }
         "look" => say(std.json.encode_pretty<red.Edit>(red.load(root)?.edit))
+        "import-subtitles" => {
+            let path = full_path(need(args, 2, "which subtitle file (.srt or .vtt)")?)
+            let vtt = path.ends_with(".vtt")
+            if !vtt && !path.ends_with(".srt") { fail red.Refused { why: "Choose an .srt or .vtt file." } }
+            let source = try { std.sys.Fs.read_text(path)? } catch { _ => fail red.Refused { why: "Could not read ${path} as UTF-8 text." } }
+            let _ = red.change(root, .You, "Imported captions", { mut e => try red.import_subtitles(mut e, source, vtt) })?
+            say("Added editable captions. Undo removes this import.")
+        }
         "subtitles" => {
             let out = full_path(need(args, 2, "where to save the subtitles (.srt or .vtt)")?)
             let vtt = out.ends_with(".vtt")
