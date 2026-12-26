@@ -80,7 +80,7 @@ def older(red, project):
     assert file.read_bytes() == before, "opening rewrote the file"
     check_history(red, project)
     edit(red, project, "Three", 1)
-    assert saved(project)["schema"] == 3 and shown(red, project) == ["One", "Three"]
+    assert saved(project)["schema"] == 4 and shown(red, project) == ["One", "Three"]
     check_history(red, project)
 
 
