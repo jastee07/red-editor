@@ -167,3 +167,17 @@ test "no sequence of edits breaks the timeline, and a cut removes exactly its le
         }
     }
 }
+
+test "fractional speed survives repeated splits, trims and setting the same speed" {
+    let e = sample()
+    let style = red.Style { speed: .Some(150) }
+    done(mut e, [.Place { media: 10, to: .Some(1.0), style: style.clone() }])
+    done(mut e, [.Split { clip: 20, at: 0.1 }, .Set { clip: 20, style }])
+    assert e.tracks[0].clips[0].len == 3
+    assert e.tracks[0].clips[1].src_in == 4 && e.tracks[0].clips[1].src_phase == 50
+    done(mut e, [.Trim { clip: 21, start: .Some(0.2) }])
+    assert e.tracks[0].clips[1].src_in == 9 && e.tracks[0].clips[1].src_phase == 0
+    done(mut e, [.Trim { clip: 21, start: .Some(0.1) }, .Split { clip: 21, at: 0.2 }])
+    assert e.tracks[0].clips[1].src_phase == 50
+    assert e.tracks[0].clips[2].src_in == 9 && e.tracks[0].clips[2].src_phase == 0
+}

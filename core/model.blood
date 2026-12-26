@@ -78,6 +78,8 @@ pub struct Clip {
     pub len: i64
     /// Where in the file the clip begins, in frames at [[red.FPS]].
     pub src_in: i64 = 0
+    /// Hundredths of a source frame after src_in. Old projects start on a whole frame.
+    pub src_phase: i64 = 0
     pub speed: i64 = 100
     pub volume: i64 = 100
     pub fade_in: i64 = 0
@@ -110,7 +112,16 @@ pub fn Clip.end(c: Clip) -> i64 { c.start + c.len }
 pub fn Clip.whole(c: Clip) -> i64 { if c.run > 0 { c.run } else { c.len } }
 
 /// How many source frames `len` timeline frames use at this clip's speed.
-pub fn Clip.source_len(c: Clip, len: i64) -> i64 { len * c.speed / 100 }
+pub fn Clip.source_len(c: Clip, len: i64) -> i64 { (c.src_phase + len * c.speed) / 100 }
+
+pub fn Clip.phase_at(c: Clip, offset: i64) -> i64 { (c.src_phase + offset * c.speed) % 100 }
+
+/// Keep the remainder when moving either edge back and forth across a frame.
+pub fn Clip.advance_source(mut c: Clip, offset: i64) {
+    let ticks = c.src_phase + offset * c.speed
+    c.src_phase = (ticks % 100 + 100) % 100
+    c.src_in += (ticks - c.src_phase) / 100
+}
 
 /// One layer. Tracks are stored bottom to top, so later picture tracks cover earlier ones.
 @derive(Eq, Show, std.Json)

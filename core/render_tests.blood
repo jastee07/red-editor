@@ -64,3 +64,14 @@ test "a graphic is drawn from its own files, in the part of it that is asked for
     // The files hold the whole graphic, so every frame of it uses the same ones.
     assert red.picture(e, "/v", 170, 200, 640, 360).texts == j.texts
 }
+
+test "a half-frame source offset skips another 800 samples without adding a fade" {
+    let e = red.action_tests.sample()
+    red.action_tests.done(mut e, [
+        .Place { media: 10, to: .Some(1.0), style: red.Style { speed: .Some(150) } }
+        .Split { clip: 20, at: 0.1 }
+    ])
+    let audio = red.sound(e, "/v", 0, e.length()).filter
+    assert audio.contains("atrim=start_sample=7200,")
+    assert audio.split("afade").len() == 3
+}

@@ -74,7 +74,11 @@ priv fn draw_picture(mut j: Job, c: Clip, m: Media, root: str, n: i64, from: i64
         ])
     }
     let f = ";[${i}:v]"
-    if c.speed == 100 { f.push("setpts=PTS-STARTPTS") } else { f.push("setpts=(PTS-STARTPTS)*100/${c.speed}") }
+    let phase = c.phase_at(first)
+    if c.speed == 100 && phase == 0 { f.push("setpts=PTS-STARTPTS") } else {
+        // Shift by the fractional part of the seek before fps chooses the output frames.
+        f.push("settb=1/300000,setpts=((PTS-STARTPTS)*100-${phase * 10000})/${c.speed}")
+    }
     // A file whose picture stops a little before its sound holds its last frame.
     f.push(",fps=${FPS}:start_time=0,tpad=stop=-1:stop_mode=clone,trim=end_frame=${count}")
     if m.hdr {
@@ -245,7 +249,8 @@ pub fn sound(e: Edit, root: str, from: i64, to: i64) -> Job {
                 "-i", media_path(root, m)
             ])
             let f = "[${i}:a:0]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,asetpts=PTS-STARTPTS"
-            if lead > 0 { f.push(",atrim=start_sample=${lead * SAMPLES},asetpts=PTS-STARTPTS") }
+            let skip = lead * SAMPLES + c.phase_at(first) * SAMPLES / 100
+            if skip > 0 { f.push(",atrim=start_sample=${skip},asetpts=PTS-STARTPTS") }
             if c.speed < 50 { f.push(",atempo=0.5,atempo=${decimal(c.speed.to_f64() / 50.0, 3)}") }
             else if c.speed != 100 { f.push(",atempo=${decimal(c.speed.to_f64() / 100.0, 3)}") }
             f.push(",apad,atrim=end_sample=${count * SAMPLES}")
@@ -278,7 +283,7 @@ pub fn sound(e: Edit, root: str, from: i64, to: i64) -> Job {
 
 /// `b` starts exactly where `a` stops, both on the timeline and in the file.
 priv fn plays_on(a: Clip, b: Clip) -> bool {
-    a.media == b.media && a.end() == b.start && a.speed == b.speed && a.src_in + a.source_len(a.len) == b.src_in
+    a.media == b.media && a.end() == b.start && a.speed == b.speed && a.src_in + a.source_len(a.len) == b.src_in && a.phase_at(a.len) == b.src_phase
 }
 
 priv fn join_sound(parts: Vec<str>, name: str, frames: i64) -> str {

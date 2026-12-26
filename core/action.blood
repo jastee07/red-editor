@@ -296,7 +296,7 @@ priv fn restyle(mut c: Clip, s: Style) fails { Refused } {
         if c.graphic is .Some(_) { fail Refused { why: "A graphic has no speed. Its layers say when they move; change those, or how long the clip is." } }
         let new = in_range("speed", v, 25, 400)?
         // The same part of the file plays, so the clip gets shorter or longer.
-        c.len = std.num.max<i64>(c.source_len(c.len) * 100 / new, 1)
+        c.len = std.num.max<i64>(c.len * c.speed / new, 1)
         c.speed = new
     }
     if s.fade_in is .Some(v) { c.fade_in = in_range("fade_in", frames(v), 0, 300)? }
@@ -357,7 +357,7 @@ priv fn split_at(mut t: Track, ci: u64, at: i64, new: u64) {
         right.run = right.whole()
         t.clips[ci].run = right.run
     }
-    right.src_in += right.source_len(left_len)
+    right.advance_source(left_len)
     right.start = at
     right.len -= left_len
     right.fade_in = 0
@@ -389,7 +389,7 @@ priv fn trim(mut e: Edit, id: u64, start: Option<f64>, end: Option<f64>, ripple:
     let isImage = if e.find_media(c.media) is .Some(mi) { e.media[mi].kind == .Image } else { true }
     if !isImage {
         let moved = from - c.start
-        c.src_in += if moved >= 0 { c.source_len(moved) } else { 0 - c.source_len(0 - moved) }
+        c.advance_source(moved)
     }
     let len = if ripple { c.len + (b - old_end) } else { b - a }
     if c.graphic is .Some(_) { c.reframe(from, len) }
@@ -451,7 +451,7 @@ pub fn cut(mut e: Edit, from: i64, to: i64) {
             if c.start >= from && c.start < to && c.end() > to {
                 let lost = to - c.start
                 // A whole graphic comes in at its new start.
-                if c.graphic is .None || c.run > 0 { c.src_in += c.source_len(lost) }
+                if c.graphic is .None || c.run > 0 { c.advance_source(lost) }
                 c.len -= lost
                 c.start = to
                 c.fade_in = 0
@@ -481,6 +481,7 @@ pub fn Edit.fault(e: Edit) -> Option<str> {
         for c in t.clips {
             if !seen.insert(c.id) || c.id >= e.next_id { return .Some("clip ${c.id} is listed twice") }
             if c.start < last { return .Some("clip ${c.id} overlaps the one before it") }
+            if c.src_phase < 0 || c.src_phase >= 100 { return .Some("clip ${c.id} has invalid source phase") }
             if c.speed < 25 || c.speed > 400 { return .Some("clip ${c.id} has speed ${c.speed}") }
             if (try check_clip(e, c)) is .Err(bad) { return .Some(bad.why) }
             if c.graphic is .Some(_) && c.media != 0 { return .Some("clip ${c.id} is both a file and a graphic") }

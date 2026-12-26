@@ -45,6 +45,39 @@ def evaluate(red, folder):
         preview, = brightness(still)
         assert abs(preview - target) <= 6 and abs(preview - actual[i]) <= 6, (i, target, actual[i], preview)
     print("Passed preview and export comparison for all 16 frames, including cuts, gap and reuse.")
+    voiced = folder / "voiced.mp4"
+    ffmpeg("-i", source, "-f", "lavfi", "-i", "sine=frequency=440:duration=0.67",
+           "-c:v", "copy", "-c:a", "aac", voiced)
+    for speed in (50, 125, 150):
+        project = folder / f"speed-{speed}"
+        cli("new", "square")
+        media = int(cli("ingest", voiced).split()[0])
+        cli("edit", json.dumps([{"do": "place", "media": media, "to": 0.5,
+                                 "style": {"speed": speed}}]))
+        original = folder / f"before-{speed}.mp4"
+        cli("export", original)
+        reference = brightness(original)
+        assert len(reference) == 1500 // speed, (speed, len(reference))
+        # Two odd-length pieces force remainders to carry into the next source frame.
+        cli("edit", json.dumps([{"do": "split", "clip": media + 1, "at": 0.1},
+                                {"do": "split", "clip": media + 2, "at": 0.2}]))
+        split = folder / f"split-{speed}.mp4"
+        cli("export", split)
+        for path in (original, split):
+            duration = subprocess.check_output([
+                "ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries",
+                "stream=duration", "-of", "csv=p=0", path], timeout=30)
+            assert abs(float(duration) - len(reference) / 30) < 1 / 30, (speed, duration)
+        actual = brightness(split)
+        assert len(actual) == len(reference)
+        for i, target in enumerate(reference):
+            assert abs(actual[i] - target) <= 6, (speed, i, target, actual[i])
+        for i in (1, 3, 5, 6, len(reference) - 1):
+            still = folder / f"preview-{speed}-{i}.jpg"
+            cli("frame", f"{i / 30:.6f}", still)
+            preview, = brightness(still)
+            assert abs(preview - reference[i]) <= 6, (speed, i, reference[i], preview)
+        print(f"Passed split and seek comparisons at {speed}%.")
 
 
 if __name__ == "__main__":
