@@ -57,6 +57,15 @@ jobs:
           otool -L red
           file red | grep -E 'Mach-O.*x86_64'
 
+      - name: Create a project with the Intel binary (runs under Rosetta)
+        run: |
+          set -eu
+          dir="$RUNNER_TEMP/smoke"
+          arch -x86_64 ./red new "$dir"
+          # A second run finds every folder already there.
+          arch -x86_64 ./red new "$dir"
+          test -d "$dir/footage"
+
       - name: Upload red
         uses: actions/upload-artifact@v4
         with:
