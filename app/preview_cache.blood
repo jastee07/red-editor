@@ -1,0 +1,101 @@
+/// Recently requested desktop stills. Keep the full key rather than a short
+/// hash: a collision must never substitute footage from a different take.
+namespace red
+
+const STILL_BUDGET: u64 = 16 * 1024 * 1024
+
+priv struct SavedStill {
+    key: str
+    pixels: std.bytes.Bytes
+}
+
+pub struct StillCache {
+    priv items: Vec<SavedStill> = []
+    priv used: u64 = 0
+    priv budget: u64 = STILL_BUDGET
+}
+
+/// Same visible layers in the same order, at the same moment within each
+/// clip. Audio changes, hidden tracks and edits elsewhere don't affect it.
+pub fn still_key(root: str, e: Edit, at: i64, w: i64, h: i64) -> str needs { std.sys.Fs } {
+    let key = "${w}x${h} "
+    for track in e.tracks {
+        if track.hidden || track.kind == .Audio { continue }
+        let .Some(i) = track.clip_at(at) else { continue }
+        let c = track.clips[i].clone()
+        c.start -= at
+        c.volume = 100
+        c.crossfade = 0
+        if c.media != 0 {
+            let .Some(mi) = e.find_media(c.media) else { return "" }
+            let m = e.media[mi]
+            let info = try { std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(media_path(root, m)))? } catch { _ => return "" }
+            key.push("${std.json.encode<Media>(m)} ${info.dev} ${info.inode} ${info.len} ${info.modified.ns} ${info.changed.ns} ")
+        }
+        key.push(std.json.encode<Clip>(c))
+        if key.len > 256 * 1024 { return "" }
+    }
+    key
+}
+
+pub fn StillCache.remember(mut cache: StillCache, key: str, rgba: [u8]) {
+    if key.is_empty() || rgba.len == 0 || rgba.len + key.len > cache.budget { return }
+    let pixels = std.bytes.Bytes.with_capacity(rgba.len)
+    pixels.push_bytes(rgba)
+    let size = pixels.cap() + key.len
+    if size > cache.budget { return }
+    while cache.used + size > cache.budget {
+        let .Some(old) = cache.items.try_remove(0) else { return }
+        cache.used -= old.pixels.cap() + old.key.len
+    }
+    cache.used += size
+    cache.items.push(SavedStill { key: key.clone(), pixels: move pixels })
+}
+
+pub fn StillCache.recall(mut cache: StillCache, key: str) -> Option<std.bytes.Bytes> {
+    let .Some(i) = cache.items.find_index({ item => item.key == key }) else { return .None }
+    let .Some(hit) = cache.items.try_remove(i) else { return .None }
+    let pixels = std.bytes.Bytes.with_capacity(hit.pixels.len())
+    pixels.push_bytes(hit.pixels.view_of())
+    cache.items.push(move hit)
+    .Some(move pixels)
+}
+
+test "still cache evicts least recently used pixels, charges keys and skips oversize frames" {
+    let cache = StillCache { budget: 34 }
+    let pixels = std.bytes.Bytes.zeroed(16)
+    cache.remember("a", pixels.view_of())
+    cache.remember("b", pixels.view_of())
+    assert cache.recall("a") is .Some(_)
+    cache.remember("c", pixels.view_of())
+    assert cache.recall("b") is .None
+    cache.remember("oversized", std.bytes.Bytes.zeroed(32).view_of())
+    assert cache.recall("oversized") is .None && cache.recall("c") is .Some(_)
+    assert cache.recall("a") is .Some(_) && cache.used <= cache.budget
+}
+
+test "still keys follow visible changes and file replacements, not sound or offscreen edits" {
+    provide { std.sys.MemFs } {
+        try {
+            open_project("/v", .Youtube)?
+            let e = Edit.start(.Youtube)
+            e.media.push(Media { id: 5, name: "take", path: "footage/a.mp4", kind: .Video, frames: 150 })
+            e.next_id = 6
+            e.apply(.Place { media: 5 })?
+            assert still_key("/v", e, 30, 320, 180).is_empty()
+            write_file("/v/footage/a.mp4", "original")?
+            let key = still_key("/v", e, 30, 320, 180)
+            assert !key.is_empty() && key != still_key("/v", e, 31, 320, 180)
+            assert key != still_key("/v", e, 30, 640, 360)
+            e.apply(.Set { clip: 6, style: Style { volume: .Some(50) } })?
+            e.apply(.Text { text: "later", start: 2.0, duration: 2.0 })?
+            assert key == still_key("/v", e, 30, 320, 180)
+            e.apply(.Text { text: "now", start: 0.0, duration: 2.0 })?
+            assert key != still_key("/v", e, 30, 320, 180)
+            e.tracks[2].hidden = true
+            assert key == still_key("/v", e, 30, 320, 180)
+            write_file("/v/footage/a.mp4", "replacement")?
+            assert key != still_key("/v", e, 30, 320, 180)
+        } catch { Refused { why } => { assert why == "" } }
+    }
+}
