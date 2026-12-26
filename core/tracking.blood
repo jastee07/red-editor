@@ -1,0 +1,174 @@
+/// Track a small distinctive patch in timeline coordinates. Keep the original
+/// template throughout the shot so an occluder cannot become the new target.
+namespace red
+
+@derive(std.Json) @std.Json(deny_unknown_fields)
+pub struct TrackArgs {
+    pub note: Option<u64> = .None
+    pub from: Option<f64> = .None
+    pub x: Option<f64> = .None
+    pub y: Option<f64> = .None
+    pub seconds: f64 = 2.0
+}
+
+@derive(Copy)
+priv struct Patch { x: i64, y: i64, radius: i64 = 12 }
+
+priv fn sample_at(data: [u8], w: i64, offset: i64, p: Patch, i: i64, j: i64) -> i64 {
+    let x = p.x + (i * p.radius + 3) / 6 - p.radius
+    let y = p.y + (j * p.radius + 3) / 6 - p.radius
+    data[(offset + y * w + x).to_u64()].to_i64()
+}
+
+priv fn inside(p: Patch, w: i64, h: i64) -> bool {
+    p.x >= p.radius && p.y >= p.radius && p.x + p.radius < w && p.y + p.radius < h
+}
+
+priv fn difference(data: [u8], w: i64, offset: i64, seed: Patch, p: Patch, limit: i64) -> i64 {
+    let sum: i64 = 0
+    for j in 0i64..13 {
+        for i in 0i64..13 {
+            sum += (sample_at(data, w, 0, seed, i, j) - sample_at(data, w, offset, p, i, j)).abs()
+        }
+        if sum > limit { return sum }
+    }
+    sum
+}
+
+priv fn follow(data: [u8], w: i64, h: i64, offset: i64, seed: Patch, last: Patch) -> (Patch, i64) {
+    let best = last
+    let low: i64 = 255 * 169
+    // Search two pixels at a time, then refine location and size locally.
+    for step in [2i64, 1] {
+        let center = best
+        let n: i64 = if step == 2 { 4 } else { 2 }
+        for r in 0i64..7 {
+            let radius = if step == 2 { last.radius } else { last.radius + r - 3 }
+            if radius < 8 || radius > 18 { continue }
+            for j in 0i64..(2 * n + 1) {
+                for i in 0i64..(2 * n + 1) {
+                    let p = Patch { x: center.x + (i - n) * step, y: center.y + (j - n) * step, radius }
+                    if !inside(p, w, h) { continue }
+                    let score = difference(data, w, offset, seed, p, low) + (p.x - last.x).abs() + (p.y - last.y).abs() + 4 * (radius - last.radius).abs()
+                    if score < low { best = p; low = score }
+                }
+            }
+            if step == 2 { break }
+        }
+    }
+    (best, low)
+}
+
+priv fn scene_changed(data: [u8], offset: i64, size: i64) -> bool {
+    let delta: i64 = 0
+    for i in 0i64..256 {
+        let at = offset + size * i / 256
+        delta += (data[at.to_u64()].to_i64() - data[(at - size).to_u64()].to_i64()).abs()
+    }
+    delta > 256 * 48
+}
+
+priv fn seed_point(root: str, e: Edit, a: TrackArgs) -> (i64, f64, f64) needs { std.sys.Fs } fails { Refused } {
+    if a.note is .Some(id) {
+        if a.from is .Some(_) || a.x is .Some(_) || a.y is .Some(_) { fail Refused { why: "Choose a drawing or a point, not both." } }
+        let talk = load_talk(root)?
+        for n in talk.notes {
+            if n.id != id || n.strokes.is_empty() { continue }
+            let .Some(at) = n.now(e) else { break }
+            let left: i64 = 10000
+            let top: i64 = 10000
+            let right: i64 = 0
+            let bottom: i64 = 0
+            for p in n.strokes[0].points {
+                left = std.num.min<i64>(left, p.x)
+                top = std.num.min<i64>(top, p.y)
+                right = std.num.max<i64>(right, p.x)
+                bottom = std.num.max<i64>(bottom, p.y)
+            }
+            if left <= right { return (at, (left + right).to_f64() / 200.0, (top + bottom).to_f64() / 200.0) }
+        }
+        fail Refused { why: "Choose a drawing still on the timeline." }
+    }
+    let time = a.from ?? -1.0
+    let x = a.x ?? -1.0
+    let y = a.y ?? -1.0
+    if time < 0.0 || x < 0.0 || x > 100.0 || y < 0.0 || y > 100.0 { fail Refused { why: "Give a start time and x and y percentages, or a drawing number." } }
+    (frames(time), x, y)
+}
+
+/// Reuse the exporter's decode bounds for reverse and variable-speed clips.
+/// Most shots need one process. Only split when shuffleframes would buffer
+/// more than its normal source-frame window.
+priv fn tracking_frames(root: str, e: Edit, from: i64, to: i64, w: i64, h: i64) -> Vec<u8>
+    needs { std.sys.Fs, std.sys.Process } fails { Refused } {
+    let pixels: Vec<u8> = []
+    let at = from
+    while at < to {
+        let end = e.picture_end(at, to)
+        let job = picture(e, root, at, end, w, h)
+        let args = job.inputs.clone()
+        for arg in ["-filter_complex", "${job.filter};[v]format=gray[o]", "-map", "[o]", "-frames:v", "${end - at}", "-f", "rawvideo", "pipe:1"] { args.push(arg.clone()) }
+        let count = ((end - at) * w * h).to_u64()
+        let out = run_tool(ffmpeg(root, args), count)?
+        if out.stdout.len() != count { fail Refused { why: "Could not read the whole tracking section." } }
+        if at == from && end == to { return out.stdout.clone() }
+        for byte in out.stdout { pixels.push(byte) }
+        at = end
+    }
+    pixels
+}
+
+pub fn track_point(root: str, a: TrackArgs) -> str needs { std.sys.Fs, std.sys.Process } fails { Refused } {
+    let project = load(root)?
+    let e = project.edit.clone()
+    let (from, x, y) = seed_point(root, e, a)?
+    if from < 0 || from >= e.length() || frames(a.seconds) < 2 || a.seconds > 5.0 { fail Refused { why: "Choose at least two frames on the timeline and up to five seconds." } }
+    let (w, h): (i64, i64) = match e.format { .Youtube => (320, 180), .Vertical => (180, 320), .Portrait => (216, 270), .Square => (240, 240) }
+    let seed = Patch { x: std.f64.round(x * w.to_f64() / 100.0).to_i64(), y: std.f64.round(y * h.to_f64() / 100.0).to_i64() }
+    if !inside(seed, w, h) { fail Refused { why: "Pick a detail farther from the edge." } }
+    let to = std.num.min<i64>(from + frames(a.seconds), e.length())
+    let stop = "end"
+    let visible = false
+    for t in mut e.tracks {
+        if t.kind == .Text { t.hidden = true }
+    }
+    for t in e.tracks {
+        if t.kind != .Video || t.hidden { continue }
+        for c in t.clips {
+            if c.start <= from && c.end() > from { visible = true }
+            for edge in [c.start, c.end()] {
+                if edge > from && edge < to { to = edge; stop = "cut" }
+            }
+        }
+    }
+    if !visible { fail Refused { why: "Choose a frame with visible footage." } }
+    ready(root)?
+    let size = w * h
+    let data = tracking_frames(root, e, from, to, w, h)?
+    let sum: i64 = 0
+    for j in 0i64..13 { for i in 0i64..13 { sum += sample_at(data, w, 0, seed, i, j) } }
+    let contrast: i64 = 0
+    for j in 0i64..13 { for i in 0i64..13 { contrast += (sample_at(data, w, 0, seed, i, j) - sum / 169).abs() } }
+    if contrast < 169 * 12 { fail Refused { why: "That area is too plain. Circle a distinctive detail such as a corner." } }
+    let limit = std.num.min<i64>(contrast * 2 / 3, 169 * 35)
+    let unit = 100.0 / std.num.min<i64>(w, h).to_f64()
+    let layer = Layer { kind: .Ring, w: 28.0 * unit, stroke: 1.0, bleed: true, color: "#FFCC00", enter: .None, leave: .None }
+    let last = seed
+    for frame in 0i64..(to - from) {
+        let score: i64 = 0
+        if frame > 0 {
+            if scene_changed(data, frame * size, size) { stop = "cut"; break }
+            let (p, error) = follow(data, w, h, frame * size, seed, last)
+            if error >= limit { stop = "lost"; break }
+            last = p
+            score = error
+        }
+        layer.keys.push(Key { at: seconds(frame), x: (last.x - w / 2).to_f64() * unit, y: (last.y - h / 2).to_f64() * unit,
+            scale: last.radius.to_f64() * 100.0 / 12.0, ease: .Linear, confidence: 100 - score * 100 / limit })
+    }
+    let end = from + layer.keys.len().to_i64()
+    let design = Graphic { name: "Tracked point", layers: [move layer] }
+    let start = decimal(seconds(from), 6)
+    let duration = decimal(seconds(end - from), 6)
+    "{\"revision\":${project.revision},\"stop\":\"${stop}\",\"next_frame\":${end},\"action\":{\"do\":\"graphic\",\"start\":${start},\"duration\":${duration},\"design\":${design.brief()}}}"
+}

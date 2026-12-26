@@ -72,6 +72,14 @@ To use a graphic again, give it a name and press **Save template**, or ask the a
 
 Templates are files in `~/.red/graphics`. Copy one to another computer to use it there. Graphics are made of text, numbers, boxes, rings and lines; they cannot hold pictures or logos yet.
 
+### Follow something that moves
+
+Pause on the first frame, press **Draw**, circle a small detail with a clear edge and ask “Keep a yellow ring around this for the next two seconds.” Red follows the center of the first stroke. Check the result, especially near other similar objects. If the ring drifts, undo, choose a more distinctive detail or try a shorter section. After an obstruction or cut, draw again where the subject becomes visible.
+
+For agents, call `track_point` with `{"note":7,"seconds":2}` or `{"from":1.5,"x":30,"y":45}` in seconds and percentages. It reads up to five seconds of low-resolution grayscale footage without text or graphics. The response includes an editable ring action, the project revision and the first excluded frame (`next_frame`). Review the path before sending the action to `edit` with `expected_revision`. Use the layer's keys on an arrow or label to follow the same path. Correct a key by editing the graphic design with `set` and marking the adjusted key's confidence as -1.
+
+Each key records similarity to the initial patch from 0 to 100. This is a visual estimate. Fast movement, repeating patterns, lighting changes and large changes in size can confuse it. Tracking stops at visible clip boundaries, large scene changes or a weak match. Avoid relying on it for privacy redaction.
+
 ## Slow down, freeze or reverse video
 
 Ask Red to “slow this shot to a stop, hold the last frame for half a second, then play it backward.” Speed curves mute the clip’s own audio, so place any narration or music on a separate track. Red skips the silent clip when making captions, finding fillers or cutting pauses. Existing text stays on the timeline. For a steady speed change with audible speech, use the regular speed control.
@@ -201,6 +209,8 @@ Run `python3 tools/test_subtitles.py /tmp/red-cli` to check SRT and WebVTT round
 Run `python3 tools/test_balance.py /tmp/red-cli` to check voice and music levels, preview, export and undo.
 
 Run `python3 tools/test_retime.py /tmp/red-cli` for speed curves, holds, reverse, cuts, undo and seeks on 24 and 30 fps footage.
+
+Run `python3 tools/test_tracking.py /tmp/red-cli` to check moving targets, drawing selection, occlusion, cuts and preview/export alignment.
 
 Run `python3 tools/test_graphic_frames.py /tmp/red-cli` to compare a masked lower third before and after a split in landscape and portrait.
 

@@ -55,6 +55,8 @@ pub struct Key {
     /// Percentage visible from the layer’s chosen side.
     pub mask: f64 = 100.0
     pub ease: Ease = .Smooth
+    /// Template similarity from 0 to 100, or -1 for a manual key.
+    pub confidence: i64 = -1
 }
 
 /// One part of a graphic. Fields that a kind has no use for are left alone.
@@ -421,6 +423,7 @@ pub fn Graphic.check(g: Graphic) fails { Refused } {
         let last = -1.0
         for k in l.keys {
             if !(k.at > last && k.at <= 3600.0) { fail Refused { why: "${who}: its keys must be in order of time." } }
+            if k.confidence < -1 || k.confidence > 100 { fail Refused { why: "Tracking confidence must be between 0 and 100 or -1 for a manual key." } }
             last = k.at
             within("${who}: a key's place", std.f64.max(std.f64.abs(k.x), std.f64.abs(k.y)), 0.0, 1000.0)?
             within("${who}: a key's scale", k.scale, 0.0, 2000.0)?
