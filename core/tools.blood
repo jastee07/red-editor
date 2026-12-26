@@ -20,6 +20,7 @@ pub const GUIDE: str = """
     - Look before you cut: `filmstrip` for a file or a stretch of the video, `see` for one frame, `transcript` for what is said. Judge from what you saw and heard, not from file names.
     - A comment with a drawing marks a spot on the picture. Call `see` with that comment's id: the drawing is painted on in red.
     - Make changes with `edit`, several at once when they belong together. The person sees them at once and can undo each `edit` as one step, so `summary` should name the change in their words ("Cut the slow start").
+    - To follow a moving detail use track_point with a drawing number or a point. Review the proposed action, then use edit with its revision. For a label or arrow reuse its keys on a layer with bleed and no entrance. Stop at lost or cut and ask for a new point if uncertain.
     - To balance speech, check_audio on representative sections of each speaker. Only use suggested_volume for a clip you know contains dialogue. Set its volume in edit using the report revision. If music covers word starts try duck with lookahead_ms 10. Recheck and listen for possible clicks before changing joins.
     - After cutting or adding text, run `validate_edit` and inspect warnings. A gap may be intentional, such as a title over black. So may a graphic near text: `see` it before you change it.
     - When reporting a completed first cut, mention what still needs the person's judgment. Add up to three playable timeline review points, each on its own line in the exact format [review:REVISION:FRAME:short label]. Use the final validation report's revision and an actual timeline frame, such as the from frame of a finding. For a cut boundary you can use its frame at 30 fps. Use a frame inside the current edit. Describe source-only alternatives in prose with their source times.
@@ -89,7 +90,7 @@ const DESIGN_SCHEMA: str = r##"{"type":"object","additionalProperties":false,"re
         "leave":{"enum":["none","fade","rise","drop","slide_left","slide_right","pop","grow","wipe","reveal","type","words"],"description":"The same played backwards. Default fade"},
         "leave_time":{"type":"number","description":"Default 0.3"},
         "until":{"type":"number","description":"Seconds before the end of the graphic by which it is gone"},
-        "keys":{"type":"array","description":"Movement besides coming in and leaving. Each says where the layer is at a moment, against where it rests, and stays there after the last","items":{"type":"object","additionalProperties":false,"required":["at"],"properties":{"at":{"type":"number","description":"Seconds after the layer comes in"},"x":{"type":"number"},"y":{"type":"number"},"scale":{"type":"number","description":"Percent"},"turn":{"type":"number"},"opacity":{"type":"number"},"mask":{"type":"number","minimum":0,"maximum":100,"description":"Percent visible from side, default 100. Start at 0 on the first key to reveal text. For masked text use wipe instead of grow or reveal."},"ease":{"enum":["smooth","out","in","back","linear"],"description":"Avoid linear"}}}}
+        "keys":{"type":"array","description":"Movement besides coming in and leaving. Each says where the layer is at a moment, against where it rests, and stays there after the last","items":{"type":"object","additionalProperties":false,"required":["at"],"properties":{"at":{"type":"number","description":"Seconds after the layer comes in"},"x":{"type":"number"},"y":{"type":"number"},"scale":{"type":"number","description":"Percent"},"turn":{"type":"number"},"opacity":{"type":"number"},"mask":{"type":"number","minimum":0,"maximum":100,"description":"Percent visible from side, default 100. Start at 0 on the first key to reveal text. For masked text use wipe instead of grow or reveal."},"confidence":{"type":"integer","minimum":-1,"maximum":100},"ease":{"enum":["smooth","out","in","back","linear"],"description":"Avoid linear"}}}}
     }}}
 }}"##
 
@@ -143,6 +144,7 @@ pub fn tool_list() -> Vec<(str, str, str)> {
         ("undo", "Take back the last change to the video. With `redo` true, bring it back.", revision_schema(r#""redo":{"type":"boolean"}"#, "")),
         ("answer_comment", "Mark a comment as dealt with and tell the person what you did about it, in one sentence.", schema(r#""comment":{"type":"integer"},"text":{"type":"string"},"done":{"type":"boolean","description":"False when you still need something from them. Default true."}"#, r#""comment","text""#)),
         ("export", "Write the finished video to the project's exports folder. Takes a while.", schema("", "")),
+        ("track_point", "Read-only. Follow the center of a drawing's first stroke (note), or give from in seconds and x,y as percentages from top left. Returns an editable ring action, similarity per key, and first excluded frame at 30 fps. Reseed after lost or cut. Review before applying.", schema(r#""note":{"type":"integer"},"from":{"type":"number","minimum":0},"x":{"type":"number","minimum":0,"maximum":100},"y":{"type":"number","minimum":0,"maximum":100},"seconds":{"type":"number","maximum":5,"default":2}"#, "")),
         ("check_audio", "Read-only section of the timeline. Input in seconds, output times in frames. Measures non-music and music separately before ducking. Null means unmeasurable. suggested_volume is a whole-clip percent for one audible non-music clip, assuming speech. Review possible_clicks at clip edges.", schema(r#""from":{"type":"number","minimum":0},"seconds":{"type":"number","exclusiveMinimum":0,"maximum":30,"default":5}"#, "")),
         ("check_export", "Play an exported video through and report problems in JSON: a missing or damaged file, a length that no longer matches the timeline, black the timeline does not explain, and sound that is silent, clipping or far from -14 LUFS. Also gives loudness and true peak. Frames are [from,to) at fps. Takes a while on long videos. Changes nothing. A clean result does not prove the export shows the latest edit: see project_changed_since.", schema(r#""file":{"type":"string","description":"Name of a file in the exports folder. Left out: the newest export"}"#, "")),
     ]
@@ -226,6 +228,7 @@ pub fn call_tool(root: str, name: str, args: str) -> Reply
             let _ = read_args<NoArgs>(args)?
             .Text(overview(root)?)
         }
+        "track_point" => .Text(track_point(root, read_args<TrackArgs>(args)?)?)
         "check_audio" => .Text(std.json.encode<Balance>(check_audio(root, read_args<AudioArgs>(args)?)?))
         "validate_edit" => {
             let a = read_args<ValidateArgs>(args)?
