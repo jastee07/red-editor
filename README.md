@@ -55,7 +55,18 @@ Click the picture or the timeline first to use these keys: Space plays, the arro
 
 Tell the agent what you want to see: "Count up to 12,000 when I say it", "Draw an arrow from the oven to the bread". It designs the graphic, times it to your words and puts it on the timeline.
 
-Or do it yourself in the **Graphics** tab. **Add** puts a graphic at the playhead. Click it on the timeline to change its words, numbers and colours, then press **Apply**. Red comes with eight: Lower third, Big number, Title card, Quote, List, Bars, Ring and Typed line.
+Or do it yourself in the **Graphics** tab. **Add** puts a graphic at the playhead. Click it on the timeline to change its words, numbers and colours, then press **Apply**. Red includes nine templates. Try Lower third, Wipe lower third, Big number, Title card, Quote, List, Bars, Ring or Typed line.
+
+**Wipe lower third** reveals a name and role on a dark panel. Edit the two lines and the accent colour in Graphics. Splitting the clip preserves the timing of the reveal.
+
+For a custom design, set a layer’s `enter` or `leave` to `"wipe"`. Choose `left`, `right`, `top` or `bottom` for `side`. To control the visible percentage over time, add `mask` to the layer’s keys. Each key defaults to 100. This example reveals a name over 0.6 seconds, starting 0.2 seconds into the graphic.
+
+```json
+{"kind":"text","text":"Ada Moreno","at":0.2,"enter":"none","side":"left",
+ "keys":[{"at":0,"mask":0},{"at":0.6,"mask":100,"ease":"smooth"}]}
+```
+
+For masked text, use `wipe` in place of `grow` or `reveal`, which already use the text clipping region.
 
 To use a graphic again, give it a name and press **Save template**, or ask the agent to save it. It then shows up in the Graphics tab of every video, and the agent can use it too. Changing or deleting a template does not change videos that already use it.
 
@@ -149,5 +160,7 @@ For a headless test of agent tools and concurrent edits, run `blood build red.cl
 Run `python3 tools/test_recordings.py /tmp/red-cli` for a two-recording evaluation. It uses a local Whisper test double, real FFmpeg scene changes and an exported MP4 whose frame count is checked against the proposed edit.
 
 Run `python3 tools/test_frames.py /tmp/red-cli` to compare preview stills and the exported video against known brightness levels at every frame of a short edit with reordered shots, a gap and reused footage.
+
+Run `python3 tools/test_graphic_frames.py /tmp/red-cli` to compare a masked lower third before and after a split in landscape and portrait.
 
 The other scripts take the same binary and can run side by side: `tools/test_checks.py` (timeline checks), `tools/test_export.py` (finished files), `tools/test_fillers.py`, `tools/test_compare.py` and `tools/test_recovery.py` (old, newer and damaged projects, and saves killed half-way).

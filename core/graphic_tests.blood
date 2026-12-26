@@ -50,7 +50,7 @@ test "every graphic Red comes with is sound, and fits every shape of video" {
             }
         }
     }
-    assert names.len() == 8
+    assert names.len() == 9
 }
 
 test "a card grows with its words, and an empty line takes no room" {
@@ -210,7 +210,7 @@ test "tool descriptions are JSON, and name every kind of layer and movement" {
     for (name, _, schema) in red.tool_list() {
         assert (try std.json.Value.parse(schema)) is .Ok(_)
         if name != "edit" { continue }
-        for word in ["\"ring\"", "\"slide_left\"", "\"reveal\"", "\"only_if\"", "\"template\"", "\"pad_x\"", "\"leave_time\""] { assert schema.contains(word) }
+        for word in ["\"ring\"", "\"wipe\"", "\"mask\"", "\"slide_left\"", "\"reveal\"", "\"only_if\"", "\"template\"", "\"pad_x\"", "\"leave_time\""] { assert schema.contains(word) }
         assert !schema.contains("DESIGN") && !schema.contains("FIELDS") && !schema.contains("STYLE") && !schema.contains("CLIP")
     }
 }
@@ -243,4 +243,29 @@ test "a template keeps its own place and length unless told otherwise" {
     let seen: Vec<(i64, i64, i64)> = []
     for track in e.tracks { for c in track.clips { seen.push((c.len, c.x, c.y)) } }
     assert seen == [(90, 20, 80), (60, 20, 30)]
+}
+
+test "mask keys inherit the layer clock and ease without stretching the artwork" {
+    let l = red.Layer { kind: .Text, text: "Ada", at: 0.5, enter: .None, leave: .Wipe, leave_time: 1.0,
+        keys: [red.Key { at: 0.0, mask: 0.0 }, red.Key { at: 1.0, ease: .In }] }
+    assert l.pose(0.49, 4.0).mask == 0.0
+    assert l.pose(0.5, 4.0).mask == 0.0
+    let half = l.pose(1.0, 4.0)
+    assert half.mask == 0.125 && half.scale == 1.0 && half.alpha == 1.0
+    assert l.pose(1.5, 4.0).mask == 1.0
+    assert l.pose(3.5, 4.0).mask == 0.875
+    assert l.pose(4.0, 4.0).mask == 0.0
+    l.enter = .Reveal
+    assert why_not(red.Graphic { name: "Test", layers: [l.clone()] }).contains("wipe")
+    l.enter = .None
+    l.keys[0].mask = 101.0
+    assert why_not(red.Graphic { name: "Test", layers: [l] }).contains("mask")
+}
+
+test "a rotated wipe clips the layer and its shadow in both colour and alpha scripts" {
+    let l = red.Layer { kind: .Box, w: 40.0, h: 10.0, turn: 15.0, enter: .Wipe, side: .Right, shadow: 40 }
+    let (e, id) = put(red.Graphic { name: "Test", layers: [l] }, 0.0, 3.0)
+    let script = drawn(clip(e, id))
+    let clips = script.split("\\clip(4,m ").len()
+    assert clips == 29 && red.whitened(script).split("\\clip(4,m ").len() == clips
 }
