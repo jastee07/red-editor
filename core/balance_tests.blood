@@ -1,0 +1,33 @@
+namespace red.balance_tests
+
+test "dialogue gain avoids silence and respects peak headroom" {
+    assert red.match_volume(red.StemLevel {}, 100) == .None
+    assert red.match_volume(red.StemLevel { lufs: .Some(-50.0), peak_dbtp: .Some(-42.0) }, 100) == .None
+    assert red.match_volume(red.StemLevel { lufs: .Some(-30.0), peak_dbtp: .Some(-8.0) }, 100) == .Some(200)
+    assert red.match_volume(red.StemLevel { lufs: .Some(-12.0), peak_dbtp: .Some(-3.0) }, 100) == .Some(50)
+    assert red.match_volume(red.StemLevel { lufs: .Some(-20.0), peak_dbtp: .Some(-2.0) }, 100) == .None
+}
+
+test "a sudden step is local to one stem and requires quiet neighbours" {
+    let pcm = Vec.filled(32, 0u8)
+    pcm[17] = 64
+    pcm[25] = 64
+    assert red.click_at(pcm, 2, false) && !red.click_at(pcm, 2, true)
+    pcm[25] = 0
+    assert !red.click_at(pcm, 2, false) && !red.click_at(pcm, 3, false)
+}
+
+test "the detector moves earlier without moving either audible track" {
+    let e = red.action_tests.sample()
+    let before = e.clone()
+    red.action_tests.done(mut e, [.Duck { lookahead_ms: 10 }])
+    assert red.sound_only(e) != red.sound_only(before)
+    assert red.compare_cuts(before, e).len() == 1
+    for loud in [false, true] {
+        let graph = red.mix_filter(loud, 10)
+        assert graph.contains("[key]atrim=start_sample=480,asetpts=PTS-STARTPTS,apad=pad_len=480[k]")
+        assert graph.contains("[v][m]amix")
+    }
+    assert (try e.apply(.Duck { lookahead_ms: 31 })) is .Err(_)
+    assert e.duck_ms == 10
+}

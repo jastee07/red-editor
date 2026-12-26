@@ -20,6 +20,7 @@ pub const GUIDE: str = """
     - Look before you cut: `filmstrip` for a file or a stretch of the video, `see` for one frame, `transcript` for what is said. Judge from what you saw and heard, not from file names.
     - A comment with a drawing marks a spot on the picture. Call `see` with that comment's id: the drawing is painted on in red.
     - Make changes with `edit`, several at once when they belong together. The person sees them at once and can undo each `edit` as one step, so `summary` should name the change in their words ("Cut the slow start").
+    - To balance speech, check_audio on representative sections of each speaker. Only use suggested_volume for a clip you know contains dialogue. Set its volume in edit using the report revision. If music covers word starts try duck with lookahead_ms 10. Recheck and listen for possible clicks before changing joins.
     - After cutting or adding text, run `validate_edit` and inspect warnings. A gap may be intentional, such as a title over black. So may a graphic near text: `see` it before you change it.
     - When reporting a completed first cut, mention what still needs the person's judgment. Add up to three playable timeline review points, each on its own line in the exact format [review:REVISION:FRAME:short label]. Use the final validation report's revision and an actual timeline frame, such as the from frame of a finding. For a cut boundary you can use its frame at 30 fps. Use a frame inside the current edit. Describe source-only alternatives in prose with their source times.
     - Afterwards check your work with `see` or `filmstrip`: is text readable, inside the frame, and not over a face? Fix it before you reply.
@@ -98,6 +99,7 @@ const FIELDS_SCHEMA: str = r#"{"type":"array","description":"New values for the 
 pub fn tool_list() -> Vec<(str, str, str)> {
     let clip = r#""clip":{"type":"integer"}"#
     let actions = r#"{"type":"array","minItems":1,"items":{"oneOf":[
+        {"type":"object","additionalProperties":false,"required":["do","lookahead_ms"],"description":"Lower music just before speech, for the whole video. Use 0 to reset.","properties":{"do":{"const":"duck"},"lookahead_ms":{"type":"integer","minimum":0,"maximum":30}}},
         {"type":"object","additionalProperties":false,"required":["do","media"],"description":"Put a file on the timeline","properties":{"do":{"const":"place"},"media":{"type":"integer"},"track":{"type":"integer","description":"Left out: the main track, or the first sound track"},"start":{"type":"number","description":"Left out: after the last clip on the track"},"from":{"type":"number","description":"Start of the part to use, in the file"},"to":{"type":"number","description":"End of the part to use, in the file"},"insert":{"type":"boolean","description":"Push everything after start later to make room"},"style":STYLE}},
         {"type":"object","additionalProperties":false,"required":["do","text","start","duration"],"description":"Put words on screen","properties":{"do":{"const":"text"},"text":{"type":"string"},"start":{"type":"number"},"duration":{"type":"number"},"track":{"type":"integer"},"look":{"enum":["title","hook","caption","label"],"description":"title: large, centred. hook: dark on white boxes near the top, for the opening of a reel. caption: outlined, low. label: small on a dark box, for names and places."},"style":STYLE}},
         {"type":"object","additionalProperties":false,"required":["do","start"],"description":"Put motion graphics on screen, from a template or a design. They go under titles and captions","properties":{"do":{"const":"graphic"},"template":{"type":"string","description":"Name from `templates`"},"design":DESIGN,"fields":FIELDS,"start":{"type":"number"},"duration":{"type":"number","description":"Left out: the template's own, or long enough to read. A longer one stands still for longer"},"track":{"type":"integer"},"style":STYLE}},
@@ -141,6 +143,7 @@ pub fn tool_list() -> Vec<(str, str, str)> {
         ("undo", "Take back the last change to the video. With `redo` true, bring it back.", revision_schema(r#""redo":{"type":"boolean"}"#, "")),
         ("answer_comment", "Mark a comment as dealt with and tell the person what you did about it, in one sentence.", schema(r#""comment":{"type":"integer"},"text":{"type":"string"},"done":{"type":"boolean","description":"False when you still need something from them. Default true."}"#, r#""comment","text""#)),
         ("export", "Write the finished video to the project's exports folder. Takes a while.", schema("", "")),
+        ("check_audio", "Read-only section of the timeline. Input in seconds, output times in frames. Measures non-music and music separately before ducking. Null means unmeasurable. suggested_volume is a whole-clip percent for one audible non-music clip, assuming speech. Review possible_clicks at clip edges.", schema(r#""from":{"type":"number","minimum":0},"seconds":{"type":"number","exclusiveMinimum":0,"maximum":30,"default":5}"#, "")),
         ("check_export", "Play an exported video through and report problems in JSON: a missing or damaged file, a length that no longer matches the timeline, black the timeline does not explain, and sound that is silent, clipping or far from -14 LUFS. Also gives loudness and true peak. Frames are [from,to) at fps. Takes a while on long videos. Changes nothing. A clean result does not prove the export shows the latest edit: see project_changed_since.", schema(r#""file":{"type":"string","description":"Name of a file in the exports folder. Left out: the newest export"}"#, "")),
     ]
 }
@@ -223,6 +226,7 @@ pub fn call_tool(root: str, name: str, args: str) -> Reply
             let _ = read_args<NoArgs>(args)?
             .Text(overview(root)?)
         }
+        "check_audio" => .Text(std.json.encode<Balance>(check_audio(root, read_args<AudioArgs>(args)?)?))
         "validate_edit" => {
             let a = read_args<ValidateArgs>(args)?
             .Text(std.json.encode<EditReport>(validate_project(root, load(root)?, a.offset)))
@@ -453,6 +457,7 @@ priv fn media_line(m: Media) -> str {
 pub fn timeline(e: Edit) -> str {
     let (w, h) = e.format.size()
     let out = "Video: ${e.format.label()}, ${w}x${h}, ${decimal(seconds(e.length()), 2)}s\n"
+    if e.duck_ms > 0 { out.push("Music ducks ${e.duck_ms} ms before speech.\n") }
     for range in e.protected_ranges {
         out.push("Protected from ${decimal(seconds(range.from), 2)} to ${decimal(seconds(range.to), 2)} seconds.\n")
     }

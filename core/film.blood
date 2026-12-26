@@ -311,7 +311,7 @@ pub fn mix(root: str, e: Edit, loud: bool) -> str needs { std.sys.Fs, std.sys.Pr
     let _ = run_tool(ffmpeg(root, [
         "-f", "s16le", "-ar", "48000", "-ac", "2", "-i", "voice-${key}.raw"
         "-f", "s16le", "-ar", "48000", "-ac", "2", "-i", "music-${key}.raw"
-        "-filter_complex", mix_filter(loud), "-map", "[a]", "-t", decimal(e.length().to_f64() / FPS.to_f64(), 6), "-ar", "48000", half.clone()
+        "-filter_complex", mix_filter(loud, e.duck_ms), "-map", "[a]", "-t", decimal(e.length().to_f64() / FPS.to_f64(), 6), "-ar", "48000", half.clone()
     ]), 1_000_000)?
     try { std.sys.Fs.rename(std.path.join(dir, half), path)? } catch { err => fail trouble("Could not mix the sound", err) }
     path
@@ -327,6 +327,7 @@ priv fn append(path: str, bytes: Vec<u8>) needs { std.sys.Fs } fails { std.sys.I
 /// make the sound be mixed again.
 pub fn sound_only(e: Edit) -> Edit {
     let out = Edit.start(.Youtube)
+    out.duck_ms = e.duck_ms
     out.media = e.media.clone()
     out.tracks = []
     for t in e.tracks {

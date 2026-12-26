@@ -150,6 +150,7 @@ pub struct Edit {
     pub tracks: Vec<Track> = []
     pub next_id: u64 = 1
     pub protected_ranges: Vec<ProtectedRange> = []
+    pub duck_ms: i64 = 0
 }
 
 /// A new, empty edit with the layers most videos use.
