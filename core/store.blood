@@ -84,7 +84,7 @@ priv fn step_file(root: str, id: u64) -> str { std.path.join(history_dir(root), 
 pub fn there(path: str) -> bool needs { std.sys.Fs } { try { std.sys.Fs.exists(path)? } catch { _ => false } }
 
 /// Like [[red.there]], for when taking "cannot tell" for "no" could write over someone's work.
-priv fn surely_there(path: str) -> bool needs { std.sys.Fs } fails { Refused } {
+pub fn surely_there(path: str) -> bool needs { std.sys.Fs } fails { Refused } {
     try { std.sys.Fs.exists(path)? } catch { e => fail trouble("Could not read", e) }
 }
 

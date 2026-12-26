@@ -97,6 +97,7 @@ pub fn agent_said(line: str) -> Option<Said> {
             "mcp__red__import_media" => "Adding a file"
             "mcp__red__undo" => "Undoing a change"
             "mcp__red__answer_comment" => "Answering a comment"
+            "mcp__red__export_package" => "Exporting video, captions and transcript"
             "mcp__red__export" => "Exporting"
             _ => "Working"
         } })

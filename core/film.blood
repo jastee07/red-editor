@@ -384,6 +384,10 @@ const PIECE: i64 = 300
 
 /// Writes the finished video to `out`, telling `told` how far it is, in percent.
 pub fn export_video(root: str, e: Edit, out: str, told: |i64| -> ()) needs { std.sys.Fs, std.sys.Process } fails { Refused } {
+    render_video(root, e, out, true, { percent => told(percent) })?
+}
+
+priv fn render_video(root: str, e: Edit, out: str, captions: bool, told: |i64| -> ()) needs { std.sys.Fs, std.sys.Process } fails { Refused } {
     let total = e.length()
     if total < 1 { fail Refused { why: "There is nothing on the timeline to export yet." } }
     for m in e.media {
@@ -402,7 +406,7 @@ pub fn export_video(root: str, e: Edit, out: str, told: |i64| -> ()) needs { std
         let to = e.picture_end(from, from + PIECE)
         let name = "piece-${key}-${from}.mp4"
         pieces.push(name.clone())
-        let j = picture(e, root, from, to, w, h)
+        let j = picture_layers(e, root, from, to, w, h, captions)
         put_words(root, j)?
         let args = j.inputs.clone()
         for a in [
@@ -453,4 +457,49 @@ pub fn jpeg(move pixels: Vec<u8>, w: i64, h: i64) -> Vec<u8> fails { Refused } {
     try { image.jpeg_encode(image.Image { w: w.to_u32(), h: h.to_u32(), pixels: move pixels }, 82)? } catch {
         _ => fail Refused { why: "The frame could not be saved as a picture." }
     }
+}
+
+/// Keep all files under one unused stem so check_export can still find
+/// the movie. Serialise packages separately from edits and normal exports.
+pub fn export_package(root: str, e: Edit, told: |i64| -> ()) -> str needs { std.sys.Fs, std.sys.Process } fails { Refused } {
+    let cues = visible_cues(e)?
+    let lock = file_lock(std.path.join(red_dir(root), "package.lock"))?
+    defer std.sys.Fs.close_quiet(move lock)
+    let dir = std.path.join(root, "exports")
+    // Encode before reserving names. An interrupted render leaves only
+    // replaceable cache files, and edits can continue while it runs.
+    let staged = std.path.join(cache_dir(root), "package-ready.mp4")
+    defer {
+        let _ = try std.sys.Fs.remove(staged)
+        let _ = try std.sys.Fs.remove("${staged}.part.mp4")
+    }
+    render_video(root, e, staged, false, { percent => if percent < 100 { told(percent) } })?
+    let base = std.path.join(dir, "${file_name(root)} - package")
+    let stem = base.clone()
+    let n = 1u64
+    while surely_there("${stem}.mp4")? || surely_there("${stem}.srt")? || surely_there("${stem}.vtt")? || surely_there("${stem}.txt")? {
+        n += 1
+        stem = "${base} ${n}"
+    }
+    let transcript = ""
+    for cue in cues {
+        let line = cue.text.replace("\r\n", "\n").replace("\r", "\n").replace("\n", " ")
+        transcript.push("${line.trim()}\n")
+    }
+    let paths: Vec<str> = []
+    try {
+        for (ext, body) in [("srt", format_cues(cues, false)), ("vtt", format_cues(cues, true)), ("txt", transcript)] {
+            let path = "${stem}.${ext}"
+            write_file(path, body)?
+            paths.push(path.clone())
+        }
+        try { std.sys.Fs.rename(staged, "${stem}.mp4")? } catch { err => fail trouble("Could not save the package video", err) }
+    } catch {
+        Refused { why } => {
+            for path in paths { let _ = try std.sys.Fs.remove(path) }
+            fail Refused { why: why.clone() }
+        }
+    }
+    told(100)
+    "${stem}.mp4"
 }

@@ -187,6 +187,16 @@ Export the visible timeline captions with `red subtitles FOLDER captions.srt` or
 
 Select a transcript passage and click **Protect from agent edits** to reserve that timeline range. Select the same passage to remove protection. The CLI also supports `red protect FOLDER FROM TO` and `red unprotect FOLDER FROM TO` using seconds. The agent can edit elsewhere, and you can still edit the protected range manually.
 
+### Export a video with selectable captions
+
+Ask Red to “export a package with separate captions” or run `red package FOLDER`. Add or import captions first and check the spelling on the timeline. Red creates four files with matching names in `exports/`.
+
+- The MP4 keeps titles and graphics and leaves out the caption text.
+- The SRT and WebVTT files contain the visible captions and their final timings. Upload one alongside the video to let viewers switch captions on or off.
+- The TXT transcript contains the edited captions in timeline order, one per line. It only covers speech you captioned.
+
+Each export gets a fresh name if any of those files already exists. For a video with captions permanently visible, use the usual **Export** button. Both options save locally.
+
 ### Draft YouTube chapters
 
 Ask Red to “draft YouTube chapters from my titles” or run `red chapters FOLDER`. Copy the lines into your description after reviewing them. Run it again after moving or trimming sections. Red reads the current timeline and publishes nothing.
@@ -237,6 +247,8 @@ Run `python3 tools/test_recordings.py /tmp/red-cli` for a two-recording evaluati
 Run `python3 tools/test_frames.py /tmp/red-cli` to compare preview stills and the exported video against known brightness levels at every frame of a short edit with reordered shots, a gap and reused footage.
 
 Run `python3 tools/test_corrections.py /tmp/red-cli` to check corrected captions through recuts, regeneration, export and undo.
+
+Run `python3 tools/test_package.py /tmp/red-cli` to check the video, sidecars, transcript, failed renders and repeated exports.
 
 Run `python3 tools/test_chapters.py /tmp/red-cli` to compare CLI and agent chapter drafts with the exported video after moving a title.
 

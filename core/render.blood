@@ -35,6 +35,12 @@ priv fn even(x: i64) -> i64 { std.num.max<i64>(x / 2 * 2, 2) }
 
 /// The picture for frames `from..to` at `w` by `h`, as the stream `[v]` in BT.709.
 pub fn picture(e: Edit, root: str, from: i64, to: i64, w: i64, h: i64) -> Job {
+    picture_layers(e, root, from, to, w, h, true)
+}
+
+/// Leave the timeline intact when captions are supplied as sidecars.
+/// In particular the last caption can extend the duration of the cut.
+pub fn picture_layers(e: Edit, root: str, from: i64, to: i64, w: i64, h: i64, captions: bool) -> Job {
     let j = Job {}
     j.filter = "color=c=black:s=${w}x${h}:r=${FPS},trim=end_frame=${to - from},format=yuv420p,setsar=1[b0]"
     let n: i64 = 0
@@ -43,6 +49,7 @@ pub fn picture(e: Edit, root: str, from: i64, to: i64, w: i64, h: i64) -> Job {
         for ci in t.first_after(from)..t.clips.len() {
             let c = t.clips[ci]
             if c.start >= to { break }
+            if !captions && t.kind == .Text && c.look == .Caption && c.graphic is .None { continue }
             let under = "[b${n}]"
             let over = "[b${n + 1}]"
             if c.graphic is .Some(g) { draw_graphic(mut j, c, g, n, from, to, w, h, under, over) }

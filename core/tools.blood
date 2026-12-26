@@ -148,6 +148,7 @@ pub fn tool_list() -> Vec<(str, str, str)> {
         ("import_media", "Add a video, sound or picture file that is on this computer.", schema(r#""path":{"type":"string"}"#, r#""path""#)),
         ("undo", "Take back the last change to the video. With `redo` true, bring it back.", revision_schema(r#""redo":{"type":"boolean"}"#, "")),
         ("answer_comment", "Mark a comment as dealt with and tell the person what you did about it, in one sentence.", schema(r#""comment":{"type":"integer"},"text":{"type":"string"},"done":{"type":"boolean","description":"False when you still need something from them. Default true."}"#, r#""comment","text""#)),
+        ("export_package", "Export an MP4 without burned-in captions, plus SRT, VTT and a plain transcript from the visible edited captions. Requires captions. Saves locally in exports.", schema("", "")),
         ("export", "Write the finished video to the project's exports folder. Takes a while.", schema("", "")),
         ("zoom_point", "Read-only. Propose a zoom on the top visible picture toward a drawing at its timeline time. Duration includes both ramps. Returns an action and revision.", schema(r#""note":{"type":"integer"},"duration":{"type":"number","default":2},"ramp":{"type":"number","default":0.4},"percent":{"type":"integer","minimum":101,"maximum":300,"default":160}"#, r#""note""#)),
         ("track_point", "Read-only. Follow the center of a drawing's first stroke (note), or give from in seconds and x,y as percentages from top left. Returns an editable ring action, similarity per key, and first excluded frame at 30 fps. Reseed after lost or cut. Review before applying.", schema(r#""note":{"type":"integer"},"from":{"type":"number","minimum":0},"x":{"type":"number","minimum":0,"maximum":100},"y":{"type":"number","minimum":0,"maximum":100},"seconds":{"type":"number","maximum":5,"default":2}"#, "")),
@@ -393,6 +394,11 @@ pub fn call_tool(root: str, name: str, args: str) -> Reply
             let a = read_args<AnswerArgs>(args)?
             let _ = change_talk(root, { mut t => try t.answer(a.comment, a.text, a.done) })?
             .Text("Answered.")
+        }
+        "export_package" => {
+            let _ = read_args<NoArgs>(args)?
+            let out = export_package(root, load(root)?.edit, { _ => () })?
+            .Text("Saved ${out} with matching .srt, .vtt and .txt files. Captions are separate.")
         }
         "export" => {
             let _ = read_args<NoArgs>(args)?

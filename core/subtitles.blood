@@ -21,6 +21,10 @@ priv fn subtitle_stamp(at: i64, vtt: bool) -> str {
 }
 
 pub fn subtitles(e: Edit, vtt: bool) -> str fails { Refused } {
+    format_cues(visible_cues(e)?, vtt)
+}
+
+pub fn visible_cues(e: Edit) -> Vec<Clip> fails { Refused } {
     let cues: Vec<Clip> = []
     for track in e.tracks {
         if track.kind != .Text || track.hidden { continue }
@@ -32,6 +36,10 @@ pub fn subtitles(e: Edit, vtt: bool) -> str fails { Refused } {
     }
     if cues.is_empty() { fail Refused { why: "There are no visible captions to export." } }
     cues.sort_by({ a, b => if a.start == b.start { a.id.cmp(b.id) } else { a.start.cmp(b.start) } })
+    cues
+}
+
+pub fn format_cues(cues: Vec<Clip>, vtt: bool) -> str {
     let out = if vtt { "WEBVTT\n\n" } else { "" }
     for i in 0..cues.len() {
         let c = cues[i]
