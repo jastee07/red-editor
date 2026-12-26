@@ -47,7 +47,7 @@ priv fn run(root: str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.s
 pub fn main() -> u8 {
     provide { std.sys.Host } {
         let args = std.os.args()
-        try { run(args[0])?; 0u8 } catch { red.Refused { why } => { red.cli.say(why); 1u8 } }
+        try { if args.len() > 1 { playback(args[0])? } else { run(args[0])? }; 0u8 } catch { red.Refused { why } => { red.cli.say(why); 1u8 } }
     }
 }
 
@@ -93,4 +93,44 @@ priv fn timeline() needs { std.sys.Clock, std.sys.Stdio } fails { red.Refused } 
     if actual != expected { fail red.Refused { why: "Timeline lookup mismatch." } }
     red.cli.say("scan ${split - start}")
     red.cli.say("indexed ${end - split}")
+}
+
+/// Repeat one short source so that a real hour of timeline needs no large download.
+priv fn playback(root: str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } fails { red.Refused } {
+    red.ready(root)?
+    let e = red.Edit.start(.Youtube)
+    e.media.push(red.Media { id: 5, name: "screen", path: "screen.mp4", kind: .Video, frames: 90, w: 1280, h: 720 })
+    for i in 0..1200 {
+        e.tracks[0].clips.push(red.Clip { id: 6 + i, start: i.to_i64() * 90, len: 90, media: 5 })
+    }
+    for i in 0..3600 {
+        e.tracks[2].clips.push(red.Clip { id: 1206 + i, start: i.to_i64() * 30, len: 29, text: "Caption ${i}", look: .Caption })
+    }
+    e.next_id = 4806
+    if e.fault() is .Some(why) { fail red.Refused { why } }
+    let player = red.Player.new()
+    defer player.end()
+    let at = e.length() - 90
+    seek(mut player, root, e, 1, at, "long")?
+    player.pause()
+    seek(mut player, root, e, 1, at, "again")?
+    let start = std.sys.Clock.now()
+    player.play(root, e, at)?
+    let count: i64 = 0
+    while std.sys.Clock.now() - start < 30_000_000_000 {
+        let .Some((_, pic)) = player.advance(root, e, std.sys.Clock.now())? else {
+            if count == 0 { fail red.Refused { why: "No moving frames." } }
+            red.cli.say("frames ${count}")
+            return
+        }
+        if move pic is .Some(frame) {
+            if frame.w != 640 || frame.h != 360 || frame.rgba.len() < 640 * 360 * 4 {
+                fail red.Refused { why: "Bad playback frame." }
+            }
+            if count == 0 { red.cli.say("startup ${std.sys.Clock.now() - start}") }
+            count += 1
+        }
+        std.time.sleep(std.time.millis(1))
+    }
+    fail red.Refused { why: "Playback timed out." }
 }

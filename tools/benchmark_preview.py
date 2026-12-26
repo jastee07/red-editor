@@ -7,6 +7,7 @@ import shutil
 import statistics
 import subprocess
 import tempfile
+import time
 
 
 def build(folder):
@@ -24,6 +25,43 @@ def build(folder):
     subprocess.run(["blood", "build", "red.preview_probe.main", "-o", probe],
                    cwd=folder, check=True)
     return probe
+
+
+def playback(probe, folder, env):
+    # ps reports KiB on Linux and macOS. Sample Red and its direct FFmpeg
+    # children together. A sum of RSS can count shared pages more than once.
+    peak = combined = 0
+    deadline = time.monotonic() + 90
+    with subprocess.Popen([probe, folder, "play"], stdout=subprocess.PIPE,
+                          text=True, env=env) as player:
+        try:
+            while player.poll() is None:
+                if time.monotonic() >= deadline:
+                    raise TimeoutError("Playback probe timed out")
+                rows = subprocess.check_output(["ps", "-axo", "pid=,ppid=,rss="],
+                                               text=True, timeout=5)
+                total = 0
+                for line in rows.splitlines():
+                    pid, parent, rss = map(int, line.split())
+                    if pid == player.pid:
+                        peak = max(peak, rss)
+                    if pid == player.pid or parent == player.pid:
+                        total += rss
+                combined = max(combined, total)
+                time.sleep(0.05)
+        finally:
+            if player.poll() is None:
+                player.kill()
+        output = player.stdout.read()
+        if player.returncode:
+            raise RuntimeError(output)
+    stats = {key: int(value) for key, value in (line.split() for line in output.splitlines())}
+    assert 0 < stats["frames"] <= 90 and combined >= peak > 0, stats
+    print(f"Hour-long timeline, final 3 s: first seek {stats['long']/1e6:.2f} ms, "
+          f"repeat {stats['again']/1e6:.2f} ms, playback startup {stats['startup']/1e6:.2f} ms, "
+          f"{stats['frames']}/90 pictures delivered.")
+    print(f"Sampled peak RSS: player {peak/1024:.1f} MiB, "
+          f"player plus helpers {combined/1024:.1f} MiB.")
 
 
 def evaluate(probe, folder):
@@ -61,6 +99,8 @@ def evaluate(probe, folder):
     print(f"2,000 lookups on 3,600 captions: scan {elapsed['scan']:.3f} ms, indexed {elapsed['indexed']:.3f} ms.")
     print(f"1280x720 median first seek {statistics.median(cold):.2f} ms, "
           f"repeat {statistics.median(warm):.2f} ms. {count} FFmpeg launches.")
+    playback(probe, folder, env)
+    assert pixels("long") == pixels("again")
     print("Verified repeated pixels, audio-only and later edits, visible title and superseded seek.")
 
 
