@@ -404,7 +404,7 @@ priv fn slide(was: Held, now: Held, shifts: Map<i64, Vec<u64>>) -> i64 {
 priv fn was_trimmed(was: Held, now: Held) -> bool {
     let a = was.clip
     let b = now.clip
-    if !was.still && a.src_in != b.src_in { return true }
+    if !was.still && (a.src_in != b.src_in || a.src_phase != b.src_phase) { return true }
     // A part of a graphic also depends on how long the whole is.
     if a.graphic is .Some(_) && (a.src_in != b.src_in || a.whole() != b.whole()) { return true }
     if a.speed == b.speed { a.len != b.len } else { (a.source_len(a.len) - b.source_len(b.len)).abs() > slack(a, b) }
@@ -414,7 +414,7 @@ priv fn was_trimmed(was: Held, now: Held) -> bool {
 /// property is compared without being listed here. At an edge made by a split, `cut_in` and
 /// `cut_out`, a fade that is gone is part of the split.
 priv fn clip_changes(was: Clip, now: Clip, cut_in: bool, cut_out: bool) -> Vec<Property> {
-    let out = json_changes(clip_json(was), clip_json(now), ["id", "start", "len", "src_in", "run", "graphic"])
+    let out = json_changes(clip_json(was), clip_json(now), ["id", "start", "len", "src_in", "src_phase", "run", "graphic"])
     if cut_in && (was.fade_in == 0 || now.fade_in == 0) { out.retain({ p => p.name != "fade_in" }) }
     if cut_out && (was.fade_out == 0 || now.fade_out == 0) { out.retain({ p => p.name != "fade_out" }) }
     for p in mut out {
