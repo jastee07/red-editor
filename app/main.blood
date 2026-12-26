@@ -19,6 +19,8 @@ struct Crew {
     helper: Kid
     helper_said: std.bytes.Bytes
     picking: bool
+    relinking: u64 = 0
+    picked_revision: u64 = 0
     analysis: Kid
     report: std.bytes.Bytes
     poster: Kid
@@ -36,6 +38,7 @@ struct Crew {
     failed: Vec<str>
     stamp: (i64, i64)
     look_at: u64
+    check_files_at: u64 = 0
     footage_at: u64
     me: str
     /// The edit last looked at, and when it will have been left alone long enough to mix.
@@ -115,10 +118,11 @@ fn run(root: str, project: Project, talk: Talk) needs { std.sys.Env, std.sys.Fs,
             .Err(Refused { why }) => { s.notice = why.clone(); s.playing = false; s.starting = false; r.invalidate_all() }
             .Ok(found) => {
                 for one in found.pictures {
-                    let id = one.0
                     let of = one.1
+                    let prior: Option<u64> = if of == 0 { .None } else { s.posters.find_index({ entry => entry.0 == of }) }
+                    let id = if prior is .Some(i) { s.posters[i].1 } else { one.0 }
                     let _ = r.with_window(.Main) { mut w => id = w.replace_image(id, one.2.rgba.view_of(), one.2.w.to_u64(), one.2.h.to_u64()) }
-                    if of == 0 { s.picture = id } else { s.posters.push((of, id)) }
+                    if of == 0 { s.picture = id } else if prior is .Some(i) { s.posters[i] = (of, id) } else { s.posters.push((of, id)) }
                 }
                 if found.changed || !found.pictures.is_empty() { r.invalidate_all() }
             }
@@ -175,6 +179,10 @@ fn tend(mut s: Model, mut c: Crew, now: u64) -> Found needs { std.sys.Env, std.s
     }
     if now >= c.footage_at && !c.helper.busy() {
         c.footage_at = now + 1_000_000_000
+        if s.tab == 1 && !s.playing && !s.starting && now >= c.check_files_at {
+            c.check_files_at = now + 5_000_000_000
+            if s.check_files() { found.changed = true }
+        }
         if collect(mut s, mut c)? { found.changed = true }
         // One recording at a time. Reopening retries interrupted or unavailable jobs.
         if !c.analysis.busy() && !c.export.busy() && !s.playing && !s.starting {
@@ -221,7 +229,7 @@ fn tend(mut s: Model, mut c: Crew, now: u64) -> Found needs { std.sys.Env, std.s
     // Once the edit has been left alone for a moment, get its sound ready, so Play starts at once.
     if c.version != s.version { c.version = s.version; c.calm_at = now + 1_500_000_000 }
     if now >= c.calm_at && s.shown.length() > 0 && s.hold is .None { let _ = c.player.mixed(s.root, s.version, c.me, cut, source)? }
-    if move next_poster(s, mut c)? is .Some(found_poster) { found.pictures.push(move found_poster) }
+    if move next_poster(mut s, mut c)? is .Some(found_poster) { found.pictures.push(move found_poster) }
     found
 }
 
@@ -248,23 +256,34 @@ fn grant(mut s: Model, mut c: Crew, move w: Want) needs { std.sys.Env, std.sys.F
         }
         .StopExport => { c.export.stop(); s.percent = .None }
         .OpenFolder { path } => open_folder(mut c, path)?
-        .PickFiles => {
+        .PickFiles { media } => {
             if c.helper.busy() { return }
             let cmd = if std.os.target() is .MacOs {
                 let osa = std.sys.command("osascript")
-                osa.args = [
-                    "-e", "set picked to choose file with prompt \"Choose video, photos or music\" of type {\"public.movie\", \"public.image\", \"public.audio\"} with multiple selections allowed"
-                    "-e", "set out to \"\"", "-e", "repeat with one in picked", "-e", "set out to out & POSIX path of one & linefeed", "-e", "end repeat", "-e", "out"
-                ]
+                if media != 0 {
+                    osa.args = ["-e", "POSIX path of (choose file with prompt \"Locate the moved original file\")"]
+                } else {
+                    osa.args = [
+                        "-e", "set picked to choose file with prompt \"Choose video, photos or music\" of type {\"public.movie\", \"public.image\", \"public.audio\"} with multiple selections allowed"
+                        "-e", "set out to \"\"", "-e", "repeat with one in picked", "-e", "set out to out & POSIX path of one & linefeed", "-e", "end repeat", "-e", "out"
+                    ]
+                }
                 osa
             } else {
                 // Without a file chooser, show the folder that files can be dropped into.
-                if std.sys.which("zenity", .AllowScripts) is .None { open_folder(mut c, footage_dir(s.root))?; return }
+                if std.sys.which("zenity", .AllowScripts) is .None {
+                    if media != 0 { s.notice = "Install Zenity to choose a file, or use red relink with media ID ${media}." }
+                    else { open_folder(mut c, footage_dir(s.root))? }
+                    return
+                }
                 let zen = std.sys.command("zenity")
-                zen.args = ["--file-selection", "--multiple", "--separator=\n", "--title=Choose video, photos or music"]
+                zen.args = if media != 0 { ["--file-selection", "--title=Locate the moved original file"] }
+                    else { ["--file-selection", "--multiple", "--separator=\n", "--title=Choose video, photos or music"] }
                 zen
             }
             c.helper_said.clear()
+            c.relinking = media
+            c.picked_revision = s.project.revision
             c.picking = true
             c.helper.start(cmd, "", false)?
         }
@@ -363,12 +382,30 @@ fn hear_helper(mut s: Model, mut c: Crew) -> bool needs { std.sys.Process } fail
     let paths: Vec<str> = []
     for line in take_lines(mut c.helper_said) {
         if line.starts_with("/") { paths.push(line.clone()) }
+        if s.adding && c.relinking != 0 && code == 0 && line.starts_with("Reconnected ") { s.notice = line.clone() }
         if s.adding && code != 0 && line.starts_with("red: ") { s.notice = line[5..].clone() }
     }
     let picked = c.picking
     c.picking = false
     s.adding = false
-    if picked && !paths.is_empty() { add_files(mut s, mut c, paths)? }
+    if picked && code == 0 && !paths.is_empty() {
+        if c.relinking == 0 { add_files(mut s, mut c, paths)? }
+        else {
+            if s.project.revision != c.picked_revision {
+                s.notice = "The edit changed while you were choosing a file. Locate the original again."
+                c.relinking = 0
+                return true
+            }
+            if paths.len() != 1 { fail Refused { why: "Choose a single original file." } }
+            let cmd = std.sys.command(c.me)
+            cmd.args = ["relink", s.root.clone(), "${c.relinking}", paths[0].clone(), "${c.picked_revision}"]
+            c.helper_said.clear()
+            c.helper.start(cmd, "", true)?
+            s.adding = true
+            return true
+        }
+    }
+    c.relinking = 0
     true
 }
 
@@ -400,7 +437,7 @@ fn collect(mut s: Model, mut c: Crew) -> bool needs { std.sys.Fs, std.sys.Proces
 }
 
 /// Small pictures of the footage and the templates, made one at a time while nothing else is going on.
-fn next_poster(s: Model, mut c: Crew) -> Option<(ui.ImageId, u64, Picture)> needs { std.sys.Fs, std.sys.Process } fails { Refused } {
+fn next_poster(mut s: Model, mut c: Crew) -> Option<(ui.ImageId, u64, Picture)> needs { std.sys.Fs, std.sys.Process } fails { Refused } {
     let (w, h) = c.poster_size
     let need = (w * h * 4).to_u64()
     if c.poster.busy() {
@@ -415,8 +452,11 @@ fn next_poster(s: Model, mut c: Crew) -> Option<(ui.ImageId, u64, Picture)> need
     }
     for m in s.project.edit.media {
         // Files are numbered as they arrive, so everything up to `poster_for` has been tried.
-        if m.kind == .Audio || m.id <= c.poster_for { continue }
-        c.poster_for = m.id
+        if m.kind == .Audio { continue }
+        if s.refresh_posters.find_index({ id => id == m.id }) is .Some(i) {
+            let _ = s.refresh_posters.try_remove(i)
+        } else if m.id <= c.poster_for { continue }
+        c.poster_for = std.num.max<u64>(m.id, c.poster_for)
         c.poster_of = m.id
         c.poster_size = (POSTER_W, POSTER_H)
         c.poster_bytes.clear()

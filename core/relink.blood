@@ -1,0 +1,40 @@
+/// Editors choose a moved original explicitly. Matching metadata rules out
+/// common mistakes but cannot prove two recordings contain the same footage.
+namespace red
+
+pub fn relink(root: str, id: u64, path: str, expected: Option<u64>) needs { std.sys.Fs, std.sys.Process } fails { Refused } {
+    let p = load(root)?
+    check_revision(p, expected)?
+    let .Some(i) = p.edit.find_media(id) else { fail Refused { why: "No file with that media ID. Check the Footage list." } }
+    let old = p.edit.media[i]
+    let previous = media_path(root, old)
+    if surely_there(previous)? { fail Refused { why: "${old.name} is already connected. Only missing files can be relinked." } }
+    let info = try { std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))? } catch {
+        err => fail trouble("Could not open the selected file", err)
+    }
+    if info.kind != .File { fail Refused { why: "Choose the original media file." } }
+    let prefix = "${root}/"
+    let own = if path.starts_with(prefix) { path[prefix.len..].clone() } else { path.clone() }
+    let replacement = probe(root, own)?
+    check_match(old, replacement)?
+    // Probe outside the project lock. A concurrent edit or import must not
+    // silently redirect a different take while the file chooser was open.
+    if surely_there(previous)? { fail Refused { why: "The original file is available again." } }
+    let _ = change_at(root, .Some(p.revision), .You, "Relinked ${old.name}", { mut e =>
+        e.media[i].path = own.clone()
+        e.media[i].name = replacement.name.clone()
+        .Ok(())
+    })?
+}
+
+priv fn check_match(old: Media, replacement: Media) fails { Refused } {
+    let reason = if old.kind != replacement.kind { "file type" }
+        else if old.w != replacement.w || old.h != replacement.h { "picture dimensions" }
+        else if old.frames != replacement.frames { "duration" }
+        else if old.sound != replacement.sound { "audio tracks" }
+        else if old.hdr != replacement.hdr { "HDR setting" }
+        else { "" }
+    if !reason.is_empty() {
+        fail Refused { why: "The ${reason} does not match ${old.name}. Choose the original file." }
+    }
+}
