@@ -15,3 +15,29 @@ test "subtitle sidecars preserve timeline timing and corrected captions" {
     e.tracks[ti].hidden = true
     assert (try red.subtitles(e, false)) is .Err(_)
 }
+
+test "import preserves overlapping cues, escaped text, timing and existing tracks" {
+    let raw = "\u{feff}WEBVTT\r\n\r\nNOTE metadata\r\n\r\nname\r\n00:00.033 --> 00:01.000 align:start\r\nCafé &amp; &lt;tea&gt;\r\n東京\r\n\r\n00:00.067 --> 00:00.100\r\nSecond"
+    let e = red.action_tests.sample()
+    let before = e.tracks.clone()
+    assert (try red.import_subtitles(mut e, raw, true)) is .Ok(_)
+    assert e.tracks.len() == before.len() + 2
+    for i in 0..before.len() { assert e.tracks[i] == before[i] }
+    let c = e.tracks[before.len()].clips[0]
+    assert c.start == 1 && c.end() == 30 && c.text == "Café & <tea>\n東京"
+    for vtt in [true, false] {
+        let sidecar = try { red.subtitles(e, vtt)? } catch { _ => "" }
+        let again = red.action_tests.sample()
+        assert (try red.import_subtitles(mut again, sidecar, vtt)) is .Ok(_)
+        assert again == e
+    }
+}
+
+test "invalid captions cannot leave a partial track" {
+    for bad in ["00:61:00,000 --> 01:02:00,000", "00:00:01,000 --> 00:00:01,001", "missing timing", "00:00:00,000 --> 00:00:00,100\nmore\n00:00:01,000 --> 00:00:02,000"] {
+        let e = red.action_tests.sample()
+        let raw = "1\n00:00:00,000 --> 00:00:01,000\nFirst\n\n2\n${bad}\nSecond"
+        assert (try red.import_subtitles(mut e, raw, false)) is .Err(_)
+        assert e == red.action_tests.sample()
+    }
+}

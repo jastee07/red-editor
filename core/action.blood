@@ -88,7 +88,7 @@ pub struct Style {
 }
 
 /// Where words sit before anyone moves them, as percent of the frame.
-priv fn look_y(look: Look) -> i64 {
+pub fn look_y(look: Look) -> i64 {
     match look { .Title => 50, .Caption => 76, .Label => 84, .Hook => 20 }
 }
 

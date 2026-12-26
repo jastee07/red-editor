@@ -143,6 +143,8 @@ Ranking uses word matches and English speech cues. Review the original context, 
 
 Open **Transcript** once there is speech on the timeline. Search for a phrase and use **Previous** or **Next** to find an occurrence. Click a word to seek and select it. Click another to extend the selection. **Preview cut** plays across the proposed join. Use **Apply cut** to keep it or **Cancel preview** to return to the saved timeline. **Delete passage** removes the time between the start of the first word and the end of the last, including pauses and overlays. Music tracks stay in place. **Undo** restores the passage. Red refuses a partial cut through a manually corrected caption when it cannot safely split the text.
 
+To bring in captions, run `red import-subtitles FOLDER captions.srt` or `red import-subtitles FOLDER captions.vtt`. Use UTF-8 plain text. Red adds editable clips on new tracks and rounds each time to the nearest frame. Undo removes the whole import. Overlapping captions get separate tracks but may cover each other on screen. Check their placement and hide any previous captions you no longer need. WebVTT positioning and styles are ignored, and inline tags appear as text.
+
 Export the visible timeline captions with `red subtitles FOLDER captions.srt` or `red subtitles FOLDER captions.vtt`. Both formats use the edited caption text and timeline timing.
 
 Select a transcript passage and click **Protect from agent edits** to reserve that timeline range. Select the same passage to remove protection. The CLI also supports `red protect FOLDER FROM TO` and `red unprotect FOLDER FROM TO` using seconds. The agent can edit elsewhere, and you can still edit the protected range manually.
@@ -189,6 +191,8 @@ For a headless test of agent tools and concurrent edits, run `blood build red.cl
 Run `python3 tools/test_recordings.py /tmp/red-cli` for a two-recording evaluation. It uses a local Whisper test double, real FFmpeg scene changes and an exported MP4 whose frame count is checked against the proposed edit.
 
 Run `python3 tools/test_frames.py /tmp/red-cli` to compare preview stills and the exported video against known brightness levels at every frame of a short edit with reordered shots, a gap and reused footage.
+
+Run `python3 tools/test_subtitles.py /tmp/red-cli` to check SRT and WebVTT round trips, failed imports and undo.
 
 Run `python3 tools/test_balance.py /tmp/red-cli` to check voice and music levels, preview, export and undo.
 
