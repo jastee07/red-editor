@@ -1,0 +1,65 @@
+# Cross-compile Red for Intel Macs. Blood 0.0.22 has no macos-x64 toolchain, so this
+# job runs on Apple Silicon (macos-15) and builds with --target x86_64-apple-macosx15.0.
+# Current Blood releases hit an LLVM relocation error on macos-x64 unless the link uses
+# --release --lto full (anomalyco/blood#179).
+name: macos-x64
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Cross-compile red.main for Intel macOS
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Confirm Apple Silicon host and macOS SDK
+        run: |
+          set -eu
+          uname -sm
+          xcode-select -p
+          xcrun --sdk macosx --show-sdk-path
+          xcrun --sdk macosx --show-sdk-version
+          clang --version
+
+      - name: Install Blood 0.0.22
+        run: |
+          set -eu
+          curl -fsSLO https://github.com/anomalyco/blood/raw/v0.0.22/tools/install/install.sh
+          sh install.sh --version 0.0.22
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+
+      - name: Show Blood version
+        run: |
+          set -eu
+          blood --version
+
+      - name: Fetch locked Blood packages
+        run: |
+          set -eu
+          blood pkg fetch
+
+      - name: Cross-compile red.main for macos-x64
+        run: |
+          set -eu
+          blood build red.main --release --target x86_64-apple-macosx15.0 --lto full -o red
+
+      - name: Inspect the Intel binary
+        run: |
+          set -eu
+          file red
+          otool -L red
+          file red | grep -E 'Mach-O.*x86_64'
+
+      - name: Upload red
+        uses: actions/upload-artifact@v4
+        with:
+          name: red-macos-x64
+          path: red
+          if-no-files-found: error
