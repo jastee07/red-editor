@@ -1,0 +1,8 @@
+{
+  "titles": ["Opening", "Mix the flower", "Bake"],
+  "notes": [
+    {"id": 1, "who": "you", "at": 75, "text": "Change flower to flour in the middle title."},
+    {"id": 2, "who": "you", "at": 135, "text": "Keep this closing title for now."}
+  ],
+  "replacement": "Mix the flour"
+}

@@ -5,21 +5,18 @@ import subprocess
 import sys
 import tempfile
 
+from mcp_fixture import caller
 
-def evaluate(red, folder):
+
+def evaluate(red, folder, events=None):
     project = folder / "project"
     source = folder / "talk.mp4"
 
-    def cli(verb, *args, request=None):
-        return subprocess.check_output([red, verb, project, *args], input=request,
-                                       text=True, timeout=30)
+    def cli(verb, *args):
+        return subprocess.check_output([red, verb, project, *args], text=True,
+                                       timeout=30)
 
-    def call(tool, error=False, **args):
-        req = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-               "params": {"name": tool, "arguments": args}}
-        reply = json.loads(cli("mcp", request=json.dumps(req) + "\n"))["result"]
-        assert reply["isError"] == error, reply
-        return reply["content"][0]["text"]
+    call = caller(red, project, events)
 
     def tracks():
         return json.loads(cli("look"))["tracks"]

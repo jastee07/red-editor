@@ -248,6 +248,10 @@ Every change is on disk before Red says it is done, so a crash or power cut lose
 
 For a headless test of agent tools and concurrent edits, run `blood build red.cli.main -o /tmp/red-cli` and `python3 tools/test_agent.py /tmp/red-cli`. The test uses FFmpeg to create a temporary silent clip.
 
+To evaluate the editing tools together, run `python3 tools/evaluate_agent.py /tmp/red-cli --report results.json`. Choose a new report name or omit `--report` for terminal output only. The six scenarios cover retakes, caption corrections, a comment on one title, protected changes, recovery and exports. Each uses its own temporary project. The suite needs FFmpeg and FFprobe and uses scripted MCP requests and local speech fixtures. It does not call a language model or score editorial judgment.
+
+The suite continues after failures and exits nonzero if any scenario fails. Compare the same scenarios across builds on the same machine. The JSON report includes the checks, elapsed times and tool outcomes, with expected refusals counted separately. Each tool timing includes starting a headless Red process. The report omits requests, replies and media.
+
 Run `python3 tools/test_recordings.py /tmp/red-cli` for a two-recording evaluation. It uses a local Whisper test double, real FFmpeg scene changes and an exported MP4 whose frame count is checked against the proposed edit.
 
 Run `python3 tools/test_frames.py /tmp/red-cli` to compare preview stills and the exported video against known brightness levels at every frame of a short edit with reordered shots, a gap and reused footage.

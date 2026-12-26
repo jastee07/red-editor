@@ -6,23 +6,18 @@ import sys
 import tempfile
 from pathlib import Path
 
+from mcp_fixture import caller
 
-def smoke(red, folder):
+
+def smoke(red, folder, events=None):
     project = folder / "project"
     video = folder / "source.mp4"
     subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i",
                     "color=blue:s=320x240:d=2", "-an", str(video)], check=True)
     subprocess.run([red, "new", project], check=True)
-    subprocess.run([red, "add", project, video], check=True)
+    subprocess.run([red, "ingest", project, video], check=True)
 
-    def call(tool, error=False, **args):
-        request = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-                   "params": {"name": tool, "arguments": args}}
-        raw = subprocess.check_output([red, "mcp", project], text=True,
-                                      input=json.dumps(request) + "\n", timeout=15)
-        result = json.loads(raw)["result"]
-        assert result["isError"] == error, result
-        return result["content"][0]["text"]
+    call = caller(red, project, events, timeout=15)
 
     before = call("look")
     revision = int(re.search(r"Revision (\d+)", before)[1])
@@ -78,7 +73,7 @@ def smoke(red, folder):
     assert json.loads(call("validate_edit"))["findings"][0]["code"] == "empty_timeline"
 
 
-def bounded(red, folder):
+def bounded(red, folder, events=None):
     project = folder / "project"
     video = folder / "talk.mp4"
     subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i",
@@ -86,16 +81,9 @@ def bounded(red, folder):
                     "anullsrc=r=48000:cl=mono", "-t", "8", "-c:v", "libx264",
                     "-c:a", "aac", str(video)], check=True)
     subprocess.run([red, "new", project], check=True)
-    subprocess.run([red, "add", project, video], check=True)
+    subprocess.run([red, "ingest", project, video], check=True)
 
-    def call(tool, error=False, **args):
-        request = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-                   "params": {"name": tool, "arguments": args}}
-        raw = subprocess.check_output([red, "mcp", project], text=True,
-                                      input=json.dumps(request) + "\n", timeout=15)
-        result = json.loads(raw)["result"]
-        assert result["isError"] == error, result
-        return result["content"][0]["text"]
+    call = caller(red, project, events, timeout=15)
 
     listing = json.loads(subprocess.check_output(
         [red, "mcp", project], text=True, timeout=15,
@@ -154,6 +142,11 @@ def bounded(red, folder):
     blocked = call("plan_edit", error=True, expected_revision=guarded, summary="Protected",
                    actions=[{"do": "cut", "from": 0, "to": 0.4}])
     assert "protected" in blocked
+    before = (project / ".red/project.json").read_bytes()
+    refused = call("edit", error=True, expected_revision=guarded, summary="Blocked batch",
+                   actions=[{"do": "text", "start": 6, "duration": 1, "text": "Unrelated"},
+                            {"do": "cut", "from": 0, "to": 0.4}])
+    assert "protected" in refused and (project / ".red/project.json").read_bytes() == before
     assert json.loads(call("validate_edit"))["revision"] == guarded
 
 

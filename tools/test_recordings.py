@@ -7,22 +7,19 @@ import subprocess
 import sys
 import tempfile
 
+from mcp_fixture import caller
 
-def evaluate(red, folder):
+
+def evaluate(red, folder, events=None):
     project = folder / "project"
     env = dict(os.environ, PATH=str(folder) + os.pathsep + os.environ["PATH"],
                RED_WHISPER_MODEL=str(folder / "fixture"), FIXTURE=str(folder))
 
-    def cli(verb, *args, request=None):
+    def cli(verb, *args):
         return subprocess.check_output([red, verb, project, *args], text=True,
-                                       input=request, env=env, timeout=30)
+                                       env=env, timeout=30)
 
-    def call(tool, error=False, **params):
-        req = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-               "params": {"name": tool, "arguments": params}}
-        result = json.loads(cli("mcp", request=json.dumps(req) + "\n"))["result"]
-        assert result["isError"] == error, result
-        return result["content"][0]["text"]
+    call = caller(red, project, events, env=env)
 
     def heard(words, start):
         return [{"text": word, "offsets": {"from": start + 160 * i,
