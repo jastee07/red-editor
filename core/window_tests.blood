@@ -56,6 +56,14 @@ test "the agent's output becomes words for the person" {
         == .Some(red.Said.Done { text: "Cut the slow start.", session: "s1", failed: false })
 }
 
+test "every editing tool has a window label" {
+    for (name, _, _) in red.tool_list() {
+        let line = "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"name\":\"mcp__red__${name}\"}]}}"
+        let said = red.agent_said(line)
+        assert said is .Some(red.Said.Doing { what }) && what != "Working"
+    }
+}
+
 test "the agent is started with only the editing tools" {
     let cmd = red.agent_command("/My \"video\"", "/bin/red", "s1")
     let i = cmd.args.find_index({ a => a == "--tools" }) ?? 0
