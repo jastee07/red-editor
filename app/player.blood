@@ -112,7 +112,7 @@ pub fn Player.play(mut p: Player, root: str, e: Edit, at: i64) needs { std.sys.F
     p.size = preview_size(e.format, MOVING)
     p.from = at
     p.coming = at
-    p.film_end = std.num.min<i64>(at + RUN, e.length())
+    p.film_end = e.picture_end(at, at + RUN)
     p.film.start(frames_command(root, e, at, p.film_end, p.size.0, p.size.1)?, "", false)?
 }
 
@@ -166,7 +166,7 @@ pub fn Player.advance(mut p: Player, root: str, e: Edit, now: u64) -> Option<(i6
         }
     }
     if p.next_end == 0 && p.film_end < e.length() && p.film_end - p.coming < RUN / 3 {
-        p.next_end = std.num.min<i64>(p.film_end + RUN, e.length())
+        p.next_end = e.picture_end(p.film_end, p.film_end + RUN)
         p.next.start(frames_command(root, e, p.film_end, p.next_end, w, h)?, "", false)?
     }
     // Too far behind to catch up: start again a little ahead of the clock.
@@ -176,7 +176,7 @@ pub fn Player.advance(mut p: Player, root: str, e: Edit, now: u64) -> Option<(i6
         p.next_bytes.clear()
         p.film_bytes.clear()
         p.coming = due + FPS / 2
-        p.film_end = std.num.min<i64>(p.coming + RUN, e.length())
+        p.film_end = e.picture_end(p.coming, p.coming + RUN)
         p.film.start(frames_command(root, e, p.coming, p.film_end, w, h)?, "", false)?
     }
     .Some((due, move out))

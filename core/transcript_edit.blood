@@ -16,7 +16,7 @@ pub fn cached_spoken(root: str, e: Edit) -> Vec<Spoken> needs { std.sys.Fs } fai
     for t in e.tracks {
         if t.muted || t.music || t.kind == .Text { continue }
         for c in t.clips {
-            if c.volume == 0 || heard.contains(c.media) { continue }
+            if !c.speed_keys.is_empty() || c.volume == 0 || heard.contains(c.media) { continue }
             let .Some(i) = e.find_media(c.media) else { continue }
             if !e.media[i].sound { continue }
             if !current_transcript(root, e.media[i]) {

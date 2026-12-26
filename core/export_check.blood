@@ -172,7 +172,7 @@ priv fn has_audible(e: Edit) -> bool {
     for t in e.tracks {
         if t.muted || t.kind == .Text { continue }
         for c in t.clips {
-            if c.volume == 0 || c.start >= total { continue }
+            if !c.speed_keys.is_empty() || c.volume == 0 || c.start >= total { continue }
             if e.find_media(c.media) is .Some(i) && e.media[i].sound { return true }
         }
     }

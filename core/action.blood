@@ -72,6 +72,7 @@ pub enum Action {
 pub struct Style {
     pub volume: Option<i64> = .None
     pub speed: Option<i64> = .None
+    pub speed_keys: Option<Vec<SpeedKey>> = .None
     pub fade_in: Option<f64> = .None
     pub fade_out: Option<f64> = .None
     pub fit: Option<Fit> = .None
@@ -273,9 +274,14 @@ priv fn check_clip(e: Edit, c: Clip) fails { Refused } {
         g.check()?
         if c.src_in < 0 || c.src_in + c.len > c.whole() || c.speed != 100 { fail Refused { why: "Clip ${c.id} shows a part of its graphic that is not there." } }
     }
-    if c.media == 0 { return }
+    if c.speed_keys.is_empty() && c.speed_offset != 0 { fail Refused { why: "Missing speed curve." } }
+    if c.media == 0 {
+        if !c.speed_keys.is_empty() { fail Refused { why: "Speed keys need a video clip." } }
+        return
+    }
     let .Some(mi) = e.find_media(c.media) else { fail Refused { why: "There is no file ${c.media}." } }
     let m = e.media[mi]
+    if !c.speed_keys.is_empty() { c.check_curve(m)?; return }
     if m.kind == .Image { return }
     // One frame of slack: rounding a file's last moment to a whole frame may land just past it.
     if c.src_in < 0 || c.src_in + c.source_len(c.len) > m.frames + 1 {
@@ -292,7 +298,19 @@ priv fn in_range(name: str, v: i64, lo: i64, hi: i64) -> i64 fails { Refused } {
 
 priv fn restyle(mut c: Clip, s: Style) fails { Refused } {
     if s.volume is .Some(v) { c.volume = in_range("volume", v, 0, 400)? }
+    if s.speed_keys is .Some(keys) && (!keys.is_empty() || !c.speed_keys.is_empty()) {
+        if s.speed is .Some(_) { fail Refused { why: "Choose speed or speed_keys, not both." } }
+        if !c.speed_keys.is_empty() {
+            c.src_in = c.source_frame(0)
+            c.src_phase = 0
+        }
+        c.speed_keys = keys.clone()
+        c.speed_offset = 0
+        c.speed = 100
+        if !keys.is_empty() { c.len = keys[keys.len() - 1].frame }
+    }
     if s.speed is .Some(v) {
+        if !c.speed_keys.is_empty() { fail Refused { why: "Clear speed_keys with [] before setting a constant speed." } }
         if c.graphic is .Some(_) { fail Refused { why: "A graphic has no speed. Its layers say when they move; change those, or how long the clip is." } }
         let new = in_range("speed", v, 25, 400)?
         // The same part of the file plays, so the clip gets shorter or longer.
@@ -316,6 +334,9 @@ priv fn place(
     mut e: Edit, media: u64, track: Option<u64>, start: Option<f64>, from: Option<f64>, to: Option<f64>, insert: bool, style: Style,
 ) fails { Refused } {
     let .Some(mi) = e.find_media(media) else { fail Refused { why: "There is no file ${media}." } }
+    if style.speed_keys is .Some(keys) && !keys.is_empty() && to is .Some(_) {
+        fail Refused { why: "Omit to. The final speed key sets the duration." }
+    }
     let kind = e.media[mi].kind
     let total = if kind == .Image { 5 * FPS } else { e.media[mi].frames }
     let a = if from is .Some(s) { frames(s) } else { 0 }
@@ -332,6 +353,7 @@ priv fn place(
     if e.tracks[ti].music { c.volume = 40 }
     if c.len < 1 { fail Refused { why: "\"to\" must come after \"from\"." } }
     restyle(mut c, style)?
+    if !c.speed_keys.is_empty() { check_clip(e, c)? }
     if insert { make_room(mut e, at, c.len) }
     settle(mut e, ti, move c)?
 }

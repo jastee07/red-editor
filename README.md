@@ -72,6 +72,23 @@ To use a graphic again, give it a name and press **Save template**, or ask the a
 
 Templates are files in `~/.red/graphics`. Copy one to another computer to use it there. Graphics are made of text, numbers, boxes, rings and lines; they cannot hold pictures or logos yet.
 
+## Slow down, freeze or reverse video
+
+Ask Red to “slow this shot to a stop, hold the last frame for half a second, then play it backward.” Speed curves mute the clip’s own audio, so place any narration or music on a separate track. Red skips the silent clip when making captions, finding fillers or cutting pauses. Existing text stays on the timeline. For a steady speed change with audible speech, use the regular speed control.
+
+For agents, this example starts at second 2 of file 5, slows from double speed to a stop, holds for 15 frames, then reverses for one second.
+
+```json
+[{"do":"place","media":5,"from":2,"style":{"speed_keys":[
+  {"frame":0,"speed":200},
+  {"frame":30,"speed":0,"hold":true},
+  {"frame":45,"speed":-100},
+  {"frame":75,"speed":-100}
+]}}]
+```
+
+`frame` counts output frames from zero at 30 fps. The last key sets the exclusive end, so omit `to`. Speeds range from −400 to 400 percent. They change linearly unless `hold` keeps the current rate until the next key. Two zero speeds freeze the source at `from`. For reverse, start at the source frame you want to see first. A split keeps the original timing. Use `set` with `"speed_keys":[]` to resume normal playback from the first visible source frame for the current duration, or undo to restore the previous edit.
+
 ## Good to know
 
 - Your message goes to Claude, and so do the frames and transcripts it asks to see. The footage files stay on your computer.
@@ -160,6 +177,8 @@ For a headless test of agent tools and concurrent edits, run `blood build red.cl
 Run `python3 tools/test_recordings.py /tmp/red-cli` for a two-recording evaluation. It uses a local Whisper test double, real FFmpeg scene changes and an exported MP4 whose frame count is checked against the proposed edit.
 
 Run `python3 tools/test_frames.py /tmp/red-cli` to compare preview stills and the exported video against known brightness levels at every frame of a short edit with reordered shots, a gap and reused footage.
+
+Run `python3 tools/test_retime.py /tmp/red-cli` for speed curves, holds, reverse, cuts, undo and seeks on 24 and 30 fps footage.
 
 Run `python3 tools/test_graphic_frames.py /tmp/red-cli` to compare a masked lower third before and after a split in landscape and portrait.
 

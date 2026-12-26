@@ -81,6 +81,9 @@ pub struct Clip {
     /// Hundredths of a source frame after src_in. Old projects start on a whole frame.
     pub src_phase: i64 = 0
     pub speed: i64 = 100
+    /// Source origin stays fixed when a split advances the curve clock.
+    pub speed_keys: Vec<SpeedKey> = []
+    pub speed_offset: i64 = 0
     pub volume: i64 = 100
     pub fade_in: i64 = 0
     pub fade_out: i64 = 0
@@ -118,6 +121,7 @@ pub fn Clip.phase_at(c: Clip, offset: i64) -> i64 { (c.src_phase + offset * c.sp
 
 /// Keep the remainder when moving either edge back and forth across a frame.
 pub fn Clip.advance_source(mut c: Clip, offset: i64) {
+    if !c.speed_keys.is_empty() { c.speed_offset += offset; return }
     let ticks = c.src_phase + offset * c.speed
     c.src_phase = (ticks % 100 + 100) % 100
     c.src_in += (ticks - c.src_phase) / 100
