@@ -41,6 +41,11 @@ jobs:
           set -eu
           blood --version
 
+      - name: Fetch locked Blood packages
+        run: |
+          set -eu
+          blood pkg fetch
+
       - name: Cross-compile red.main for macos-x64
         run: |
           set -eu
