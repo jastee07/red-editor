@@ -295,15 +295,24 @@ pub fn change(root: str, who: Author, what: str, f: |mut Edit| -> Result<(), Ref
 
 pub fn change_at(root: str, expected: Option<u64>, who: Author, what: str, f: |mut Edit| -> Result<(), Refused>) -> Project
     needs { std.sys.Fs } fails { Refused } {
+    change_with_backup(root, expected, who, what, .None, f)?
+}
+
+pub fn change_with_backup(root: str, expected: Option<u64>, who: Author, what: str, backup: Option<str>, f: |mut Edit| -> Result<(), Refused>) -> Project
+    needs { std.sys.Fs } fails { Refused } {
     let turn = take_turn(root)?
     defer std.sys.Fs.close_quiet(move turn)
     let p = load(root)?
     check_revision(p, expected)?
     let before = p.edit.clone()
     f(mut p.edit)?
-    if p.edit == before { return p }
+    if p.edit == before && backup is .None { return p }
     if who == .Editor { check_protected(before, p.edit)? }
     if p.edit.fault() is .Some(why) { fail Refused { why: "That would break the timeline: ${why}." } }
+    // Validate before creating the backup. A crash during commit can leave a useful
+    // saved cut, but never switches the timeline without preserving the previous one.
+    if backup is .Some(name) { save_snapshot(root, name, p.revision, before)? }
+    if p.edit == before { return p }
     // A change after an undo drops the steps that were undone.
     let gone: Vec<u64> = []
     while p.steps.len() > p.at { if p.steps.try_pop() is .Some(s) { gone.push(s.id) } }

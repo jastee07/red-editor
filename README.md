@@ -150,3 +150,9 @@ Run `python3 tools/test_recordings.py /tmp/red-cli` for a two-recording evaluati
 Run `python3 tools/test_frames.py /tmp/red-cli` to compare preview stills and the exported video against known brightness levels at every frame of a short edit with reordered shots, a gap and reused footage.
 
 The other scripts take the same binary and can run side by side: `tools/test_checks.py` (timeline checks), `tools/test_export.py` (finished files), `tools/test_fillers.py`, `tools/test_compare.py` and `tools/test_recovery.py` (old, newer and damaged projects, and saves killed half-way).
+
+## Trying another cut
+
+Ask the agent to “Keep this as Vertical and try another edit from First cut.” The MCP tool `branch_version` takes `{"from":"First cut","keep_as":"Vertical","expected_revision":12}` using the revision from `look`. It saves the current timeline under an unused name and restores the starting cut. Undo reverses the switch and keeps the saved cuts. The alternative stays on the active timeline until you save it under a new name. Use `compare_versions` to review differences. If saving is interrupted, check `list_versions` and `look` before retrying.
+
+See [provider access](docs/provider-access.md) for current Claude Code support and proposed ChatGPT and Grok connections. See [AGENTS.md](AGENTS.md) for repository guidance and the verification script.

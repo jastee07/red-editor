@@ -4,6 +4,9 @@ namespace red
 @derive(std.Json) @std.Json(deny_unknown_fields)
 pub struct VersionArgs { pub name: str, pub expected_revision: u64 }
 
+@derive(std.Json) @std.Json(deny_unknown_fields)
+pub struct BranchArgs { pub from: str, pub keep_as: str, pub expected_revision: u64 }
+
 /// `to` left out means the timeline as it is now.
 @derive(std.Json) @std.Json(deny_unknown_fields)
 pub struct CompareArgs { pub from: str, pub to: Option<str> = .None, pub offset: u64 = 0 }
@@ -51,16 +54,21 @@ priv fn version_exists(path: str) -> bool needs { std.sys.Fs } fails { Refused }
 
 pub fn save_version(root: str, a: VersionArgs) -> str needs { std.sys.Fs } fails { Refused } {
     let name = a.name.trim()
-    let path = version_path(root, name)?
     let turn = take_turn(root)?
     defer std.sys.Fs.close_quiet(move turn)
     let p = load(root)?
     check_revision(p, .Some(a.expected_revision))?
+    save_snapshot(root, name, p.revision, p.edit)?
+    "Saved ${std.json.encode<str>(name)} at revision ${p.revision}."
+}
+
+/// Caller holds the project lock.
+pub fn save_snapshot(root: str, name: str, revision: u64, edit: Edit) needs { std.sys.Fs } fails { Refused } {
+    let path = version_path(root, name)?
     try { std.sys.Fs.make_dir_all(versions_dir(root))? } catch { e => fail trouble("Could not prepare saved cuts", e) }
     if version_exists(path)? { fail Refused { why: "That name is already taken. Choose another name." } }
-    let cut = SavedCut { schema: SCHEMA, name: name.clone(), revision: p.revision, edit: p.edit.clone() }
+    let cut = SavedCut { schema: SCHEMA, name: name.clone(), revision: revision, edit: edit.clone() }
     write_file(path, std.json.encode<SavedCut>(cut))?
-    "Saved ${std.json.encode<str>(name)} at revision ${p.revision}."
 }
 
 pub fn list_versions(root: str) -> str needs { std.sys.Fs } fails { Refused } {
@@ -95,10 +103,19 @@ priv fn read_version(root: str, name: str) -> SavedCut needs { std.sys.Fs } fail
 }
 
 pub fn restore_version(root: str, a: VersionArgs) -> str needs { std.sys.Fs } fails { Refused } {
-    let name = a.name.trim()
-    // Atomic writes and no replacement mean this cut cannot change while waiting on change_at.
+    switch_cut(root, a.name.trim(), a.expected_revision, .None)?
+}
+
+pub fn branch_version(root: str, a: BranchArgs) -> str needs { std.sys.Fs } fails { Refused } {
+    let keep = a.keep_as.trim()
+    let result = switch_cut(root, a.from.trim(), a.expected_revision, .Some(keep.clone()))?
+    "Saved previous timeline as ${std.json.encode<str>(keep)}. ${result}"
+}
+
+priv fn switch_cut(root: str, name: str, revision: u64, backup: Option<str>) -> str needs { std.sys.Fs } fails { Refused } {
+    // Atomic writes and no replacement mean this cut cannot change while waiting for the lock.
     let cut = read_version(root, name)?
-    let p = change_at(root, .Some(a.expected_revision), .Editor, "Restored ${name}", { mut e =>
+    let p = change_with_backup(root, .Some(revision), .Editor, "Restored ${name}", backup, { mut e =>
         let protections = e.protected_ranges.clone()
         e.restore_cut(cut.edit.clone())
         e.protected_ranges = move protections
