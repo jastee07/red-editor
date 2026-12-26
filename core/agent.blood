@@ -67,6 +67,7 @@ pub fn agent_said(line: str) -> Option<Said> {
         if b.kind != "tool_use" { continue }
         return .Some(.Doing { what: match b.name {
             "mcp__red__look" => "Reading the timeline"
+            "mcp__red__thumbnails" => "Comparing thumbnail frames"
             "mcp__red__see" | "mcp__red__filmstrip" => "Watching the video"
             "mcp__red__transcript" => "Listening to what is said"
             "mcp__red__save_transcript" => "Saving a transcript"

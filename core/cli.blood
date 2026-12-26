@@ -11,6 +11,7 @@ pub const HELP: str = """
     red protect FOLDER FROM TO     protect a timeline range from agent edits
     red unprotect FOLDER FROM TO   remove an exact protected range
     red look FOLDER         print the timeline
+    red thumbnails FOLDER OUT.jpg      compare suggested frames side by side
     red frame FOLDER SECONDS OUT.jpg   save one frame
     red package FOLDER      export video, caption files and a transcript together
     red export FOLDER [OUT.mp4]        write the finished video
@@ -25,7 +26,7 @@ pub const HELP: str = """
 /// Runs one command and returns the exit status, or `None` when it is not one of these.
 pub fn run(args: Vec<str>) -> Option<u8> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     if args.is_empty() { return .None }
-    let known: Vec<str> = ["new", "add", "ingest", "analyze", "edit", "protect", "unprotect", "look", "frame", "export", "package", "import-subtitles", "subtitles", "chapters", "mcp", "mix", "recover", "doctor", "help", "--help", "-h"]
+    let known: Vec<str> = ["new", "add", "ingest", "analyze", "edit", "protect", "unprotect", "look", "thumbnails", "frame", "export", "package", "import-subtitles", "subtitles", "chapters", "mcp", "mix", "recover", "doctor", "help", "--help", "-h"]
     if !known.contains(args[0]) { return .None }
     if args[0] == "doctor" { return .Some(doctor()) }
     if args[0] == "mcp" && args.len() > 1 && red.is_project(full_path(args[1])) { return .Some(red.mcp.serve(full_path(args[1]))) }
@@ -162,6 +163,14 @@ priv fn command(args: Vec<str>) needs { std.sys.Env, std.sys.Fs, std.sys.Process
             let e = red.load(root)?.edit
             red.write_file(out, red.subtitles(e, vtt)?)?
             say(out)
+        }
+        "thumbnails" => {
+            let out = full_path(need(args, 2, "where to save the comparison (.jpg)")?)
+            if !out.ends_with(".jpg") && !out.ends_with(".jpeg") { fail red.Refused { why: "Choose a .jpg or .jpeg file." } }
+            if red.surely_there(out)? { fail red.Refused { why: "That file already exists. Choose a new name for the comparison." } }
+            let (text, bytes) = red.thumbnails(root, red.load(root)?.edit)?
+            try { std.sys.Fs.write_atomic(out, bytes)? } catch { err => fail red.trouble("Could not save the comparison", err) }
+            say(text)
         }
         "frame" => {
             let at = try { std.num.parse_f64(need(args, 2, "which second")?)? } catch {

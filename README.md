@@ -197,6 +197,12 @@ Ask Red to “export a package with separate captions” or run `red package FOL
 
 Each export gets a fresh name if any of those files already exists. For a video with captions permanently visible, use the usual **Export** button. Both options save locally.
 
+### Choose a thumbnail
+
+Ask Red to “compare thumbnail options” or run `red thumbnails FOLDER choices.jpg`. Red makes a side-by-side sheet and lists the time of each picture from left to right. To save your favorite at the full project size, use its time in seconds, for example `red frame FOLDER 12.43 cover.jpg`.
+
+Red samples up to 12 small frames across visible footage, skips gaps and low-contrast pictures, and suggests up to three distinct choices based on contrast and detail. Check expressions, text and framing yourself. A brief moment may fall between samples. You can always use `red frame` with your own time.
+
 ### Draft YouTube chapters
 
 Ask Red to “draft YouTube chapters from my titles” or run `red chapters FOLDER`. Copy the lines into your description after reviewing them. Run it again after moving or trimming sections. Red reads the current timeline and publishes nothing.
@@ -249,6 +255,8 @@ Run `python3 tools/test_frames.py /tmp/red-cli` to compare preview stills and th
 Run `python3 tools/test_corrections.py /tmp/red-cli` to check corrected captions through recuts, regeneration, export and undo.
 
 Run `python3 tools/test_package.py /tmp/red-cli` to check the video, sidecars, transcript, failed renders and repeated exports.
+
+Run `python3 tools/test_thumbnails.py /tmp/red-cli` to check thumbnail ranking, skipped gaps, duplicate removal and the sample limit.
 
 Run `python3 tools/test_chapters.py /tmp/red-cli` to compare CLI and agent chapter drafts with the exported video after moving a title.
 
