@@ -325,3 +325,44 @@ test "overlapping captions report only shared frames across visible tracks" {
     p.edit.tracks[4].hidden = true
     assert red.validate_edit(p, 0).total == 0
 }
+
+priv fn key(f: i64, x: f64) -> red.Key { red.Key { at: red.seconds(f), x } }
+
+test "motion checks group jitter across layers and respect split source time" {
+    let l = word()
+    l.keys = [key(29, 0.0), key(30, 4.0), key(31, 0.0), key(32, 4.0), key(33, 0.0)]
+    let box = away(0.0)
+    box.keys = l.keys.clone()
+    let e = shown(design([l, box]), .Youtube, 50, 50)
+    assert checked(e) == ["graphic_jump 30-33 50"]
+    e.tracks[2].clips[0].run = 150
+    e.tracks[2].clips[0].src_in = 29
+    e.tracks[2].clips[0].start = 60
+    e.tracks[2].clips[0].len = 5
+    assert checked(e) == ["graphic_jump 61-64 50"]
+    // The edit ends at the excursion. No return is visible across this cut.
+    e.tracks[2].clips[0].len = 2
+    assert checked(e) == []
+}
+
+test "motion checks catch one missing frame but ignore entrances, bleed and hidden tracks" {
+    let l = word()
+    l.keys = [key(29, 0.0), red.Key { at: 1.0, opacity: 0.0 }, key(31, 0.0)]
+    let e = shown(design([l.clone()]), .Youtube, 50, 50)
+    assert checked(e) == ["graphic_flicker 30-31 50"]
+    e.tracks[2].hidden = true
+    assert checked(e) == []
+    l.bleed = true
+    assert checked(shown(design([l.clone()]), .Youtube, 50, 50)) == []
+    l.bleed = false
+    l.enter_time = 1.2
+    assert checked(shown(design([l]), .Youtube, 50, 50)) == []
+}
+
+test "motion checks report the clipped part of a title that returns inside" {
+    let l = word()
+    l.keys = [key(29, 0.0), key(30, 50.0), key(35, 50.0), key(36, 0.0)]
+    assert checked(shown(design([l.clone()]), .Square, 50, 50)) == ["clipped_motion_text 30-36 50"]
+    l.keys = [key(30, 10.0), key(60, 0.0)]
+    assert checked(shown(design([l]), .Square, 50, 50)) == []
+}
