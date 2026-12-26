@@ -203,13 +203,21 @@ priv fn draw_words(mut j: Job, c: Clip, n: i64, from: i64, w: i64, h: i64, under
 priv fn draw_graphic(mut j: Job, c: Clip, g: Graphic, n: i64, from: i64, to: i64, w: i64, h: i64, under: str, over: str) {
     let first = std.num.max<i64>(from - c.start, 0)
     let count = std.num.min<i64>(to, c.end()) - c.start - first
-    let words = try { script(c, g, w, h)? } catch { Refused { .. } => { j.filter.push(";${under}null${over}"); return } }
+    let (words, calm, going) = try { timed_script(c, g, w, h)? } catch { Refused { .. } => { j.filter.push(";${under}null${over}"); return } }
     let name = "graphic-${name_of(words)}"
     // Into the graphic's own time to draw, then back to the clip's for its fades.
     let own = c.src_in + first
-    let f = ";color=c=black:s=${w}x${h}:r=${FPS},trim=end_frame=${count},setpts=PTS+${own},format=gbrp,split[p${n}][q${n}]"
+    // Keep both ends of the still span. Skip its repeated frames in
+    // libass, restore the missing timestamps, then apply any clip fades.
+    let a = std.num.max<i64>(0, calm - own)
+    let b = std.num.min<i64>(count, going - own)
+    let reuse = b - a >= 4
+    let f = ";color=c=black:s=${w}x${h}:r=${FPS},trim=end_frame=${count}"
+    if reuse { f.push(",select='not(between(n,${a + 1},${b - 2}))'") }
+    f.push(",setpts=PTS+${own},format=gbrp,split[p${n}][q${n}]")
     f.push(";[p${n}]ass=f=${name}.ass:fontsdir=.[g${n}];[q${n}]ass=f=${name}-solid.ass:fontsdir=.,extractplanes=g[s${n}]")
     f.push(";[g${n}][s${n}]alphamerge,unpremultiply=inplace=1,scale=out_color_matrix=bt709:out_range=tv,format=yuva420p,setpts=PTS${signed(0 - own)}")
+    if reuse { f.push(",fps=${FPS}:start_time=0") }
     f.push(fades(c, first))
     f.push(",setpts=PTS${signed(c.start - from)}[c${n}];${under}[c${n}]overlay=0:0:eof_action=pass${over}")
     j.filter.push(f)

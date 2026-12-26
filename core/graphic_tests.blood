@@ -269,3 +269,17 @@ test "a rotated wipe clips the layer and its shadow in both colour and alpha scr
     let clips = script.split("\\clip(4,m ").len()
     assert clips == 29 && red.whitened(script).split("\\clip(4,m ").len() == clips
 }
+
+test "a held graphic reuses pixels only between its changing frames" {
+    let (e, id) = put(card(), 1.0, 6.0)
+    let c = clip(e, id)
+    let (start, end) = c.still_part()
+    let a = c.start + start + 4
+    let b = c.start + end - 4
+    let held = red.picture(e, "/v", a, b, 640, 360)
+    assert held.filter.contains("select='not(between(n,1,${b - a - 2}))'")
+    assert !red.picture(e, "/v", a, a + 1, 640, 360).filter.contains("select=")
+    assert !red.picture(e, "/v", c.start, c.start + 12, 640, 360).filter.contains("select=")
+    red.action_tests.done(mut e, [.Split { clip: id, at: red.seconds(a) }])
+    assert red.picture(e, "/v", a, b, 640, 360).filter.contains("select='not(between(n,1,${b - a - 2}))'")
+}

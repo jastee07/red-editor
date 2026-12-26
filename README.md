@@ -183,3 +183,7 @@ Run `python3 tools/test_retime.py /tmp/red-cli` for speed curves, holds, reverse
 Run `python3 tools/test_graphic_frames.py /tmp/red-cli` to compare a masked lower third before and after a split in landscape and portrait.
 
 The other scripts take the same binary and can run side by side: `tools/test_checks.py` (timeline checks), `tools/test_export.py` (finished files), `tools/test_fillers.py`, `tools/test_compare.py` and `tools/test_recovery.py` (old, newer and damaged projects, and saves killed half-way).
+
+### Measuring graphics performance
+
+Run `python3 tools/benchmark_graphics.py /path/to/baseline /path/to/candidate` with both CLI builds on the same idle machine. By default each renders a five-second square video with two animated graphics three times. The tool reports median still capture time, export throughput, peak child memory and how many frames of the final exports differ after decoding. It measures the headless CLI, so use a separate desktop playback test for interactive frame rates.
