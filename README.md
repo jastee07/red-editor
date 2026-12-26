@@ -204,4 +204,6 @@ The other scripts take the same binary and can run side by side: `tools/test_che
 
 ### Measuring graphics performance
 
+Run `python3 tools/benchmark_captions.py /path/to/baseline /path/to/candidate` to time caption generation for an hour of synthetic word timings. It compares three runs per build, including the MCP request and save, checks output and verifies Undo. Transcription time is excluded.
+
 Run `python3 tools/benchmark_graphics.py /path/to/baseline /path/to/candidate` with both CLI builds on the same idle machine. By default each renders a five-second square video with two animated graphics three times. The tool reports median still capture time, export throughput, peak child memory and how many frames of the final exports differ after decoding. It measures the headless CLI, so use a separate desktop playback test for interactive frame rates.
