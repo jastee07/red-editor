@@ -19,11 +19,11 @@ priv fn seek(mut player: red.Player, root: str, e: red.Edit, version: i64, at: i
     fail red.Refused { why: "Timed out seeking ${label}." }
 }
 
-priv fn run(root: str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } fails { red.Refused } {
+priv fn run(root: str, source: red.Media) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } fails { red.Refused } {
     timeline()?
     red.ready(root)?
     let e = red.Edit.start(.Youtube)
-    e.media.push(red.Media { id: 5, name: "screen", path: "screen.mp4", kind: .Video, frames: 90, w: 1280, h: 720 })
+    e.media.push(source.clone())
     e.next_id = 6
     e.apply(.Place { media: 5 })?
     let player = red.Player.new()
@@ -47,7 +47,15 @@ priv fn run(root: str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.s
 pub fn main() -> u8 {
     provide { std.sys.Host } {
         let args = std.os.args()
-        try { if args.len() > 1 { playback(args[0])? } else { run(args[0])? }; 0u8 } catch { red.Refused { why } => { red.cli.say(why); 1u8 } }
+        let uhd = args.contains("uhd")
+        let source = red.Media {
+            id: 5, name: "screen", path: "screen.mp4", kind: .Video, frames: 90
+            w: if uhd { 3840 } else { 1280 }, h: if uhd { 2160 } else { 720 }
+        }
+        try {
+            if args.contains("play") { playback(args[0], source)? } else { run(args[0], source)? }
+            0u8
+        } catch { red.Refused { why } => { red.cli.say(why); 1u8 } }
     }
 }
 
@@ -96,10 +104,10 @@ priv fn timeline() needs { std.sys.Clock, std.sys.Stdio } fails { red.Refused } 
 }
 
 /// Repeat one short source so that a real hour of timeline needs no large download.
-priv fn playback(root: str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } fails { red.Refused } {
+priv fn playback(root: str, source: red.Media) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } fails { red.Refused } {
     red.ready(root)?
     let e = red.Edit.start(.Youtube)
-    e.media.push(red.Media { id: 5, name: "screen", path: "screen.mp4", kind: .Video, frames: 90, w: 1280, h: 720 })
+    e.media.push(source.clone())
     for i in 0..1200 {
         e.tracks[0].clips.push(red.Clip { id: 6 + i, start: i.to_i64() * 90, len: 90, media: 5 })
     }
