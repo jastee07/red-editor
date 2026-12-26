@@ -21,6 +21,8 @@ pub struct Player {
     priv talk: std.bytes.Bytes
     /// The frame and the edit the last still was made for.
     priv still_for: (i64, i64)
+    priv cache: StillCache = StillCache {}
+    priv pending_key: str = ""
     priv still_size: (i64, i64)
     priv mixed_for: i64
     priv mix: str
@@ -62,28 +64,41 @@ pub fn Player.playing(p: Player) -> bool { p.film_end > 0 }
 /// The picture for `at` of edit number `version`, once it is made. Asks for it if nobody has.
 pub fn Player.still_of(mut p: Player, root: str, e: Edit, version: i64, at: i64) -> Option<Picture>
     needs { std.sys.Fs, std.sys.Process } fails { Refused } {
-    let out: Option<Picture> = .None
+    if p.still.busy() && p.still_for.0 != version {
+        p.still.stop()
+        p.still_bytes.clear()
+    }
     if p.still.busy() {
         let (w, h) = p.still_size
         let need = (w * h * 4).to_u64()
-        if p.still.hear(mut p.still_bytes, need) is .Finished { .. } { p.still.stop() }
-        if p.still_bytes.len() >= need {
+        let _ = p.still.hear(mut p.still_bytes, need)
+        if p.still_bytes.len() == need {
             p.still.stop()
             let rgba = std.mem.replace<std.bytes.Bytes>(mut p.still_bytes, std.bytes.Bytes.new())
-            out = .Some(Picture { rgba: move rgba, w, h })
-        } else if !p.still.busy() {
-            p.still_bytes.clear()
-        }
+            // During a scrub, finish one decode before starting the latest
+            // request. Never put its result under a different playhead.
+            if !p.pending_key.is_empty() && still_key(root, e, p.still_for.1, w, h) != p.pending_key {
+                p.still_for = (-1, -1)
+            } else {
+                p.cache.remember(p.pending_key, rgba.view_of())
+                if p.still_for == (version, at) { return .Some(Picture { rgba: move rgba, w, h }) }
+            }
+        } else if p.still.busy() { return .None }
     }
-    if !p.still.busy() && p.still_for != (version, at) && e.length() > 0 {
-        p.still_for = (version, at)
-        p.still_size = preview_size(e.format, STILL)
-        let (w, h) = p.still_size
-        let at = std.num.clamp<i64>(at, 0, e.length() - 1)
-        p.still_bytes.clear()
-        p.still.start(frames_command(root, e, at, at + 1, w, h)?, "", false)?
+    if p.still_for == (version, at) { return .None }
+    let length = e.length()
+    if length == 0 { return .None }
+    let at = std.num.clamp<i64>(at, 0, length - 1)
+    p.still_for = (version, at)
+    p.still_size = preview_size(e.format, STILL)
+    let (w, h) = p.still_size
+    p.pending_key = still_key(root, e, at, w, h)
+    if move p.cache.recall(p.pending_key) is .Some(pixels) {
+        return .Some(Picture { rgba: move pixels, w, h })
     }
-    out
+    p.still_bytes.clear()
+    p.still.start(frames_command(root, e, at, at + 1, w, h)?, "", false)?
+    .None
 }
 
 /// Makes the sound of edit number `version` in the background. True once it is ready to play.
@@ -120,6 +135,8 @@ pub fn Player.play(mut p: Player, root: str, e: Edit, at: i64) needs { std.sys.F
 }
 
 pub fn Player.pause(mut p: Player) needs { std.sys.Process } {
+    p.still.stop()
+    p.still_bytes.clear()
     p.film.stop()
     p.next.stop()
     p.sound.stop()

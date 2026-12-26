@@ -1,0 +1,51 @@
+/// Built with the desktop player's source by benchmark_preview.py.
+/// No UI or graphics driver needed. Output files are checked by the harness.
+namespace red.preview_probe
+
+priv fn seek(mut player: red.Player, root: str, e: red.Edit, version: i64, at: i64, label: str)
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } fails { red.Refused } {
+    let start = std.sys.Clock.now()
+    while std.sys.Clock.now() - start < 30_000_000_000 {
+        if move player.still_of(root, e, version, at)? is .Some(pic) {
+            let elapsed = std.sys.Clock.now() - start
+            red.cli.say("${label} ${elapsed}")
+            try { std.sys.Fs.write(std.path.join(root, "${label}.rgba"), std.slice.to_vec<u8>(pic.rgba.view_of()))? } catch {
+                _ => fail red.Refused { why: "Could not write probe output." }
+            }
+            return
+        }
+        std.time.sleep(std.time.millis(1))
+    }
+    fail red.Refused { why: "Timed out seeking ${label}." }
+}
+
+priv fn run(root: str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } fails { red.Refused } {
+    red.ready(root)?
+    let e = red.Edit.start(.Youtube)
+    e.media.push(red.Media { id: 5, name: "screen", path: "screen.mp4", kind: .Video, frames: 90, w: 1280, h: 720 })
+    e.next_id = 6
+    e.apply(.Place { media: 5 })?
+    let player = red.Player.new()
+    defer player.end()
+    for pass in 0..4 {
+        for at in [3i64, 17, 36, 54] {
+            seek(mut player, root, e, 1, at, "pass${pass}-${at}")?
+        }
+    }
+    e.apply(.Set { clip: 6, style: red.Style { volume: .Some(80) } })?
+    seek(mut player, root, e, 2, 17, "audio")?
+    e.apply(.Text { text: "Later", start: 2.0, duration: 0.5 })?
+    seek(mut player, root, e, 3, 17, "later")?
+    e.apply(.Text { text: "Visible", start: 0.0, duration: 1.0 })?
+    seek(mut player, root, e, 4, 17, "visible")?
+    // A late decode of frame 39 must not be handed back for frame 17.
+    let _ = player.still_of(root, e, 4, 39)?
+    seek(mut player, root, e, 4, 17, "scrub")?
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        try { run(args[0])?; 0u8 } catch { red.Refused { why } => { red.cli.say(why); 1u8 } }
+    }
+}
