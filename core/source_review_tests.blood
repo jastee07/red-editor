@@ -1,0 +1,19 @@
+namespace red
+
+test "source links play only the selected take and reject stale or invalid ranges" {
+    let p = Project { edit: red.action_tests.sample(), revision: 4 }
+    red.action_tests.done(mut p.edit, [.Place { media: 10 }])
+    let .Some(link) = source_link(" [source:4:11:30:90:Opening B: shorter] ") else { assert false; return }
+    assert link.label == "Opening B: shorter" && link.range.playable(p)
+    let preview = try { link.range.preview(p)? } catch { _ => Edit.start(.Square) }
+    assert preview.length() == 60 && preview.tracks[0].clips[0].src_in == 30
+    assert preview.tracks[0].clips[0].media == 11 && p.edit.tracks[0].clips[0].media == 10
+    p.revision += 1
+    assert (try link.range.preview(p)) is .Err(_)
+    for text in ["[source:4:11:0:0:empty]", "[source:4:11:-1:9:negative]", "[source:4:11:0:4:]", "[source:4:11:0:999999999999999999999:overflow]"] {
+        assert source_link(text) is .None
+    }
+    for id in [11u64, 12, 13, 99] {
+        assert !SourceRange { revision: 5, media: id, from: 0, to: 901 }.playable(p)
+    }
+}

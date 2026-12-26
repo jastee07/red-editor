@@ -278,9 +278,14 @@ const STEMS: [str; 2] = ["voice", "music"]
 
 /// The whole sound of `e`, mixed, as a WAV file in the cache. The same edit is only mixed once.
 pub fn mix(root: str, e: Edit, loud: bool) -> str needs { std.sys.Fs, std.sys.Process } fails { Refused } {
+    mix_cached(root, e, loud, false)?
+}
+
+/// Auditioning another take should not evict the sound for the whole draft.
+pub fn mix_cached(root: str, e: Edit, loud: bool, source: bool) -> str needs { std.sys.Fs, std.sys.Process } fails { Refused } {
     let key = name_of("${loud} ${std.json.encode<Edit>(sound_only(e))}")
     let dir = cache_dir(root)
-    let kind = if loud { "mix-final-" } else { "mix-draft-" }
+    let kind = if source { "mix-source-" } else if loud { "mix-final-" } else { "mix-draft-" }
     let path = std.path.join(dir, "${kind}${key}.wav")
     if there(path) { return path }
     // Ten minutes of sound is over 100 MB, so only the newest mix of each kind is kept.

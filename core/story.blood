@@ -22,6 +22,8 @@ pub struct Choice {
     pub media: u64
     pub from: f64
     pub to: f64
+    pub from_frame: i64
+    pub to_frame: i64
     pub quote: str
     pub reason: str
 }
@@ -87,7 +89,7 @@ pub fn story_preview(project: Project, a: StoryArgs, pool: Vec<Passage>) -> Stor
         for r in ranked {
             if section.choices.len() == 3 { break }
             let p = pool[r.index]
-            section.choices.push(Choice { media: p.media, from: seconds(p.start), to: seconds(p.end), quote: p.text.clone(), reason: r.reason.clone() })
+            section.choices.push(Choice { media: p.media, from: seconds(p.start), to: seconds(p.end), from_frame: p.start, to_frame: p.end, quote: p.text.clone(), reason: r.reason.clone() })
         }
         if section.choices.len() < b.pick {
             story.warnings.push("Section ${n + 1} (${b.purpose}) has no available choice ${b.pick}. Revise the keywords or pick and plan again.")

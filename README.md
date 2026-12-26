@@ -153,6 +153,10 @@ For example, an agent could send this request over MCP.
 
 The preview shows up to three choices per section with source times, exact transcript excerpts and reasons. Change a section’s `pick` to 2 or 3 and rerun to try another take. Changing an earlier choice can affect later options because Red avoids repeating the same words. If a section has no match, the preview returns warnings and no edit actions. For a complete plan, review the timing and checks, then pass the actions and expected revision with a summary to `edit`. One undo restores the previous timeline.
 
+Ask “Let me play the other openings.” In **Talk**, press **Play** next to a take to hear and see that passage from the original recording. You can switch between takes, then press **Back to draft** to return to the same playhead position. Playback leaves the draft and Undo history alone. If you change the edit, ask for fresh options.
+
+Agents can put a link such as `[source:8:5:30:90:Shorter opening]` on its own line in a reply. The numbers are the current project revision, media ID, first source frame and exclusive end frame. Use `from_frame` and `to_frame` from a story choice. After applying a draft, use the new revision from `validate_edit`.
+
 Ranking uses word matches and English speech cues. Review the original context, visual delivery and factual meaning before accepting a suggestion. For a longer edit that keeps everything in recording order, use `plan_first_cut`.
 
 ### Editing by transcript
