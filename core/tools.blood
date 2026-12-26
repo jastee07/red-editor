@@ -7,7 +7,8 @@ pub const GUIDE: str = """
     You are the editor. The person you work with has no editing experience: they say what they want, point at moments, and draw on the picture. You make the edit. Talk about the video, never about tracks, codecs or tool names, and keep replies to a few plain sentences.
 
     How to work
-    - Start with `look`. It lists the files, every clip with its id and times, and the comments waiting for you.
+    - Start with `look`. It lists the files, clips with ids and times, and open comments. On a long timeline it returns a page; pass from/to or offset/limit for the rest.
+    - `transcript` is bounded the same way. With words true and no media, word numbers stay the timeline numbers `cut_words` uses, even on a later page. Preview a change with `plan_edit` using the same arguments as `edit`; it does not change the video.
     - When asked to keep a cut, use `save_version` with a name and expected_revision. Use `list_versions` to find it. To try an alternative from a saved cut while keeping the current timeline, use `branch_version` with from, keep_as and expected_revision. Refresh with `look` before editing the alternative. Only `restore_version` when asked, using the current expected_revision. To say how a saved cut differs from the video now or from another cut, use `compare_versions` and tell the person what they would see and hear, not the list.
     - Pass the latest revision as expected_revision to `edit`, `captions`, `tighten` and `undo`. Refresh with `look` after a conflict or when unsure. Reconsider the change before retrying.
     - For a story driven by a creative brief on an empty timeline, read the transcripts and translate the request into an ordered outline for `plan_story`. Each section selects one spoken thought. Use source vocabulary and give each a purpose and a soft duration in seconds. Start with the viewer’s question or a reveal, then give the context, demonstration and payoff where appropriate. Include only claims the footage supports.
@@ -118,7 +119,7 @@ pub fn tool_list() -> Vec<(str, str, str)> {
         {"type":"object","additionalProperties":false,"required":["do","track"],"properties":{"do":{"const":"remove_track"},"track":{"type":"integer"}}}
     ]}}"#.replace("\n", "").replace("CLIP", clip).replace("STYLE", STYLE_SCHEMA).replace("DESIGN", DESIGN_SCHEMA.replace("\n", "").replace("    ", "")).replace("FIELDS", FIELDS_SCHEMA)
     [
-        ("look", "The whole project as text: files, tracks, every clip with its id and times, and the person's open comments.", schema("", "")),
+        ("look", "The project as text: files, tracks, clips with ids and times, and the person's open comments. A long timeline is paged, 50 clips at a time. from and to are seconds on the timeline.", schema(r#""from":{"type":"number","description":"Start of the time window, in seconds"},"to":{"type":"number","description":"End of the time window, in seconds"},"offset":{"type":"integer","minimum":0,"description":"Number of clips to skip. Default 0"},"limit":{"type":"integer","minimum":1,"description":"Clips per page. Default 50"}"#, "")),
         ("validate_edit", "Read-only timeline warnings in JSON, 50 per page. Times are frames [from,to) at fps. Clip 0 means no specific clip. Checks for an empty timeline, gaps across visible video tracks, empty text, captions under half a second, captions shown at the same time, and text or graphics at rest outside the frame or vertical safe area (12–78%). Keyframed graphics can report graphic_jump (brief reversal), graphic_flicker (one missing frame) or clipped_motion_text (temporary clipping). Also for graphics that run into text, files missing from disk, and clips that start or stop inside a spoken word, in files that already have a transcript. `other` is the second clip when two are involved, else 0. Inspect warnings with see. No audio or pixel analysis.", schema(r#""offset":{"type":"integer","minimum":0,"description":"Number of findings to skip. Default 0. Restart if revision changes."}"#, "")),
         ("see", "One finished frame of the video as a picture. With `comment`, the moment that comment is about, with the person's drawing on it.", schema(r#""at":{"type":"number","description":"Seconds"},"comment":{"type":"integer"}"#, "")),
         ("filmstrip", "Frames spread evenly over a stretch, in one picture, read left to right then down. With `media`, frames of that file; without, frames of the finished video.", schema(r#""media":{"type":"integer"},"from":{"type":"number"},"to":{"type":"number"},"count":{"type":"integer","minimum":2,"maximum":16,"description":"Default 9"}"#, "")),
@@ -133,8 +134,9 @@ pub fn tool_list() -> Vec<(str, str, str)> {
         ("analyze_media", "Analyze one file locally or reuse its cache. Returns word count, word gaps of at least 0.5s (pauses), scene starts and representative scene midpoints (keyframe_seconds) in source seconds and any warnings.", schema(r#""media":{"type":"integer"}"#, r#""media""#)),
         ("cut_words", "Ripple delete across non-music tracks from first through last timeline word, inclusive, as one undo step. Use transcript with words true and no media. Join selected words with single spaces for quote.", revision_schema(r#""first":{"type":"integer","minimum":1},"last":{"type":"integer","minimum":1},"quote":{"type":"string"}"#, r#""expected_revision","first","last","quote""#)),
         ("find_fillers", "Read-only list of passages heard on the timeline that may be worth cutting, 50 per page, with a total. Uses cached transcripts, never listens. Kinds: filler (um, uh), maybe_filler (like, you know, so, only when set off by commas or pauses), repeated_word (the the) and repeated_sentence (the earlier attempt; again quotes the later one, which stays). Pass an item's first, last and quote to cut_words with this revision as expected_revision. Every cut changes the revision and shifts the numbers, so call this again after each cut.", schema(r#""offset":{"type":"integer","minimum":0}"#, "")),
-        ("transcript", "What is said, as phrases with start and end times. With `media`, times are in that file and every word can be asked for; without, times are in the video.", schema(r#""media":{"type":"integer"},"words":{"type":"boolean","description":"Give each word its own time, for exact cuts"}"#, "")),
+        ("transcript", "What is said, as phrases with start and end times. With `media`, times are in that file and every word can be asked for; without, times are in the video. A long transcript is paged: 80 phrases, or 300 words when words is true. Timeline word numbers stay 1-based across pages.", schema(r#""media":{"type":"integer"},"words":{"type":"boolean","description":"Give each word its own time, for exact cuts"},"from":{"type":"number","description":"Start of the time window, in seconds"},"to":{"type":"number","description":"End of the time window, in seconds"},"offset":{"type":"integer","minimum":0,"description":"Number of phrases or words to skip. Default 0"},"limit":{"type":"integer","minimum":1,"description":"Phrases or words per page. Default 80 phrases or 300 words"}"#, "")),
         ("save_transcript", "Store a transcript of a file that was made with another service, with a time for each word in seconds of the file.", schema(r#""media":{"type":"integer"},"words":{"type":"array","items":{"type":"object","required":["text","from","to"],"properties":{"text":{"type":"string"},"from":{"type":"number"},"to":{"type":"number"}}}}"#, r#""media","words""#)),
+        ("plan_edit", "Read-only preview of an edit. Same arguments as edit. Returns the duration change, clip diffs and warnings. Does not change the video or the revision.", revision_schema("\"summary\":{\"type\":\"string\",\"description\":\"What changed, in the person's words, under 60 characters\"},\"actions\":${actions}", r#""summary","actions""#)),
         ("edit", "Change the video. All the actions happen, or none do. One call is one undo step.", revision_schema("\"summary\":{\"type\":\"string\",\"description\":\"What changed, in the person's words, under 60 characters\"},\"actions\":${actions}", r#""summary","actions""#)),
         ("templates", "The graphics that can be used in any video, with their fields: the person's own and the ones that come with Red.", schema("", "")),
         ("graphic", "How a graphic is built, as a design you can change and use. Give a clip or a template.", schema(r#""clip":{"type":"integer"},"template":{"type":"string"}"#, "")),
@@ -169,6 +171,9 @@ pub enum Reply { Text { text: str }, Picture { text: str, jpeg: Vec<u8> } }
 priv struct NoArgs {}
 
 @derive(std.Json) @std.Json(deny_unknown_fields)
+pub struct LookArgs { pub from: Option<f64> = .None, pub to: Option<f64> = .None, pub offset: u64 = 0, pub limit: Option<u64> = .None }
+
+@derive(std.Json) @std.Json(deny_unknown_fields)
 priv struct ValidateArgs { offset: u64 = 0 }
 
 @derive(std.Json) @std.Json(deny_unknown_fields)
@@ -181,13 +186,51 @@ priv struct StripArgs { media: Option<u64> = .None, from: Option<f64> = .None, t
 priv struct AnalysisArgs { media: u64 }
 
 @derive(std.Json) @std.Json(deny_unknown_fields)
-priv struct TranscriptArgs { media: Option<u64> = .None, words: bool = false }
+pub struct TranscriptArgs {
+    pub media: Option<u64> = .None
+    pub words: bool = false
+    pub from: Option<f64> = .None
+    pub to: Option<f64> = .None
+    pub offset: u64 = 0
+    pub limit: Option<u64> = .None
+}
 
 @derive(std.Json) @std.Json(deny_unknown_fields)
 priv struct SaveArgs { media: u64, words: Vec<Word> }
 
 @derive(std.Json) @std.Json(deny_unknown_fields)
-priv struct EditArgs { expected_revision: Option<u64> = .None, summary: str, actions: Vec<Action> }
+pub struct EditArgs { pub expected_revision: Option<u64> = .None, pub summary: str, pub actions: Vec<Action> }
+
+const LOOK_CLIP_PAGE: u64 = 50
+const TRANSCRIPT_PHRASE_PAGE: u64 = 80
+const TRANSCRIPT_WORD_PAGE: u64 = 300
+
+@derive(Eq, Show, std.Json)
+pub struct PlanClip {
+    pub id: u64
+    pub track: u64
+    pub from: f64
+    pub to: f64
+    pub what: str
+}
+
+@derive(Eq, Show, std.Json)
+pub struct PlanStep { pub kind: str, pub about: str }
+
+@derive(Eq, Show, std.Json)
+pub struct PlanReport {
+    pub revision: u64
+    pub summary: str
+    pub steps: Vec<PlanStep> = []
+    pub duration_before: f64
+    pub duration_after: f64
+    pub delta_seconds: f64
+    pub added_clips: Vec<PlanClip> = []
+    pub changed_clips: Vec<PlanClip> = []
+    pub removed_clips: Vec<PlanClip> = []
+    pub warnings: Vec<Finding> = []
+    pub ready_to_apply: bool = true
+}
 
 @derive(std.Json) @std.Json(deny_unknown_fields)
 priv struct GraphicArgs { clip: Option<u64> = .None, template: str = "" }
@@ -227,10 +270,7 @@ priv fn read_args<T: std.Json>(args: str) -> T fails { Refused } {
 pub fn call_tool(root: str, name: str, args: str) -> Reply
     needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Refused } {
     match name {
-        "look" => {
-            let _ = read_args<NoArgs>(args)?
-            .Text(overview(root)?)
-        }
+        "look" => .Text(overview(root, read_args<LookArgs>(args)?)?)
         "zoom_point" => .Text(zoom_point(root, read_args<ZoomArgs>(args)?)?)
         "track_point" => .Text(track_point(root, read_args<TrackArgs>(args)?)?)
         "check_audio" => .Text(std.json.encode<Balance>(check_audio(root, read_args<AudioArgs>(args)?)?))
@@ -277,26 +317,7 @@ pub fn call_tool(root: str, name: str, args: str) -> Reply
             .Text("Removed the passage. Revision ${p.revision}. Read transcript again before the next cut.")
         }
         "find_fillers" => .Text(std.json.encode<FillerReport>(find_fillers(root, read_args<FillerArgs>(args)?)?))
-        "transcript" => {
-            let a = read_args<TranscriptArgs>(args)?
-            let p = load(root)?
-            let e = p.edit
-            let words = if a.media is .Some(id) {
-                let m = media_named(e, id)?
-                let out: Vec<Spoken> = []
-                for w in transcribe(root, m)?.words { out.push(Spoken { text: w.text.clone(), from: frames(w.from), to: frames(w.to) }) }
-                out
-            } else { spoken(e, transcripts(root, e)?) }
-            if words.is_empty() { return .Text("Nothing is said.") }
-            if !a.words { return .Text(phrases(words)) }
-            let out = if a.media is .None { "Revision ${p.revision}\n" } else { "" }
-            for i in 0..words.len() {
-                let w = words[i]
-                if a.media is .None { out.push("${i + 1} ") }
-                out.push("${decimal(seconds(w.from), 2)}-${decimal(seconds(w.to), 2)} ${w.text}\n")
-            }
-            .Text(out)
-        }
+        "transcript" => .Text(show_transcript(root, read_args<TranscriptArgs>(args)?)?)
         "save_transcript" => {
             let a = read_args<SaveArgs>(args)?
             let m = media_named(load(root)?.edit, a.media)?
@@ -304,6 +325,7 @@ pub fn call_tool(root: str, name: str, args: str) -> Reply
             save_transcript(root, m, Transcript { words: a.words.clone() })?
             .Text("Saved ${n} words for \"${m.name}\".")
         }
+        "plan_edit" => .Text(std.json.encode<PlanReport>(plan_edit(root, read_args<EditArgs>(args)?)?))
         "edit" => {
             let a = read_args<EditArgs>(args)?
             let what = if a.summary.trim().is_empty() { "Edited the video" } else { a.summary.trim() }
@@ -435,8 +457,20 @@ priv fn tighten(root: str, a: TightenArgs) -> Reply needs { std.sys.Fs, std.sys.
 }
 
 /// The project as an agent reads it.
-pub fn overview(root: str) -> str needs { std.sys.Fs } fails { Refused } {
+pub fn overview(root: str, a: LookArgs) -> str needs { std.sys.Fs } fails { Refused } {
+    check_span(a.from, a.to)?
+    let cap = page_cap(a.limit, LOOK_CLIP_PAGE, "clip")?
     let p = load(root)?
+    let from = span_frame(a.from)
+    let to = span_frame(a.to)
+    let clips = listed_clips(p.edit, from, to)
+    let comments = listed_comments(root, p.edit, from, to)?
+    let asked = a.from is .Some(_) || a.to is .Some(_) || a.offset > 0 || a.limit is .Some(_)
+    if !asked && clips.len() <= LOOK_CLIP_PAGE && comments.len() <= LOOK_CLIP_PAGE { return whole_overview(root, p)? }
+    paged_overview(root, p, clips, comments, a, cap, from, to)?
+}
+
+priv fn whole_overview(root: str, p: Project) -> str needs { std.sys.Fs } fails { Refused } {
     let out = "Revision ${p.revision}\nFiles\n"
     if p.edit.media.is_empty() { out.push("  none yet. The person can drop files into ${footage_dir(root)}\n") }
     for m in p.edit.media { out.push("  ${media_line(m)}${if current_transcript(root, m) { ", transcribed" } else { "" }}${if has_scenes(root, m) { ", scenes indexed" } else { "" }}\n") }
@@ -450,6 +484,300 @@ pub fn overview(root: str) -> str needs { std.sys.Fs } fails { Refused } {
     if !open.is_empty() { out.push("Open comments\n${open}") }
     if p.can_undo() { out.push("Last change: ${p.steps[p.at - 1].what}\n") }
     out
+}
+
+priv struct ListedClip { track: u64, name: str, kind: str, hidden: bool, muted: bool, clip: Clip }
+
+priv fn listed_clips(e: Edit, from: Option<i64>, to: Option<i64>) -> Vec<ListedClip> {
+    let out: Vec<ListedClip> = []
+    for i in 0..e.tracks.len() {
+        let t = e.tracks[e.tracks.len() - 1 - i]
+        let kind = match t.kind { .Video => "video", .Text => "text", .Audio => if t.music { "music" } else { "sound" } }
+        for c in t.clips {
+            if !overlaps(c.start, c.end(), from, to) { continue }
+            out.push(ListedClip { track: t.id, name: t.name.clone(), kind: kind.clone(), hidden: t.hidden, muted: t.muted, clip: c.clone() })
+        }
+    }
+    out
+}
+
+priv fn listed_comments(root: str, e: Edit, from: Option<i64>, to: Option<i64>) -> Vec<str> needs { std.sys.Fs } fails { Refused } {
+    let out: Vec<str> = []
+    for n in load_talk(root)?.notes {
+        if n.who != .You || n.done || n.at is .None { continue }
+        if n.now(e) is .Some(at) {
+            if !overlaps(at, at + 1, from, to) { continue }
+            out.push("  comment ${n.id} at ${decimal(seconds(at), 2)}: ${n.text}${if n.strokes.is_empty() { "" } else { " (with a drawing)" }}\n")
+        } else if from is .None && to is .None {
+            out.push("  comment ${n.id} about a moment that has been cut: ${n.text}${if n.strokes.is_empty() { "" } else { " (with a drawing)" }}\n")
+        }
+    }
+    out
+}
+
+priv fn paged_overview(root: str, p: Project, clips: Vec<ListedClip>, comments: Vec<str>, a: LookArgs, cap: u64, from: Option<i64>, to: Option<i64>) -> str needs { std.sys.Fs } fails { Refused } {
+    let out = "Revision ${p.revision}\nFiles\n"
+    if p.edit.media.is_empty() { out.push("  none yet. The person can drop files into ${footage_dir(root)}\n") }
+    for m in p.edit.media { out.push("  ${media_line(m)}${if current_transcript(root, m) { ", transcribed" } else { "" }}${if has_scenes(root, m) { ", scenes indexed" } else { "" }}\n") }
+    let (w, h) = p.edit.format.size()
+    out.push("Video: ${p.edit.format.label()}, ${w}x${h}, ${decimal(seconds(p.edit.length()), 2)}s\n")
+    if p.edit.duck_ms > 0 { out.push("Music ducks ${p.edit.duck_ms} ms before speech.\n") }
+    for range in p.edit.protected_ranges {
+        out.push("Protected from ${decimal(seconds(range.from), 2)} to ${decimal(seconds(range.to), 2)} seconds.\n")
+    }
+    let start = std.num.min<u64>(a.offset, clips.len())
+    let end = std.num.min<u64>(start + cap, clips.len())
+    let shown: Vec<ListedClip> = []
+    for i in start..end { shown.push(clips[i].clone()) }
+    let track: Option<u64> = .None
+    for item in shown {
+        if track is .None || track is .Some(id) && id != item.track {
+            track = .Some(item.track)
+            out.push("track ${item.track} \"${item.name}\" (${item.kind}${if item.hidden { ", hidden" } else { "" }}${if item.muted { ", muted" } else { "" }})\n")
+        }
+        out.push("  ${clip_line(p.edit, item.clip)}\n")
+    }
+    let open = ""
+    let comment_end = std.num.min<u64>(cap, comments.len())
+    for i in 0..comment_end { open.push(comments[i].clone()) }
+    if !open.is_empty() { out.push("Open comments\n${open}") }
+    out.push("Clips ${clips.len()}, comments ${comments.len()}.")
+    if from is .Some(_) || to is .Some(_) {
+        out.push(" Window")
+        if from is .Some(a0) { out.push(" from ${decimal(seconds(a0), 2)}") }
+        if to is .Some(b0) { out.push(" to ${decimal(seconds(b0), 2)}") }
+        out.push(" seconds.")
+    }
+    if start > 0 || end < clips.len() {
+        out.push(" Showing clips ${if clips.is_empty() { 0 } else { start + 1 }}-${end} of ${clips.len()}.")
+        if end < clips.len() { out.push(" Next: look with offset ${end}${window_args(a)}.") }
+    }
+    if comments.len() > cap { out.push(" Showing ${cap} of ${comments.len()} comments.") }
+    out.push("\n")
+    if p.can_undo() { out.push("Last change: ${p.steps[p.at - 1].what}\n") }
+    out
+}
+
+priv fn window_args(a: LookArgs) -> str {
+    let out = ""
+    if a.from is .Some(s) { out.push(", from ${decimal(s, 2)}") }
+    if a.to is .Some(s) { out.push(", to ${decimal(s, 2)}") }
+    if a.limit is .Some(n) { out.push(", limit ${n}") }
+    out
+}
+
+/// What is said, paged so a long transcript stays readable. Timeline word numbers stay 1-based.
+pub fn show_transcript(root: str, a: TranscriptArgs) -> str
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Refused } {
+    check_span(a.from, a.to)?
+    let p = load(root)?
+    let e = p.edit
+    let words = if a.media is .Some(id) {
+        let m = media_named(e, id)?
+        let out: Vec<Spoken> = []
+        for w in transcribe(root, m)?.words { out.push(Spoken { text: w.text.clone(), from: frames(w.from), to: frames(w.to) }) }
+        out
+    } else { spoken(e, transcripts(root, e)?) }
+    if words.is_empty() { return "Nothing is said." }
+    transcript_text(p.revision, a.media is .None, words, a)?
+}
+
+/// Pages a transcript that has already been read. Timeline word numbers stay 1-based.
+pub fn transcript_text(revision: u64, timeline: bool, words: Vec<Spoken>, a: TranscriptArgs) -> str fails { Refused } {
+    check_span(a.from, a.to)?
+    let from = span_frame(a.from)
+    let to = span_frame(a.to)
+    let kept: Vec<(u64, Spoken)> = []
+    for i in 0..words.len() {
+        if overlaps(words[i].from, words[i].to, from, to) { kept.push((i + 1, words[i].clone())) }
+    }
+    if kept.is_empty() { return "Nothing is said." }
+    if a.words {
+        let cap = page_cap(a.limit, TRANSCRIPT_WORD_PAGE, "word")?
+        let asked = a.from is .Some(_) || a.to is .Some(_) || a.offset > 0 || a.limit is .Some(_)
+        let start = std.num.min<u64>(a.offset, kept.len())
+        let end = std.num.min<u64>(start + cap, kept.len())
+        let out = if timeline { "Revision ${revision}\n" } else { "" }
+        for i in start..end {
+            let (n, w) = kept[i]
+            if timeline { out.push("${n} ") }
+            out.push("${decimal(seconds(w.from), 2)}-${decimal(seconds(w.to), 2)} ${w.text}\n")
+        }
+        if asked || end < kept.len() || start > 0 {
+            out.push("Words ${kept.len()}. Showing ${if kept.is_empty() { 0 } else { start + 1 }}-${end}.")
+            if end < kept.len() { out.push(" Next: transcript with words true, offset ${end}${transcript_window(a)}.") }
+            out.push("\n")
+        }
+        return out
+    }
+    let kept_words: Vec<Spoken> = []
+    for (_, w) in kept { kept_words.push(w.clone()) }
+    let lines = phrase_lines(kept_words.clone())
+    let cap = page_cap(a.limit, TRANSCRIPT_PHRASE_PAGE, "phrase")?
+    let asked = a.from is .Some(_) || a.to is .Some(_) || a.offset > 0 || a.limit is .Some(_)
+    if !asked && lines.len() <= TRANSCRIPT_PHRASE_PAGE { return phrases(kept_words) }
+    let start = std.num.min<u64>(a.offset, lines.len())
+    let end = std.num.min<u64>(start + cap, lines.len())
+    let out = ""
+    for i in start..end { out.push("${lines[i]}\n") }
+    out.push("Phrases ${lines.len()}. Showing ${if lines.is_empty() { 0 } else { start + 1 }}-${end}.")
+    if end < lines.len() { out.push(" Next: transcript with offset ${end}${transcript_window(a)}.") }
+    out.push("\n")
+    out
+}
+
+priv fn phrase_lines(words: Vec<Spoken>) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in phrases(words).split("\n") {
+        if !line.is_empty() { out.push(line.clone()) }
+    }
+    out
+}
+
+priv fn transcript_window(a: TranscriptArgs) -> str {
+    let out = ""
+    if a.media is .Some(id) { out.push(", media ${id}") }
+    if a.from is .Some(s) { out.push(", from ${decimal(s, 2)}") }
+    if a.to is .Some(s) { out.push(", to ${decimal(s, 2)}") }
+    if a.limit is .Some(n) { out.push(", limit ${n}") }
+    out
+}
+
+/// Applies `edit` in memory and reports what would change. Disk and revision stay as they are.
+pub fn plan_edit(root: str, a: EditArgs) -> PlanReport needs { std.sys.Env, std.sys.Fs } fails { Refused } {
+    let p = load(root)?
+    check_revision(p, a.expected_revision)?
+    preview_edit(root, p, a.summary, with_templates(shelf_dir(), a.actions)?)?
+}
+
+/// Applies `actions` in memory and reports what would change. Disk and revision stay as they are.
+pub fn preview_edit(root: str, p: Project, summary: str, actions: Vec<Action>) -> PlanReport needs { std.sys.Fs } fails { Refused } {
+    let what = if summary.trim().is_empty() { "Edited the video" } else { summary.trim() }
+    let before = p.edit.clone()
+    let after = before.clone()
+    after.apply_all(actions.clone())?
+    check_protected(before, after)?
+    if after.fault() is .Some(why) { fail Refused { why: "That would break the timeline: ${why}." } }
+    let preview = p.clone()
+    preview.edit = after.clone()
+    let report = PlanReport {
+        revision: p.revision
+        summary: what.clone()
+        duration_before: seconds(before.length())
+        duration_after: seconds(after.length())
+        delta_seconds: seconds(after.length()) - seconds(before.length())
+        warnings: all_warnings(root, preview)
+        ready_to_apply: true
+    }
+    for action in actions { report.steps.push(PlanStep { kind: action_kind(action), about: action_about(action) }) }
+    let olds = plan_index(before)
+    let news = plan_index(after)
+    for item in plan_clips(after) {
+        if olds.get_view(item.id) is .None { report.added_clips.push(item.clone()) }
+        else if news.get_view(item.id) is .Some(now) && olds.get_view(item.id) is .Some(was) && (was.clip != now.clip || was.track != now.track) {
+            report.changed_clips.push(item.clone())
+        }
+    }
+    for item in plan_clips(before) {
+        if news.get_view(item.id) is .None { report.removed_clips.push(item.clone()) }
+    }
+    report
+}
+
+priv fn all_warnings(root: str, p: Project) -> Vec<Finding> needs { std.sys.Fs } {
+    let first = validate_project(root, p, 0)
+    let out = first.findings.clone()
+    let offset: u64 = 50
+    while out.len() < first.total {
+        let page = validate_project(root, p, offset)
+        if page.findings.is_empty() { break }
+        for f in page.findings { out.push(f.clone()) }
+        offset += 50
+    }
+    out
+}
+
+priv struct HeldClip { track: u64, clip: Clip }
+
+priv fn plan_index(e: Edit) -> Map<u64, HeldClip> {
+    let out = Map.new<u64, HeldClip>()
+    for t in e.tracks { for c in t.clips { out.insert(c.id, HeldClip { track: t.id, clip: c.clone() }) } }
+    out
+}
+
+priv fn plan_clips(e: Edit) -> Vec<PlanClip> {
+    let out: Vec<PlanClip> = []
+    for t in e.tracks {
+        for c in t.clips { out.push(PlanClip { id: c.id, track: t.id, from: seconds(c.start), to: seconds(c.end()), what: clip_what(e, c) }) }
+    }
+    out
+}
+
+priv fn clip_what(e: Edit, c: Clip) -> str {
+    if c.graphic is .Some(g) { return "graphic \"${g.name}\"" }
+    if c.media == 0 { return "${c.text.replace("\n", " / ")}" }
+    if e.find_media(c.media) is .Some(i) { return e.media[i].name.clone() }
+    "clip ${c.id}"
+}
+
+priv fn action_kind(a: Action) -> str {
+    match a {
+        .Format { .. } => "format"
+        .Duck { .. } => "duck"
+        .Zoom { .. } => "zoom"
+        .AddTrack { .. } => "add_track"
+        .SetTrack { .. } => "set_track"
+        .RemoveTrack { .. } => "remove_track"
+        .Place { .. } => "place"
+        .Text { .. } => "text"
+        .Graphic { .. } => "graphic"
+        .Split { .. } => "split"
+        .Trim { .. } => "trim"
+        .Move { .. } => "move"
+        .Remove { .. } => "remove"
+        .Cut { .. } => "cut"
+        .Set { .. } => "set"
+    }
+}
+
+priv fn action_about(a: Action) -> str {
+    match a {
+        .Format { format } => "Switch to ${format.label()}"
+        .Duck { lookahead_ms } => "Duck music ${lookahead_ms} ms before speech"
+        .Zoom { clip, percent, .. } => "Zoom clip ${clip} to ${percent}%"
+        .AddTrack { name, .. } => "Add track \"${name}\""
+        .SetTrack { track, .. } => "Change track ${track}"
+        .RemoveTrack { track } => "Remove track ${track}"
+        .Place { media, from, to, .. } => "Place media ${media}${if from is .Some(s) { " from ${decimal(s, 2)}" } else { "" }}${if to is .Some(s) { " to ${decimal(s, 2)}" } else { "" }}"
+        .Text { text, start, duration, .. } => "Text \"${text}\" at ${decimal(start, 2)} for ${decimal(duration, 2)}s"
+        .Graphic { start, template, .. } => "Graphic${if template.is_empty() { "" } else { " \"${template}\"" }} at ${decimal(start, 2)}"
+        .Split { clip, at } => "Split clip ${clip} at ${decimal(at, 2)}"
+        .Trim { clip, .. } => "Trim clip ${clip}"
+        .Move { clip, start, .. } => "Move clip ${clip} to ${decimal(start, 2)}"
+        .Remove { clip, ripple } => "Remove clip ${clip}${if ripple { " and close the gap" } else { "" }}"
+        .Cut { from, to } => "Cut ${decimal(from, 2)}-${decimal(to, 2)}"
+        .Set { clip, .. } => "Change clip ${clip}"
+    }
+}
+
+priv fn check_span(from: Option<f64>, to: Option<f64>) fails { Refused } {
+    if from is .Some(a) && to is .Some(b) && b <= a { fail Refused { why: "Give a time window with to after from." } }
+}
+
+priv fn page_cap(limit: Option<u64>, fallback: u64, what: str) -> u64 fails { Refused } {
+    let n = limit ?? fallback
+    if n < 1 { fail Refused { why: "Give a limit of at least 1 ${what}." } }
+    n
+}
+
+priv fn span_frame(at: Option<f64>) -> Option<i64> {
+    if at is .Some(s) { .Some(frames(s)) } else { .None }
+}
+
+priv fn overlaps(start: i64, end: i64, from: Option<i64>, to: Option<i64>) -> bool {
+    if from is .Some(a) && end <= a { return false }
+    if to is .Some(b) && start >= b { return false }
+    true
 }
 
 priv fn media_line(m: Media) -> str {
