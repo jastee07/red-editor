@@ -82,6 +82,21 @@ def smoke(red, folder):
     assert "No cut named" in call("compare_versions", error=True, **{"from": "Nope"})
     call("compare_versions", error=True, **{"from": "a\nb"})
     call("compare_versions", error=True)
+    source = video.read_bytes()
+    current = revision()
+    branch = {"from": "First cut", "keep_as": "Vertical"}
+    call("branch_version", error=True, expected_revision=current - 1, **branch)
+    call("branch_version", error=True, expected_revision=current,
+         **{"from": "First cut", "keep_as": "Short"})
+    assert revision() == current and "Vertical" not in call("list_versions")
+    call("branch_version", expected_revision=current, **branch)
+    assert revision() == current + 1
+    assert compare(**{"from": "First cut"})["total"] == 0
+    assert compare(**{"from": "Vertical"})["format_changed"]
+    call("undo", expected_revision=revision())
+    assert compare(**{"from": "Vertical"})["total"] == 0
+    assert video.read_bytes() == source
+
     for saved in (project / ".red" / "versions").glob("*.json"):
         saved.write_text("{")
     assert "damaged" in call("compare_versions", error=True, **{"from": "Short"})

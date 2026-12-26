@@ -23,6 +23,8 @@ test "agent batches, ripple cuts, undo, and restore respect protected ranges" {
             ]) })) is .Err(_)
             assert (try red.travel_as("/v", .Some(locked.revision), true, .Editor)) is .Err(_)
             assert (try red.restore_version("/v", red.VersionArgs { name: "Original", expected_revision: locked.revision })) is .Err(_)
+            assert (try red.branch_version("/v", red.BranchArgs { from: "Original", keep_as: "Blocked", expected_revision: locked.revision })) is .Err(_)
+            assert !red.list_versions("/v")?.contains("Blocked")
             assert red.load("/v")? == locked
             let after = red.change("/v", .Editor, "Append", { mut e => try e.apply(.Text { text: "End", start: 3.0, duration: 1.0 }) })?
             assert after.edit.protected_ranges == [range]

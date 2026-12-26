@@ -141,7 +141,11 @@ Select a transcript passage and click **Protect from agent edits** to reserve th
 
 ### Saved versions
 
-Ask Red to **save this cut as Opening A**, **list my saved cuts**, or **restore Opening A**. Each name is unique within a project. A saved cut stores the timeline, not copies of footage, transcripts or comments. Keep the original files in place. Restoring keeps later imports and can be undone. The MCP tools are `save_version`, `list_versions` and `restore_version`. Both save and restore need a name and the current `expected_revision` from `look`.
+Ask Red to **save this cut as Opening A**, **list my saved cuts**, or **restore Opening A**. Each name is unique within a project. A saved cut stores the timeline, not copies of footage, transcripts or comments. Keep the original files in place. Restoring keeps later imports and can be undone.
+
+To try an alternative without losing your work, ask “Keep this as Vertical and start again from Opening A.” Red saves the current timeline as Vertical before switching. Undo returns to your previous timeline and leaves both named cuts available. Save the alternative under its own name when you like it.
+
+Agents can call `branch_version` with `{"from":"Opening A","keep_as":"Vertical","expected_revision":12}`. Use an unused name for `keep_as` and the revision from `look`. If the switch is interrupted, check `list_versions` and `look` before retrying. The existing `save_version` and `restore_version` tools take a name and the current revision.
 
 Ask how a saved cut differs from another one, or from the video as it is now. `compare_versions` matches the two clip by clip and changes nothing. Everything that only moved because of an earlier cut is reported once, as one shift.
 
