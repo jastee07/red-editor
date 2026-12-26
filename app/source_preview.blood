@@ -1,0 +1,50 @@
+/// Source auditions are temporary. Switching between choices keeps the
+/// original return position and never enters the project's undo history.
+namespace red
+
+@derive(Copy)
+pub struct SourcePreview { range: SourceRange, return_at: i64 }
+
+pub fn Model.audition(mut s: Model, range: SourceRange) {
+    if s.hold is .Some(_) || s.cut_preview is .Some(_) || s.drawing { return }
+    let preview = try { range.preview(s.project)? } catch {
+        Refused { why } => { s.notice = why.clone(); return }
+    }
+    let back = if s.source_preview is .Some(old) { old.return_at } else { s.at }
+    s.source_preview = .Some(SourcePreview { range, return_at: back })
+    s.shown = move preview
+    s.at = 0
+    s.version += 1
+    s.playing = false
+    s.starting = true
+    s.pen = false
+    s.notice = ""
+}
+
+pub fn Model.end_audition(mut s: Model) {
+    let .Some(preview) = s.source_preview else { return }
+    s.source_preview = .None
+    s.shown = s.project.edit.clone()
+    s.at = preview.return_at
+    s.version += 1
+    s.playing = false
+    s.starting = false
+}
+
+test "switching source previews returns to the original playhead without editing" {
+    let e = Edit.start(.Youtube)
+    e.media.push(Media { id: 5, name: "take", path: "footage/take.mp4", kind: .Video, frames: 300, w: 160, h: 90, sound: true })
+    e.next_id = 6
+    assert (try e.apply(.Place { media: 5 })) is .Ok(_)
+    let s = Model.open("/v", Project { edit: e.clone(), revision: 5 }, Talk {}, "")
+    s.at = 88
+    s.audition(SourceRange { revision: 5, media: 5, from: 120, to: 150 })
+    assert s.starting && s.shown.length() == 30 && s.at == 0
+    s.at = 12
+    s.audition(SourceRange { revision: 5, media: 5, from: 90, to: 150 })
+    assert s.shown.length() == 60 && s.at == 0
+    s.end_audition()
+    assert s.at == 88 && s.shown == e && s.project.edit == e && s.project.revision == 5
+    s.audition(SourceRange { revision: 4, media: 5, from: 0, to: 10 })
+    assert s.shown == e && s.source_preview is .None && !s.starting
+}

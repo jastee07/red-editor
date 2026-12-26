@@ -1,4 +1,5 @@
 """Exercise the recording workflow against the headless CLI with deterministic Whisper output."""
+import array
 import json
 import os
 from pathlib import Path
@@ -46,7 +47,7 @@ echo "$2" >> "$FIXTURE/calls"
         path = folder / f"camera {index}.mp4"
         subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i",
                         "color=red:s=160x90:r=30:d=1[a];color=blue:s=160x90:r=30:d=1[b];[a][b]concat=n=2:v=1:a=0",
-                        "-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono", "-t", "2",
+                        "-f", "lavfi", "-i", f"sine=frequency={440*(index+1)}:sample_rate=48000", "-t", "2",
                         "-c:v", "libx264", "-c:a", "aac", path], check=True)
         (folder / "words.json").write_text(json.dumps({"transcription": words}))
         ids.append(int(cli("add", path).split()[0]))
@@ -99,7 +100,8 @@ echo "$2" >> "$FIXTURE/calls"
         call("save_transcript", media=media, words=[
             {"text": quote, "from": start, "to": end} for quote, start, end in lines])
     supply(ids[0], [("Um, the bread rises...", 0, 0.6),
-                    ("Yeast makes gas because it eats sugar.", 0.75, 1.95)])
+                    ("Yeast makes gas", 0.75, 1.0),
+                    ("because it eats sugar.", 1.6, 1.95)])
     supply(ids[1], [("Why does bread rise?", 0.1, 1.0),
                     ("The bread is ready!", 1.1, 1.9)])
     brief = dict(media_ids=ids, brief="Explain how yeast makes bread rise", sections=[
@@ -110,6 +112,9 @@ echo "$2" >> "$FIXTURE/calls"
     assert story["outline"][0]["choices"][0]["quote"] == "Why does bread rise?", story
     assert [a["media"] for a in story["actions"]] == ids[::-1]
     assert story["checks"]["total"] == 0
+    explanation = story["outline"][1]["choices"][0]
+    assert explanation["from"] <= 0.75 and explanation["to"] >= 1.95
+    assert abs(story["duration"] - story["target_seconds"]) < 0.35
     brief["sections"][0]["pick"] = 2
     alternate = json.loads(call("plan_story", **brief))
     assert alternate["actions"][0] != story["actions"][0]
@@ -119,10 +124,37 @@ echo "$2" >> "$FIXTURE/calls"
     assert call("look") == original
     call("edit", actions=story["actions"], summary="Question then answer",
          expected_revision=story["expected_revision"])
+    # Audition a source range even after making the draft. Cache the take
+    # separately so returning to the draft never remixes an hour-long edit.
+    revision = json.loads(call("validate_edit"))["revision"]
+    draft_file = project / ".red/project.json"
+    saved = draft_file.read_bytes()
+    draft_mix = Path(cli("mix").strip())
+    for section in story["outline"]:
+        for choice in section["choices"]:
+            source = {"revision": revision, "media": choice["media"],
+                      "from": choice["from_frame"], "to": choice["to_frame"]}
+            assert source["from"] == round(choice["from"]*30)
+            assert source["to"] == round(choice["to"]*30)
+            path = cli("mix", "source", json.dumps(source)).strip()
+            raw = subprocess.check_output(["ffmpeg", "-loglevel", "error", "-i", path,
+                                           "-ac", "1", "-f", "s16le", "-"], timeout=30)
+            pcm = array.array("h", raw)
+            if sys.byteorder != "little":
+                pcm.byteswap()
+            assert len(pcm) == (source["to"] - source["from"]) * 1600
+            tone = sum(x < 0 <= y for x, y in zip(pcm, pcm[1:])) * 48000 / len(pcm)
+            assert abs(tone - 440*(ids.index(source["media"])+1)) < 12, tone
+            assert draft_mix.exists() and draft_file.read_bytes() == saved
+    assert not list((project / "exports").glob("*.mp4"))
     final = call("transcript", words=True)
     assert final.index("Why") < final.index("Yeast") and "Um," not in final
     call("undo", expected_revision=json.loads(call("validate_edit"))["revision"])
     assert json.loads(call("validate_edit"))["findings"][0]["code"] == "empty_timeline"
+    stale = subprocess.run([red, "mix", project, "source", json.dumps(source)],
+                           capture_output=True, text=True, timeout=30)
+    assert stale.returncode and "unavailable" in stale.stderr
+    print("Passed source audio, playback bounds, draft cache and stale review guards.")
     print("Passed hook comparison, missing coverage, story order and undo.")
     print("Passed import, scene boundaries, cache reuse, multi-take edit, quote guards, undo, exported frame count and invalidation.")
 
