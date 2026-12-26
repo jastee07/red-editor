@@ -7,6 +7,7 @@ namespace red
 @std.Json(tag: "do", rename_all: "snake_case", deny_unknown_fields)
 pub enum Action {
     Format { format: Format },
+    Duck { lookahead_ms: i64 },
     AddTrack { name: str, kind: TrackKind, music: bool = false },
     SetTrack {
         track: u64
@@ -111,6 +112,7 @@ pub fn Edit.apply(mut e: Edit, a: Action) fails { Refused } { e.apply_all([a.clo
 /// [[red.Edit.apply_all]] calls this, on a copy.
 priv fn step(mut e: Edit, a: Action) fails { Refused } {
     match a {
+        .Duck { lookahead_ms } => e.duck_ms = in_range("lookahead_ms", lookahead_ms, 0, 30)?,
         .Format { format } => { e.format = format }
         .AddTrack { name, kind, music } => add_track(mut e, name, kind, music)
         .SetTrack { track, name, hidden, muted, music } => {
@@ -493,6 +495,7 @@ priv fn is_still(e: Edit, c: Clip) -> bool {
 /// What is wrong with `e`, if anything. Tests hold every action to this, and a project read from
 /// disk is checked with it.
 pub fn Edit.fault(e: Edit) -> Option<str> {
+    if e.duck_ms < 0 || e.duck_ms > 30 { return .Some("invalid music ducking time") }
     for range in e.protected_ranges {
         if range.from < 0 || range.to <= range.from { return .Some("invalid protected range") }
     }

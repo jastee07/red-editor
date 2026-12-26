@@ -304,3 +304,29 @@ pub fn check_export(root: str, file: str) -> ExportReport needs { std.sys.Fs, st
     }
     judge_export(p, name, b, changed > saved)
 }
+
+/// FFmpeg may finish either named meter first. Parse each summary separately.
+pub fn stem_levels(log: str) -> (StemLevel, StemLevel) fails { Refused } {
+    let levels = [StemLevel {}, StemLevel {}]
+    let seen = [false, false]
+    let active = 2u64
+    for line in log.lines() {
+        let (part, level, words) = log_line(line)
+        let text = words.trim()
+        if !level.is_empty() {
+            active = 2
+            if text.starts_with("Summary:") {
+                if part.starts_with("ebur128@voice ") { active = 0 }
+                if part.starts_with("ebur128@music ") { active = 1 }
+            }
+        }
+        if active == 2 { continue }
+        if measured(text, "I:") is .Some(x) {
+            seen[active] = true
+            if x > -70.0 { levels[active].lufs = .Some(x) }
+        }
+        if text.starts_with("Peak:") { levels[active].peak_dbtp = measured(text, "Peak:") }
+    }
+    if !seen[0] || !seen[1] { fail Refused { why: "FFmpeg could not measure both dialogue and music." } }
+    (levels[0].clone(), levels[1].clone())
+}

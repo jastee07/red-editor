@@ -89,6 +89,14 @@ For agents, this example starts at second 2 of file 5, slows from double speed t
 
 `frame` counts output frames from zero at 30 fps. The last key sets the exclusive end, so omit `to`. Speeds range from −400 to 400 percent. They change linearly unless `hold` keeps the current rate until the next key. Two zero speeds freeze the source at `from`. For reverse, start at the source frame you want to see first. A split keeps the original timing. Use `set` with `"speed_keys":[]` to resume normal playback from the first visible source frame for the current duration, or undo to restore the previous edit.
 
+## Balance voices and music
+
+Ask Red to “Match the volume of these two speakers and lower the music just before they start talking.” Pick a few seconds of normal speech for each speaker. Red can suggest a volume for a single clip and apply the changes together. Undo restores the previous mix.
+
+The agent can call `check_audio` with `{"from":12,"seconds":5}`. It measures the non-music and music tracks separately before ducking or mastering. It treats non-music as potential speech, so check the clip before applying `suggested_volume` to the entire clip. Silence, very quiet sound and sections with multiple non-music clips receive no gain suggestion. `possible_clicks` lists frame numbers to listen to at joins. The report is read-only.
+
+To lower music slightly ahead of speech, include `{"do":"duck","lookahead_ms":10}` in an edit. This affects the whole video. Choose 0 to restore the original timing or up to 30 milliseconds for an earlier dip. Preview and export use the same timing.
+
 ## Good to know
 
 - Your message goes to Claude, and so do the frames and transcripts it asks to see. The footage files stay on your computer.
@@ -181,6 +189,8 @@ For a headless test of agent tools and concurrent edits, run `blood build red.cl
 Run `python3 tools/test_recordings.py /tmp/red-cli` for a two-recording evaluation. It uses a local Whisper test double, real FFmpeg scene changes and an exported MP4 whose frame count is checked against the proposed edit.
 
 Run `python3 tools/test_frames.py /tmp/red-cli` to compare preview stills and the exported video against known brightness levels at every frame of a short edit with reordered shots, a gap and reused footage.
+
+Run `python3 tools/test_balance.py /tmp/red-cli` to check voice and music levels, preview, export and undo.
 
 Run `python3 tools/test_retime.py /tmp/red-cli` for speed curves, holds, reverse, cuts, undo and seeks on 24 and 30 fps footage.
 

@@ -1,0 +1,98 @@
+/// Read-only stem checks on a bounded part of the timeline, before ducking
+/// and master limiting. A single decode supplies both meters and the join test.
+namespace red
+
+@derive(std.Json) @std.Json(deny_unknown_fields)
+pub struct AudioArgs { pub from: f64 = 0.0, pub seconds: f64 = 5.0 }
+
+@derive(std.Json)
+pub struct StemLevel {
+    pub lufs: Option<f64> = .None
+    pub peak_dbtp: Option<f64> = .None
+}
+
+@derive(std.Json)
+pub struct Balance {
+    pub revision: u64
+    pub from: i64
+    pub to: i64
+    pub fps: i64 = FPS
+    pub voice: StemLevel = StemLevel {}
+    pub music: StemLevel = StemLevel {}
+    pub possible_clicks: Vec<i64> = []
+    pub voice_clip: Option<u64> = .None
+    pub suggested_volume: Option<i64> = .None
+}
+
+/// Match one clearly audible clip towards -18 LUFS, leaving 2 dB of headroom.
+/// Never try to lift near-silence, nor change a clip by more than 12 dB.
+pub fn match_volume(level: StemLevel, volume: i64) -> Option<i64> {
+    let .Some(loud) = level.lufs else { return .None }
+    let .Some(peak) = level.peak_dbtp else { return .None }
+    if loud < -45.0 || volume <= 0 { return .None }
+    let gain = std.f64.clamp(std.f64.min(-18.0 - loud, -2.0 - peak), -12.0, 12.0)
+    if std.f64.abs(gain) < 1.0 { return .None }
+    let target = std.num.clamp<i64>(std.f64.round(volume.to_f64() * std.f64.pow(10.0, gain / 20.0)).to_i64(), 1, 400)
+    if target == volume { .None } else { .Some(target) }
+}
+
+priv fn pcm16(data: [u8], i: u64) -> i64 {
+    let raw = data[i].to_i64() + 256 * data[i + 1].to_i64()
+    if raw >= 32768 { raw - 65536 } else { raw }
+}
+
+/// Look for an abrupt step exactly on a clip edge. Ignore sustained high
+/// frequencies by comparing the step with both neighbouring differences.
+pub fn click_at(data: [u8], sample: i64, music: bool) -> bool {
+    if sample < 2 || sample + 1 >= data.len.to_i64() / 8 { return false }
+    let start = sample.to_u64() * 8 + if music { 4u64 } else { 0u64 }
+    for i in [start, start + 2] {
+        let left = pcm16(data, i - 8)
+        let right = pcm16(data, i)
+        let jump = (left - right).abs()
+        if jump > 8192 && jump > 4 * (left - pcm16(data, i - 16)).abs() && jump > 4 * (right - pcm16(data, i + 8)).abs() { return true }
+    }
+    false
+}
+
+pub fn check_audio(root: str, a: AudioArgs) -> Balance needs { std.sys.Fs, std.sys.Process } fails { Refused } {
+    let p = load(root)?
+    let from = frames(a.from)
+    let to = std.num.min<i64>(p.edit.length(), from + frames(a.seconds))
+    if a.from < 0.0 || a.seconds > 30.0 || to <= from { fail Refused { why: "Choose a section on the timeline up to 30 seconds long." } }
+    let report = Balance { revision: p.revision, from, to }
+    let j = sound(p.edit, root, from, to)
+    let cmd = std.sys.command("ffmpeg")
+    cmd.args = ["-hide_banner", "-nostdin", "-nostats", "-loglevel", "repeat+level+info"]
+    for arg in j.inputs { cmd.args.push(arg.clone()) }
+    let filter = j.filter.clone()
+    filter.push(";[voice]ebur128@voice=peak=true:framelog=verbose[v];[music]ebur128@music=peak=true:framelog=verbose[m]")
+    filter.push(";[v][m]amerge=inputs=2[stems]")
+    for arg in ["-filter_complex", filter, "-map", "[stems]", "-f", "s16le", "pipe:1"] { cmd.args.push(arg.clone()) }
+    let result = run_tool(cmd, 16_000_000)?
+    if result.stdout.len() != ((to - from) * SAMPLES * 8).to_u64() { fail Refused { why: "The audio section was incomplete." } }
+    let (voice, music) = stem_levels(std.text.from_utf8_lossy(result.stderr))?
+    report.voice = voice
+    report.music = music
+    let clips: Vec<(u64, i64)> = []
+    for t in p.edit.tracks {
+        if t.muted || t.kind == .Text { continue }
+        for c in t.clips {
+            if c.end() <= from || c.start >= to || c.volume == 0 || !c.speed_keys.is_empty() { continue }
+            let .Some(i) = p.edit.find_media(c.media) else { continue }
+            if !p.edit.media[i].sound { continue }
+            if !t.music { clips.push((c.id, c.volume)) }
+            for at in [c.start, c.end()] {
+                if at > from && at < to && click_at(result.stdout, (at - from) * SAMPLES, t.music) && !report.possible_clicks.contains(at) {
+                    report.possible_clicks.push(at)
+                }
+            }
+        }
+    }
+    report.possible_clicks.sort()
+    if clips.len() == 1 {
+        report.voice_clip = .Some(clips[0].0)
+        report.suggested_volume = match_volume(report.voice, clips[0].1)
+    }
+    report
+}

@@ -37,7 +37,7 @@ pub fn check_protected(before: Edit, after: Edit) fails { Refused } {
     for range in before.protected_ranges {
         let a = track_slice(before, range)
         let b = track_slice(after, range)
-        let changed = before.format != after.format || a != b ||
+        let changed = before.duck_ms != after.duck_ms || before.format != after.format || a != b ||
             std.num.clamp<i64>(before.length(), range.from, range.to) != std.num.clamp<i64>(after.length(), range.from, range.to)
         if !changed {
             for t in a {

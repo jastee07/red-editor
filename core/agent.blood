@@ -81,6 +81,7 @@ pub fn agent_said(line: str) -> Option<Said> {
             "mcp__red__restore_version" => "Restoring a saved cut"
             "mcp__red__compare_versions" => "Comparing cuts"
             "mcp__red__find_fillers" => "Looking for fillers and repeats"
+            "mcp__red__check_audio" => "Checking speech and music levels"
             "mcp__red__check_export" => "Checking the finished video"
             "mcp__red__validate_edit" => "Checking the timeline"
             "mcp__red__edit" => "Making the edit"

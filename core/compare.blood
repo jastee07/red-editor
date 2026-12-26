@@ -91,6 +91,9 @@ priv struct Dated { at: i64, n: u64, change: CutChange }
 /// one early cut does not hide the real change behind every later clip.
 pub fn compare_cuts(before: Edit, after: Edit) -> Vec<CutChange> {
     let out = compare_tracks(before, after)
+    if before.duck_ms != after.duck_ms {
+        out.push(CutChange { kind: "changed", what: "Music ducking", changed: [Property { name: "lookahead_ms", before: "${before.duck_ms}", after: "${after.duck_ms}" }] })
+    }
     compare_media(before, after, mut out)
     let olds = held_clips(before)
     let news = held_clips(after)
