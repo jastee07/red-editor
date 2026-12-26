@@ -426,8 +426,17 @@ priv fn stamp_of(f: i64) -> str {
 /// The script that draws the whole of clip `c`'s graphic in a `w` by `h` frame, timed from the
 /// graphic's own start.
 pub fn script(c: Clip, g: Graphic, w: i64, h: i64) -> str fails { Refused } {
+    let (words, _, _) = timed_script(c, g, w, h)?
+    words
+}
+
+/// Also return the common span where every layer reuses a single ASS entry.
+/// Use the actual wrapped layout and the same boundaries as the event loop.
+pub fn timed_script(c: Clip, g: Graphic, w: i64, h: i64) -> (str, i64, i64) fails { Refused } {
     let (where, places) = seat(c, g, w, h)?
     let run = c.whole()
+    let still_from: i64 = 0
+    let still_to = run
     let speed = pace(g.rests(places), run)
     let long = run.to_f64() / FPS.to_f64() * speed
     let out = "[Script Info]\nScriptType: v4.00+\nPlayResX: ${w}\nPlayResY: ${h}\nWrapStyle: 2\nScaledBorderAndShadow: yes\n\n[V4+ Styles]\n"
@@ -445,6 +454,8 @@ pub fn script(c: Clip, g: Graphic, w: i64, h: i64) -> str fails { Refused } {
         // Between arriving and leaving nothing changes, so one entry covers all of it.
         let calm = first + (l.settle(p.lines.len()) / speed * FPS.to_f64()).to_i64() + 2
         let going = end - (l.leave_time / speed * FPS.to_f64()).to_i64() - 2
+        still_from = std.num.max<i64>(still_from, calm)
+        still_to = std.num.min<i64>(still_to, going)
         let shown: Vec<str> = []
         let since = first
         let f = first
@@ -459,7 +470,7 @@ pub fn script(c: Clip, g: Graphic, w: i64, h: i64) -> str fails { Refused } {
         }
         put_entries(mut out, i, l, shown, since, end)
     }
-    out
+    (out, still_from, still_to)
 }
 
 priv fn put_entries(mut out: str, i: u64, l: Layer, shown: Vec<str>, from: i64, to: i64) {
