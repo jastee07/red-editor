@@ -168,7 +168,7 @@ priv fn at_rest(c: Clip, g: Graphic, w: i64, h: i64) -> Option<Still> {
         if p.gone { continue }
         // Long after it has arrived, and long before it leaves.
         let pose = l.pose(1.0e4, 1.0e6)
-        if l.opacity == 0 || pose.alpha <= 0.0 || pose.scale <= 0.0 { continue }
+        if l.opacity == 0 || pose.mask <= 0.0 || pose.alpha <= 0.0 || pose.scale <= 0.0 { continue }
         if l.kind == .Fill { out.fills = true; continue }
         if l.bleed { continue }
         let s = layer_bounds(where, p, l, pose)
@@ -377,7 +377,7 @@ priv fn motion_findings(c: Clip, g: Graphic, w: i64, h: i64, mut issues: Vec<Fin
             let t = f.to_f64() / FPS.to_f64() * speed
             let pose = l.pose(t, long)
             let bounds = layer_bounds(where, p, l, pose)
-            let now = Sample { bounds, visible: pose.alpha * l.opacity.to_f64() >= 0.2 && pose.scale >= 0.001 && touching(frame, bounds) }
+            let now = Sample { bounds, visible: pose.mask > 0.0 && pose.alpha * l.opacity.to_f64() >= 0.2 && pose.scale >= 0.001 && touching(frame, bounds) }
             // A single missing frame, or an excursion of at least 1% of the short side
             // that immediately returns within a quarter of that distance.
             if older.visible && now.visible {

@@ -26,7 +26,7 @@ pub enum Side { Left, Right, Top, Bottom }
 /// How a layer comes in or leaves. The names that are directions say which way it moves.
 @derive(Copy, Eq, Show, std.Json)
 @std.Json(rename_all: "snake_case")
-pub enum Motion { None, Fade, Rise, Drop, SlideLeft, SlideRight, Pop, Grow, Reveal, Type, Words }
+pub enum Motion { None, Fade, Rise, Drop, SlideLeft, SlideRight, Pop, Grow, Wipe, Reveal, Type, Words }
 
 @derive(Copy, Eq, Show, std.Json)
 @std.Json(rename_all: "lowercase")
@@ -52,6 +52,8 @@ pub struct Key {
     pub scale: f64 = 100.0
     pub turn: f64 = 0.0
     pub opacity: f64 = 100.0
+    /// Percentage visible from the layer’s chosen side.
+    pub mask: f64 = 100.0
     pub ease: Ease = .Smooth
 }
 
@@ -393,7 +395,7 @@ pub fn Graphic.check(g: Graphic) fails { Refused } {
         let wordy = l.kind == .Text || l.kind == .Number
         for m in [l.enter, l.leave] {
             if (m == .Type || m == .Words) && !wordy { fail Refused { why: "${who}: only text can come and go by \"type\" or \"words\"." } }
-            if l.kind == .Fill && m != .None && m != .Fade && m != .Grow { fail Refused { why: "${who}: a fill can only use \"none\", \"fade\" or \"grow\"." } }
+            if l.kind == .Fill && m != .None && m != .Fade && m != .Grow && m != .Wipe { fail Refused { why: "${who}: a fill can only use \"none\", \"fade\", \"grow\" or \"wipe\"." } }
         }
         match l.kind {
             .Text => if l.text.is_empty() { fail Refused { why: "${who} has no text." } }
@@ -422,6 +424,11 @@ pub fn Graphic.check(g: Graphic) fails { Refused } {
             last = k.at
             within("${who}: a key's place", std.f64.max(std.f64.abs(k.x), std.f64.abs(k.y)), 0.0, 1000.0)?
             within("${who}: a key's scale", k.scale, 0.0, 2000.0)?
+            within("${who}: a key's mask", k.mask, 0.0, 100.0)?
+            // libass can apply only one clip to a text event.
+            if wordy && k.mask != 100.0 && (l.enter == .Reveal || l.leave == .Reveal || l.enter == .Grow || l.leave == .Grow) {
+                fail Refused { why: "${who}: use wipe instead of grow or reveal with a text mask." }
+            }
             within("${who}: a key's opacity", k.opacity, 0.0, 100.0)?
             within("${who}: a key's turn", k.turn, -3600.0, 3600.0)?
         }

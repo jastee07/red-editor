@@ -3,8 +3,8 @@
 namespace red
 
 /// Every built-in template as JSON.
-pub fn starters() -> [str; 8] {
-    [LOWER_THIRD, BIG_NUMBER, TITLE_CARD, QUOTE, LIST, BARS, RING, TYPED]
+pub fn starters() -> [str; 9] {
+    [LOWER_THIRD, BIG_NUMBER, TITLE_CARD, QUOTE, LIST, BARS, RING, TYPED, WIPE_THIRD]
 }
 
 const LOWER_THIRD: str = r##"{"name":"Lower third","about":"A person's name and what they do, low on the left","seconds":5,"x":6,"y":80,"graphic":{"name":"Lower third",
@@ -92,4 +92,13 @@ const TYPED: str = r##"{"name":"Typed line","about":"A line that is typed out on
 {"kind":"box","name":"card","around":"line","pad_x":7,"pad_y":5.5,"radius":1.4,"color":"#0A0A0A","opacity":94,"enter":"fade","enter_time":0.3},
 {"kind":"text","name":"line","text":"{line}","size":7,"w":120,"at":0.4,"enter":"type","enter_time":1.6},
 {"kind":"box","around":"card","align":"left","x":0,"w":1,"color":"{color}","enter":"grow","side":"top","enter_time":0.35}
+]}}"##
+
+const WIPE_THIRD: str = r##"{"name":"Wipe lower third","about":"A name and role revealed in sequence behind a sweeping accent","seconds":5,"x":7,"y":69,"graphic":{"name":"Wipe lower third",
+"fields":[{"name":"name","value":"Ada Moreno"},{"name":"role","value":"Baker, Lisbon"},{"name":"accent","value":"#FFB347"}],
+"layers":[
+{"kind":"box","name":"panel","around":"name,role","pad_x":3.4,"pad_y":2.6,"radius":1.1,"color":"#122238","enter":"wipe","enter_time":0.55,"leave":"wipe","leave_time":0.4},
+{"kind":"box","around":"panel","align":"left","w":0.8,"color":"{accent}","side":"bottom","enter":"wipe","enter_time":0.25,"leave":"wipe","leave_time":0.2},
+{"kind":"text","name":"name","text":"{name}","x":4,"y":-3,"align":"left","bold":true,"size":6.2,"at":0.18,"enter":"none","keys":[{"at":0,"mask":0},{"at":0.52,"mask":100,"ease":"smooth"}],"leave":"wipe","until":0.18},
+{"kind":"text","name":"role","text":"{role}","below":"name","x":4,"y":2.2,"align":"left","size":3.8,"color":"{accent}","at":0.42,"enter":"wipe","enter_time":0.52,"leave":"wipe","until":0.32}
 ]}}"##

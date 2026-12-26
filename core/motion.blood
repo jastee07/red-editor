@@ -13,6 +13,8 @@ pub struct Pose {
     pub alpha: f64 = 1.0
     /// How much of it has grown.
     pub shown: f64 = 1.0
+    /// Fraction of the original artwork visible through a directional wipe.
+    pub mask: f64 = 1.0
     /// How far it has come in by `type`, `words` or `reveal`; 1 is all the way.
     pub come: f64 = 1.0
     pub by: Motion = .None
@@ -100,15 +102,20 @@ pub fn Layer.pose(l: Layer, t: f64, run: f64) -> Pose {
         p.scale *= q.scale
         p.alpha *= q.alpha
         p.shown *= q.shown
+        p.mask *= q.mask
         if q.by != .None { p.by = q.by; p.come = q.come }
     }
     if l.keys.is_empty() { return p }
+    // A layer's first frame rounds to the nearest frame and can precede l.at.
+    // Start on the first key even then, so a hidden layer cannot flash fully open.
+    let key_age = std.f64.max(age, 0.0)
     let last = Key { at: 0.0 }
     for k in l.keys {
-        if age >= k.at { last = k; continue }
-        let e = ease(k.ease, (age - last.at) / std.f64.max(k.at - last.at, 0.001))
+        if key_age >= k.at { last = k; continue }
+        let e = ease(k.ease, (key_age - last.at) / std.f64.max(k.at - last.at, 0.001))
         last = Key {
             at: k.at, x: last.x + (k.x - last.x) * e, y: last.y + (k.y - last.y) * e, scale: last.scale + (k.scale - last.scale) * e
+            mask: last.mask + (k.mask - last.mask) * e
             turn: last.turn + (k.turn - last.turn) * e, opacity: last.opacity + (k.opacity - last.opacity) * e
         }
         break
@@ -117,6 +124,7 @@ pub fn Layer.pose(l: Layer, t: f64, run: f64) -> Pose {
     p.y += last.y
     p.scale *= last.scale / 100.0
     p.turn += last.turn
+    p.mask *= std.f64.clamp(last.mask / 100.0, 0.0, 1.0)
     p.alpha *= last.opacity / 100.0
     p
 }
@@ -133,6 +141,7 @@ priv fn come(mut p: Pose, m: Motion, e: f64, s: f64, age: f64) {
         .SlideLeft => { p.x = (1.0 - s) * 14.0; p.alpha = soft }
         .SlideRight => { p.x = (s - 1.0) * 14.0; p.alpha = soft }
         .Pop => { p.scale = 0.6 + 0.4 * s; p.alpha = std.f64.clamp(e * 2.5, 0.0, 1.0) }
+        .Wipe => p.mask = std.f64.clamp(s, 0.0, 1.0)
         .Grow => p.shown = std.f64.clamp(s, 0.0, 1.0)
         // Each line has its own start, so the time itself is passed on.
         .Reveal => { p.by = .Reveal; p.come = std.f64.max(age, 0.0) }
@@ -458,15 +467,40 @@ priv fn put_entries(mut out: str, i: u64, l: Layer, shown: Vec<str>, from: i64, 
     for one in shown { out.push("Dialogue: ${i},${stamp_of(from)},${stamp_of(to)},${if l.bold { "X" } else { "S" }},,0,0,0,,{${one}\n") }
 }
 
+/// Clip the finished artwork and its shadow together. A vector clip follows
+/// the layer's rotation and scale. Fills use screen coordinates instead.
+priv fn mask_path(l: Layer, p: Place, b: Brush, w: i64, h: i64) -> str {
+    if b.pose.mask >= 1.0 { return "" }
+    if l.kind == .Fill {
+        let a = grown(l.side, Place { l: 0.0, t: 0.0, r: w.to_f64(), b: h.to_f64() }, b.pose.mask)
+        return "\\clip(${a.l.to_i64()},${a.t.to_i64()},${a.r.to_i64()},${a.b.to_i64()})"
+    }
+    // Leave space for accents, descenders, line caps and arrowheads.
+    let text = l.kind == .Text || l.kind == .Number
+    let pad = if l.kind == .Line { l.stroke * if l.arrow { 4.0 } else { 0.5 } } else { 0.0 }
+    let dx = if text { l.size * 0.1 } else { pad }
+    let dy = if text { l.size * 0.35 } else { pad }
+    let a = grown(l.side, Place { l: p.l - dx, t: p.t - dy, r: p.r + dx, b: p.b + dy }, b.pose.mask)
+    let out = "\\clip(4,m "
+    b.put(mut out, a.l, a.t)
+    out.push("l ")
+    b.put(mut out, a.r, a.t)
+    b.put(mut out, a.r, a.b)
+    b.put(mut out, a.l, a.b)
+    out.push(")")
+    out
+}
+
 /// Everything layer `l` draws at `t` seconds, back to front.
 priv fn layer_at(g: Graphic, l: Layer, p: Place, where: Seat, t: f64, long: f64, w: i64, h: i64) -> Vec<str> {
     let pose = l.pose(t, long)
     let alpha = pose.alpha * l.opacity.to_f64() / 100.0
-    if alpha < 0.002 || pose.scale < 0.001 { return [] }
+    if pose.mask <= 0.0 || alpha < 0.002 || pose.scale < 0.001 { return [] }
     let (sin, cos) = std.f64.sin_cos((l.turn + pose.turn) * std.f64.PI / 180.0)
     let b = Brush { seat: where, cx: (p.l + p.r) / 2.0, cy: (p.t + p.b) / 2.0, pose, sin, cos }
     let (red, green, blue) = color_of(g.told(l.color)) ?? (255u8, 255u8, 255u8)
-    let ink = "\\1c&H${hex(blue)}${hex(green)}${hex(red)}&"
+    let mask = mask_path(l, p, b, w, h)
+    let ink = "${mask}\\1c&H${hex(blue)}${hex(green)}${hex(red)}&"
     let wordy = l.kind == .Text || l.kind == .Number
     let out: Vec<str> = []
     let drawn: Vec<str> = if wordy { lettering(g, l, p, b, t - l.at) } else {
@@ -479,7 +513,7 @@ priv fn layer_at(g: Graphic, l: Layer, p: Place, where: Seat, t: f64, long: f64,
         let low = b
         low.pose.y += if wordy { l.size * 0.05 } else { 0.7 }
         let under: Vec<str> = if wordy { lettering(g, l, p, low, t - l.at) } else { ["\\an7\\pos(0,0)\\p4}${shape(g, l, p, low, w, h).trim_end()}"] }
-        for one in under { if !drawn.is_empty() { out.push("\\1c&H000000&${see_through(alpha * l.shadow.to_f64() / 100.0)}\\blur${decimal(soft, 2)}${one}") } }
+        for one in under { if !drawn.is_empty() { out.push("${mask}\\1c&H000000&${see_through(alpha * l.shadow.to_f64() / 100.0)}\\blur${decimal(soft, 2)}${one}") } }
     }
     for one in drawn { out.push("${ink}${see_through(alpha)}${one}") }
     out

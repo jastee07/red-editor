@@ -75,7 +75,7 @@ const DESIGN_SCHEMA: str = r##"{"type":"object","additionalProperties":false,"re
         "bold":{"type":"boolean"},
         "value":{"type":"string","description":"What a number counts to"},"from":{"type":"string"},"decimals":{"type":"integer","minimum":0,"maximum":4},"count":{"type":"number","description":"Seconds the counting takes. Default 1.2"},
         "part":{"type":"string","description":"Percent of a box or ring that is filled, for bars and progress"},
-        "side":{"enum":["left","right","top","bottom"],"description":"Where grow and part start"},
+        "side":{"enum":["left","right","top","bottom"],"description":"Where grow, wipe, mask and part start"},
         "points":{"type":"array","description":"Corners of a line, from its start","items":{"type":"object","additionalProperties":false,"required":["x","y"],"properties":{"x":{"type":"number"},"y":{"type":"number"}}}},
         "arrow":{"type":"boolean","description":"Arrowhead at the end of a line"},
         "color":{"type":"string","description":"#RRGGBB"},"opacity":{"type":"integer","minimum":0,"maximum":100},
@@ -83,12 +83,12 @@ const DESIGN_SCHEMA: str = r##"{"type":"object","additionalProperties":false,"re
         "turn":{"type":"number","description":"Degrees clockwise"},
         "bleed":{"type":"boolean","description":"May run off the frame"},
         "at":{"type":"number","description":"Seconds after the graphic starts that the layer comes in"},
-        "enter":{"enum":["none","fade","rise","drop","slide_left","slide_right","pop","grow","reveal","type","words"],"description":"How it comes in. reveal: lines slide up from behind an edge. grow: from side, or along a line or ring. type: letter by letter. words: word by word. Default fade"},
+        "enter":{"enum":["none","fade","rise","drop","slide_left","slide_right","pop","grow","wipe","reveal","type","words"],"description":"How it comes in. wipe: uncover the finished layer from side. reveal: lines slide up from behind an edge. grow: from side, or along a line or ring. type: letter by letter. words: word by word. Default fade"},
         "enter_time":{"type":"number","description":"Default 0.5"},
-        "leave":{"enum":["none","fade","rise","drop","slide_left","slide_right","pop","grow","reveal","type","words"],"description":"The same played backwards. Default fade"},
+        "leave":{"enum":["none","fade","rise","drop","slide_left","slide_right","pop","grow","wipe","reveal","type","words"],"description":"The same played backwards. Default fade"},
         "leave_time":{"type":"number","description":"Default 0.3"},
         "until":{"type":"number","description":"Seconds before the end of the graphic by which it is gone"},
-        "keys":{"type":"array","description":"Movement besides coming in and leaving. Each says where the layer is at a moment, against where it rests, and stays there after the last","items":{"type":"object","additionalProperties":false,"required":["at"],"properties":{"at":{"type":"number","description":"Seconds after the layer comes in"},"x":{"type":"number"},"y":{"type":"number"},"scale":{"type":"number","description":"Percent"},"turn":{"type":"number"},"opacity":{"type":"number"},"ease":{"enum":["smooth","out","in","back","linear"],"description":"Avoid linear"}}}}
+        "keys":{"type":"array","description":"Movement besides coming in and leaving. Each says where the layer is at a moment, against where it rests, and stays there after the last","items":{"type":"object","additionalProperties":false,"required":["at"],"properties":{"at":{"type":"number","description":"Seconds after the layer comes in"},"x":{"type":"number"},"y":{"type":"number"},"scale":{"type":"number","description":"Percent"},"turn":{"type":"number"},"opacity":{"type":"number"},"mask":{"type":"number","minimum":0,"maximum":100,"description":"Percent visible from side, default 100. Start at 0 on the first key to reveal text. For masked text use wipe instead of grow or reveal."},"ease":{"enum":["smooth","out","in","back","linear"],"description":"Avoid linear"}}}}
     }}}
 }}"##
 
