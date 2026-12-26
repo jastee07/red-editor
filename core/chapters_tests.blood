@@ -1,0 +1,32 @@
+namespace red.chapters_tests
+
+test "chapters use timeline seconds, skip short sections and ignore hidden titles and captions" {
+    let e = red.action_tests.sample()
+    assert (try red.chapters(e)) is .Err(_)
+    red.action_tests.done(mut e, [
+        .Text { text: "Why\nnow?", start: 2.0, duration: 1.0, look: .Hook }
+        .Text { text: "Too early", start: 9.5, duration: 0.5 }
+        .Text { text: "Skip", start: 10.0, duration: 1.0, look: .Caption }
+        .Text { text: "Café", start: 12.9, duration: 1.0 }
+        .Text { text: "Name", start: 30.0, duration: 1.0, look: .Label }
+        .Text { text: "Finish", start: 3601.0, duration: 8.0 }
+        .Text { text: "Too late", start: 3610.0, duration: 1.0 }
+    ])
+    let hidden = red.Track { id: 99, name: "Hidden", kind: .Text, hidden: true }
+    hidden.clips.push(red.Clip { id: 100, start: 1800, len: 30, text: "Hidden" })
+    e.tracks.push(move hidden)
+    let lines = try { red.chapters(e)? } catch { _ => "" }
+    assert lines == "00:00 Why now?\n00:12 Café\n1:00:01 Finish"
+}
+
+test "a late first title leaves an introduction and the last chapter needs ten seconds" {
+    let e = red.action_tests.sample()
+    red.action_tests.done(mut e, [
+        .Text { text: "One", start: 10.0, duration: 1.0 }
+        .Text { text: "Two", start: 21.0, duration: 9.0 }
+    ])
+    assert (try red.chapters(e)) is .Err(_)
+    red.action_tests.done(mut e, [.Text { text: "Credits", start: 30.0, duration: 1.0, look: .Label }])
+    let lines = try { red.chapters(e)? } catch { _ => "" }
+    assert lines == "00:00 Introduction\n00:10 One\n00:21 Two"
+}
