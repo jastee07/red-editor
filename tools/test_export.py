@@ -8,21 +8,18 @@ import subprocess
 import sys
 import tempfile
 
+from mcp_fixture import caller
 
-def evaluate(red, folder):
+
+def evaluate(red, folder, events=None):
     project = folder / "project"
     exports = project / "exports"
 
-    def cli(verb, *args, request=None):
-        return subprocess.run([red, verb, project, *args], text=True, check=True, input=request,
+    def cli(verb, *args):
+        return subprocess.run([red, verb, project, *args], text=True, check=True,
                               stdout=subprocess.PIPE, timeout=60).stdout
 
-    def call(tool, error=False, **params):
-        req = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-               "params": {"name": tool, "arguments": params}}
-        result = json.loads(cli("mcp", request=json.dumps(req) + "\n"))["result"]
-        assert result["isError"] == error, result
-        return result["content"][0]["text"]
+    call = caller(red, project, events, timeout=60)
 
     def strict(value):
         raise AssertionError(f"{value} is not JSON")
@@ -43,7 +40,7 @@ def evaluate(red, folder):
            "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", source)
     cli("new", "square")
     assert "no exported video" in call("check_export", error=True)
-    cli("add", source)
+    cli("ingest", source)
     media = int(re.search(r"media (\d+)", call("look"))[1])
     cli("edit", json.dumps([
         {"do": "place", "media": media, "from": 0, "to": 1, "start": 0, "style": {"fade_in": 0.4}},
