@@ -1,0 +1,49 @@
+/// A copyable YouTube description block. Work from current timeline
+/// positions, so a trim or ripple edit needs no separate list of markers.
+namespace red
+
+priv struct Heading { frame: i64, id: u64, title: str }
+
+priv fn two_digits(n: i64) -> str {
+    if n < 10 { "0${n}" } else { "${n}" }
+}
+
+priv fn chapter_time(s: i64) -> str {
+    let prefix = if s >= 3600 { "${s / 3600}:" } else { "" }
+    "${prefix}${two_digits(s / 60 % 60)}:${two_digits(s % 60)}"
+}
+
+pub fn chapters(e: Edit) -> str fails { Refused } {
+    let duration = e.length() / FPS
+    if duration < 30 { fail Refused { why: "YouTube needs three chapters of at least 10 seconds each. This cut is under 30 seconds." } }
+    let headings: Vec<Heading> = []
+    for t in e.tracks {
+        if t.kind != .Text || t.hidden { continue }
+        for c in t.clips {
+            if c.graphic is .Some(_) || (c.look != .Title && c.look != .Hook) { continue }
+            let title = c.text.replace("\r", " ").replace("\n", " ").replace("\t", " ").trim()
+            if !title.is_empty() { headings.push(Heading { frame: c.start, id: c.id, title: title.clone() }) }
+        }
+    }
+    headings.sort_by({ a, b => if a.frame == b.frame { a.id.cmp(b.id) } else { a.frame.cmp(b.frame) } })
+    let lines: Vec<str> = []
+    let last: i64 = 0
+    for heading in headings {
+        // Round down so following a timestamp never skips the title.
+        let start = heading.frame / FPS
+        if lines.is_empty() {
+            if start < 10 {
+                lines.push("00:00 ${heading.title}")
+                continue
+            }
+            lines.push("00:00 Introduction")
+        }
+        if start - last < 10 || duration - start < 10 { continue }
+        lines.push("${chapter_time(start)} ${heading.title}")
+        last = start
+    }
+    if lines.len() < 3 {
+        fail Refused { why: "Add visible Title or Hook text at two or more section starts after the opening. Leave at least 10 seconds per chapter, including the last one." }
+    }
+    std.text.join(lines, "\n")
+}

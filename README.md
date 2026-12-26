@@ -187,6 +187,12 @@ Export the visible timeline captions with `red subtitles FOLDER captions.srt` or
 
 Select a transcript passage and click **Protect from agent edits** to reserve that timeline range. Select the same passage to remove protection. The CLI also supports `red protect FOLDER FROM TO` and `red unprotect FOLDER FROM TO` using seconds. The agent can edit elsewhere, and you can still edit the protected range manually.
 
+### Draft YouTube chapters
+
+Ask Red to “draft YouTube chapters from my titles” or run `red chapters FOLDER`. Copy the lines into your description after reviewing them. Run it again after moving or trimming sections. Red reads the current timeline and publishes nothing.
+
+Use **Title** or **Hook** text for each section. The first heading in the opening ten seconds names the opening chapter. Otherwise Red starts with “Introduction”. It rounds timestamps down to whole seconds and skips headings that would leave less than ten seconds for a chapter. You need at least three chapters. Captions, labels, graphics and hidden text tracks are ignored.
+
 ### Saved versions
 
 Ask Red to **save this cut as Opening A**, **list my saved cuts**, or **restore Opening A**. Each name is unique within a project. A saved cut stores the timeline, not copies of footage, transcripts or comments. Keep the original files in place. Restoring keeps later imports and can be undone.
@@ -231,6 +237,8 @@ Run `python3 tools/test_recordings.py /tmp/red-cli` for a two-recording evaluati
 Run `python3 tools/test_frames.py /tmp/red-cli` to compare preview stills and the exported video against known brightness levels at every frame of a short edit with reordered shots, a gap and reused footage.
 
 Run `python3 tools/test_corrections.py /tmp/red-cli` to check corrected captions through recuts, regeneration, export and undo.
+
+Run `python3 tools/test_chapters.py /tmp/red-cli` to compare CLI and agent chapter drafts with the exported video after moving a title.
 
 Run `python3 tools/test_subtitles.py /tmp/red-cli` to check SRT and WebVTT round trips, failed imports and undo.
 

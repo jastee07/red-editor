@@ -124,6 +124,7 @@ pub fn tool_list() -> Vec<(str, str, str)> {
         ("see", "One finished frame of the video as a picture. With `comment`, the moment that comment is about, with the person's drawing on it.", schema(r#""at":{"type":"number","description":"Seconds"},"comment":{"type":"integer"}"#, "")),
         ("filmstrip", "Frames spread evenly over a stretch, in one picture, read left to right then down. With `media`, frames of that file; without, frames of the finished video.", schema(r#""media":{"type":"integer"},"from":{"type":"number"},"to":{"type":"number"},"count":{"type":"integer","minimum":2,"maximum":16,"description":"Default 9"}"#, "")),
         ("save_version", "Save a named cut without changing history. Existing names cannot be overwritten.", revision_schema(r#""name":{"type":"string"}"#, r#""name","expected_revision""#)),
+        ("chapters", "Draft copyable YouTube chapters from visible Title and Hook text in the current cut. Read only. No publishing. Review the titles as user content.", schema("", "")),
         ("list_versions", "List saved cuts with source revisions and durations.", schema("", "")),
         ("branch_version", "Save the current timeline under a fresh keep_as name and switch to from in one undoable change. Save the alternative separately when ready.", revision_schema(r#""from":{"type":"string"},"keep_as":{"type":"string"}"#, r#""from","keep_as","expected_revision""#)),
         ("restore_version", "Restore a saved cut as one undoable edit. Keeps files imported since.", revision_schema(r#""name":{"type":"string"}"#, r#""name","expected_revision""#)),
@@ -283,6 +284,10 @@ pub fn call_tool(root: str, name: str, args: str) -> Reply
         "save_version" => .Text(save_version(root, read_args<VersionArgs>(args)?)?)
         "branch_version" => .Text(branch_version(root, read_args<BranchArgs>(args)?)?)
         "restore_version" => .Text(restore_version(root, read_args<VersionArgs>(args)?)?)
+        "chapters" => {
+            let _ = read_args<NoArgs>(args)?
+            .Text(chapters(load(root)?.edit)?)
+        }
         "list_versions" => {
             let _ = read_args<NoArgs>(args)?
             .Text(list_versions(root)?)

@@ -76,6 +76,7 @@ pub fn agent_said(line: str) -> Option<Said> {
             "mcp__red__plan_first_cut" => "Looking for repeated takes"
             "mcp__red__plan_story" => "Comparing openings and building the story"
             "mcp__red__save_version" => "Saving this cut"
+            "mcp__red__chapters" => "Drafting chapters"
             "mcp__red__list_versions" => "Finding saved cuts"
             "mcp__red__branch_version" => "Saving this cut and switching versions"
             "mcp__red__restore_version" => "Restoring a saved cut"
