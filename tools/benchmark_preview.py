@@ -27,12 +27,12 @@ def build(folder):
     return probe
 
 
-def playback(probe, folder, env):
+def playback(probe, folder, env, source):
     # ps reports KiB on Linux and macOS. Sample Red and its direct FFmpeg
     # children together. A sum of RSS can count shared pages more than once.
     peak = combined = 0
     deadline = time.monotonic() + 90
-    with subprocess.Popen([probe, folder, "play"], stdout=subprocess.PIPE,
+    with subprocess.Popen([probe, folder, "play", source], stdout=subprocess.PIPE,
                           text=True, env=env) as player:
         try:
             while player.poll() is None:
@@ -64,10 +64,13 @@ def playback(probe, folder, env):
           f"player plus helpers {combined/1024:.1f} MiB.")
 
 
-def evaluate(probe, folder):
+def evaluate(probe, folder, uhd=False):
+    source = "uhd" if uhd else "hd"
+    size = "3840x2160" if uhd else "1280x720"
+    print(f"Input footage: {size}")
     real = shutil.which("ffmpeg")
     subprocess.run([real, "-loglevel", "error", "-f", "lavfi", "-i",
-                    "testsrc2=size=1280x720:rate=30:duration=3", "-c:v", "libx264",
+                    f"testsrc2=size={size}:rate=30:duration=3", "-c:v", "libx264",
                     "-threads", "2", "-preset", "ultrafast", folder / "screen.mp4"],
                    check=True, timeout=60)
     launches = folder / "launches"
@@ -76,7 +79,7 @@ def evaluate(probe, folder):
                        f'exec {shlex.quote(real)} "$@"\n')
     wrapper.chmod(0o700)
     env = dict(os.environ, PATH=str(folder) + os.pathsep + os.environ["PATH"])
-    output = subprocess.check_output([probe, folder], text=True, env=env, timeout=120)
+    output = subprocess.check_output([probe, folder, source], text=True, env=env, timeout=120)
     elapsed = {name: int(ns)/1e6 for name, ns in (line.split() for line in output.splitlines())}
 
     def pixels(name):
@@ -99,7 +102,7 @@ def evaluate(probe, folder):
     print(f"2,000 lookups on 3,600 captions: scan {elapsed['scan']:.3f} ms, indexed {elapsed['indexed']:.3f} ms.")
     print(f"1280x720 median first seek {statistics.median(cold):.2f} ms, "
           f"repeat {statistics.median(warm):.2f} ms. {count} FFmpeg launches.")
-    playback(probe, folder, env)
+    playback(probe, folder, env, source)
     assert pixels("long") == pixels("again")
     print("Verified repeated pixels, audio-only and later edits, visible title and superseded seek.")
 
@@ -107,7 +110,8 @@ def evaluate(probe, folder):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--probe", type=Path, help="reuse an existing probe executable")
+    parser.add_argument("--uhd", action="store_true", help="decode 3840×2160 source footage")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp)
-        evaluate(args.probe.resolve() if args.probe else build(folder), folder)
+        evaluate(args.probe.resolve() if args.probe else build(folder), folder, args.uhd)

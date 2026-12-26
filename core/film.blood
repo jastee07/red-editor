@@ -126,12 +126,34 @@ pub fn put_words(root: str, j: Job) needs { std.sys.Fs } fails { Refused } {
     }
 }
 
+/// FFmpeg otherwise sizes a worker pool and its buffered frames for
+/// every input. Short previews often open several clips at once, and
+/// playback can have two jobs running while the next window warms up.
+priv fn preview_inputs(inputs: Vec<str>) -> Vec<str> {
+    let args: Vec<str> = ["-filter_complex_threads", "1"]
+    for a in inputs {
+        if a == "-i" {
+            args.push("-threads:v")
+            args.push("2")
+        }
+        args.push(a.clone())
+    }
+    args
+}
+
+test "preview limits apply to every decoder without changing export inputs" {
+    let inputs: Vec<str> = ["-ss", "1", "-i", "/v/a", "-loop", "1", "-i", "/v/b"]
+    let args = preview_inputs(inputs)
+    assert args == ["-filter_complex_threads", "1", "-ss", "1", "-threads:v", "2", "-i", "/v/a", "-loop", "1", "-threads:v", "2", "-i", "/v/b"]
+    assert !inputs.contains("-threads:v")
+}
+
 /// A command that writes frames `from..to` as raw RGBA to its output, for the window to show.
 pub fn frames_command(root: str, e: Edit, from: i64, to: i64, w: i64, h: i64) -> std.sys.Command
     needs { std.sys.Fs } fails { Refused } {
     let j = picture(e, root, from, to, w, h)
     put_words(root, j)?
-    let args: Vec<str> = j.inputs.clone()
+    let args = preview_inputs(j.inputs)
     for a in [
         "-filter_complex", "${j.filter};[v]scale=in_color_matrix=bt709:in_range=tv,format=rgba[o]", "-map", "[o]"
         "-frames:v", "${to - from}", "-f", "rawvideo", "pipe:1"
