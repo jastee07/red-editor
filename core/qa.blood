@@ -139,6 +139,18 @@ priv fn touching(a: Area, b: Area) -> bool {
 
 priv fn holds(a: Area, b: Area) -> bool { a.l <= b.l && a.t <= b.t && a.r >= b.r && a.b >= b.b }
 
+priv fn layer_bounds(where: Seat, p: Place, l: Layer, pose: Pose) -> Area {
+    let (sin, cos) = std.f64.sin_cos((l.turn + pose.turn) * std.f64.PI / 180.0)
+    let brush = Brush { seat: where, cx: (p.l + p.r) / 2.0, cy: (p.t + p.b) / 2.0, pose, sin, cos }
+    let (x, y) = brush.at(p.l, p.t)
+    let s = Area { l: x, t: y, r: x, b: y }
+    for (px, py) in [(p.r, p.t), (p.r, p.b), (p.l, p.b)] {
+        let (x, y) = brush.at(px, py)
+        s = Area { l: std.f64.min(s.l, x), t: std.f64.min(s.t, y), r: std.f64.max(s.r, x), b: std.f64.max(s.b, y) }
+    }
+    s
+}
+
 /// What a graphic shows while it stands still. `cards` are the boxes behind its own words.
 priv struct Still { from: i64, to: i64, words: Vec<Area> = [], shapes: Vec<Area> = [], cards: Vec<(Area, i64)> = [], fills: bool = false }
 
@@ -159,14 +171,7 @@ priv fn at_rest(c: Clip, g: Graphic, w: i64, h: i64) -> Option<Still> {
         if l.opacity == 0 || pose.alpha <= 0.0 || pose.scale <= 0.0 { continue }
         if l.kind == .Fill { out.fills = true; continue }
         if l.bleed { continue }
-        let (sin, cos) = std.f64.sin_cos((l.turn + pose.turn) * std.f64.PI / 180.0)
-        let brush = Brush { seat: where, cx: (p.l + p.r) / 2.0, cy: (p.t + p.b) / 2.0, pose, sin, cos }
-        let (x, y) = brush.at(p.l, p.t)
-        let s = Area { l: x, t: y, r: x, b: y }
-        for (px, py) in [(p.r, p.t), (p.r, p.b), (p.l, p.b)] {
-            let (x, y) = brush.at(px, py)
-            s = Area { l: std.f64.min(s.l, x), t: std.f64.min(s.t, y), r: std.f64.max(s.r, x), b: std.f64.max(s.b, y) }
-        }
+        let s = layer_bounds(where, p, l, pose)
         if l.kind == .Text || l.kind == .Number { out.words.push(s); continue }
         out.shapes.push(s)
         if l.kind == .Box { boxes.push((s, l.opacity)) }
@@ -230,6 +235,7 @@ priv fn graphic_findings(e: Edit, mut issues: Vec<Finding>) {
         if e.tracks[ti].hidden || e.tracks[ti].kind != .Text { continue }
         for c in e.tracks[ti].clips {
             let .Some(g) = c.graphic.clone() else { continue }
+            motion_findings(c, g, w, h, mut issues)
             let .Some(s) = at_rest(c, g, w, h) else { continue }
             if s.unsafe(e) { issues.push(Finding { code: "unsafe_graphic", from: s.from, to: s.to, clip: c.id }) }
             for (at, ci, lines) in texts {
@@ -313,4 +319,86 @@ priv fn cut_word_edges(e: Edit, heard: Map<u64, Transcript>, mut issues: Vec<Fin
             }
         }
     }
+}
+
+/// Compare transformed edges. A change in size can jump even when the centre stays put.
+priv fn edge_shift(a: Area, b: Area) -> f64 {
+    std.f64.max(std.f64.max(std.f64.abs(a.l - b.l), std.f64.abs(a.r - b.r)),
+                std.f64.max(std.f64.abs(a.t - b.t), std.f64.abs(a.b - b.b)))
+}
+
+@derive(Copy)
+priv struct Sample { bounds: Area, visible: bool }
+
+/// Layer ranges can overlap. Report each interval once per clip, in timeline frames.
+priv fn report_motion(mut issues: Vec<Finding>, c: Clip, code: str, mut spans: Vec<PictureSpan>) {
+    spans.sort_by({ a, b => a.from.cmp(b.from) })
+    let base = c.start - c.src_in
+    let first = issues.len()
+    for span in spans {
+        let n = issues.len()
+        if n > first && issues[n - 1].to >= base + span.from {
+            issues[n - 1].to = std.num.max<i64>(issues[n - 1].to, base + span.to)
+        } else {
+            issues.push(Finding { code: code.clone(), clip: c.id, from: base + span.from, to: base + span.to })
+        }
+    }
+}
+
+/// Look only inside a keyed layer, after its entrance and before its exit. Never
+/// compare across cuts. The graphic's own clock continues through a split.
+priv fn motion_findings(c: Clip, g: Graphic, w: i64, h: i64, mut issues: Vec<Finding>) {
+    if g.layers.find_index({ l => !l.keys.is_empty() }) is .None { return }
+    let (where, places) = try { seat(c, g, w, h)? } catch { Refused { .. } => return }
+    let speed = pace(g.rests(places), c.whole())
+    let long = c.whole().to_f64() / FPS.to_f64() * speed
+    let frame = Area { l: 0.0, t: 0.0, r: w.to_f64(), b: h.to_f64() }
+    let unit = std.f64.min(frame.r, frame.b) / 100.0
+    let room = Area { l: -unit, t: -unit, r: frame.r + unit, b: frame.b + unit }
+    let jumps: Vec<PictureSpan> = []
+    let gaps: Vec<PictureSpan> = []
+    let clipped: Vec<PictureSpan> = []
+    for i in 0..places.len() {
+        let l = g.layers[i]
+        let p = places[i]
+        if p.gone || l.bleed || l.opacity == 0 || l.kind == .Fill || l.keys.is_empty() { continue }
+        let wordy = l.kind == .Text || l.kind == .Number
+        let ready = l.at + l.arrival(p.lines.len())
+        let leave = long - l.until - if l.leave == .None { 0.0 } else { l.leave_time }
+        // One frame beyond the final key suffices to see a return to rest.
+        let last = l.at + l.keys[l.keys.len() - 1].at
+        let first = std.num.max<i64>(c.src_in, frames(ready / speed))
+        let end = std.num.min<i64>(c.src_in + c.len, std.num.min<i64>(frames(leave / speed), frames(last / speed) + 2))
+        if end - first < 3 { continue }
+        let prev = Sample { bounds: frame, visible: false }
+        let older = prev
+        let cut = -1i64
+        for f in first..end {
+            let t = f.to_f64() / FPS.to_f64() * speed
+            let pose = l.pose(t, long)
+            let bounds = layer_bounds(where, p, l, pose)
+            let now = Sample { bounds, visible: pose.alpha * l.opacity.to_f64() >= 0.2 && pose.scale >= 0.001 && touching(frame, bounds) }
+            // A single missing frame, or an excursion of at least 1% of the short side
+            // that immediately returns within a quarter of that distance.
+            if older.visible && now.visible {
+                if !prev.visible { gaps.push(PictureSpan { from: f - 1, to: f }) }
+                else if edge_shift(older.bounds, now.bounds) <= unit * 0.25 && edge_shift(older.bounds, prev.bounds) >= unit {
+                    jumps.push(PictureSpan { from: f - 1, to: f })
+                }
+            }
+            // Report temporary clipping only when the text was inside and comes back.
+            // The existing at-rest check handles a final position outside the frame.
+            if wordy && now.visible && !holds(room, bounds) {
+                if cut < 0 && prev.visible && holds(room, prev.bounds) { cut = f }
+            } else {
+                if cut >= 0 && now.visible { clipped.push(PictureSpan { from: cut, to: f }) }
+                cut = -1
+            }
+            older = prev
+            prev = now
+        }
+    }
+    report_motion(mut issues, c, "graphic_jump", mut jumps)
+    report_motion(mut issues, c, "graphic_flicker", mut gaps)
+    report_motion(mut issues, c, "clipped_motion_text", mut clipped)
 }

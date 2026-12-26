@@ -56,6 +56,18 @@ def evaluate(red, folder):
     assert found == [], found
     undo()
 
+    # Keyframes use seconds within the graphic. Findings use timeline frames.
+    keys = [{"at": 29 / 30}, {"at": 1, "opacity": 0}, {"at": 31 / 30}]
+    layer = {"kind": "text", "text": "Ada", "size": 8, "keys": keys}
+    edit({"do": "graphic", "start": 1, "duration": 3,
+          "design": {"name": "Blink", "layers": [layer]}})
+    saved = project / ".red" / "project.json"
+    before = saved.read_bytes()
+    assert check() == [("graphic_flicker", 60, 61, True, False)]
+    assert saved.read_bytes() == before
+    undo()
+    assert check() == []
+
     call("captions")
     # A graphic in the middle is out of the captions' way, and a title there is not out of its way.
     look = call("look")
@@ -82,7 +94,7 @@ def evaluate(red, folder):
     kept.rename(video)
     found = check()
     assert found == [], found
-    print("Passed cut words, overlapping captions, graphics over text and missing files.")
+    print("Passed cut words, overlapping captions, keyframe flicker, graphics over text and missing files.")
 
 
 if __name__ == "__main__":

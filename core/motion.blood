@@ -33,10 +33,15 @@ pub fn ease(e: Ease, p: f64) -> f64 {
 /// Lines of text that are revealed follow each other by this many seconds.
 const LINE_GAP: f64 = 0.09
 
-/// Seconds from when a layer appears until it is at rest.
-priv fn Layer.settle(l: Layer, lines: u64) -> f64 {
+/// Seconds from when a layer appears until its entrance finishes.
+pub fn Layer.arrival(l: Layer, lines: u64) -> f64 {
     let out = if l.enter == .None { 0.0 } else { l.enter_time }
     if l.enter == .Reveal && lines > 1 { out += LINE_GAP * (lines - 1).to_f64() }
+    out
+}
+
+priv fn Layer.settle(l: Layer, lines: u64) -> f64 {
+    let out = l.arrival(lines)
     if l.kind == .Number { out = std.f64.max(out, l.count) }
     if !l.keys.is_empty() { out = std.f64.max(out, l.keys[l.keys.len() - 1].at) }
     out
@@ -62,7 +67,7 @@ pub fn Graphic.reading_time(g: Graphic) -> i64 fails { Refused } {
 }
 
 /// How much faster than written a graphic has to move to fit in `run` frames.
-priv fn pace(rests: (f64, f64), run: i64) -> f64 { std.f64.max((rests.0 + rests.1) * FPS.to_f64() / std.num.max<i64>(run, 1).to_f64(), 1.0) }
+pub fn pace(rests: (f64, f64), run: i64) -> f64 { std.f64.max((rests.0 + rests.1) * FPS.to_f64() / std.num.max<i64>(run, 1).to_f64(), 1.0) }
 
 /// The frames of clip `c`, from its start, in which nothing moves: from when everything has arrived
 /// until something leaves.
