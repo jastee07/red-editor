@@ -136,6 +136,64 @@ priv fn whole() needs { std.sys.Fs } fails { red.Refused } {
     assert words(red.load("/v")?.edit) == words(p.edit)
 }
 
+/// Keys of a JSON object, or none when `json` is not an object.
+priv fn object_keys(json: str) -> Vec<str> {
+    let v = try { std.json.Value.parse(json)? } catch { std.json.Bad { .. } => return [] }
+    if v is .Object { keys, .. } {
+        let out: Vec<str> = []
+        for i in 0..keys.len() { out.push(keys[i].clone()) }
+        out
+    } else { [] }
+}
+
+test "saved project fields match the schema number" {
+    provide { std.sys.MemFs } {
+        try {
+            red.open_project("/v", .Youtube)?
+            let _ = add("One")?
+            let saved = try { std.json.Value.parse(raw(FILE))? } catch { std.json.Bad { .. } => std.json.Value.Null }
+            let schema = if saved.get_view("schema") is .Some(n) { n.as_u64() ?? 0 } else { 0 }
+            let clip = red.Clip {
+                id: 9, media: 1, start: 0, len: 30, src_in: 3, src_phase: 50, speed: 50, volume: 80
+                fade_in: 2, fade_out: 2, fit: .Contain, x: 40, y: 60, scale: 110, focus_x: 20, focus_y: 80
+                brightness: 90, contrast: 110, saturation: 120, text: "Hi", look: .Caption
+                graphic: .Some(red.graphic_tests.card()), run: 90
+            }
+            let track = red.Track { id: 4, name: "B-roll", kind: .Video, hidden: true, muted: true, music: true, clips: [clip.clone()] }
+            let media = red.Media { id: 1, name: "a.mp4", path: "footage/a.mp4", kind: .Video, frames: 90, w: 160, h: 90, sound: true, hdr: true }
+            let edit = red.Edit { format: .Vertical, media: [media.clone()], tracks: [track.clone()], next_id: 10, protected_ranges: [red.ProtectedRange { from: 0, to: 30 }] }
+            let note = red.Note { id: 1, who: .You, text: "cut", at: .Some(12), src: 3, strokes: [red.Stroke { points: [red.Spot { x: 1, y: 2 }] }], done: true, about: 2 }
+            let talk = red.Talk { schema: schema, revision: 2, notes: [note.clone()], next_id: 3, session: "s" }
+            let clip_keys = object_keys(std.json.encode<red.Clip>(clip))
+            let track_keys = object_keys(std.json.encode<red.Track>(track))
+            let media_keys = object_keys(std.json.encode<red.Media>(media))
+            let edit_keys = object_keys(std.json.encode<red.Edit>(edit))
+            let note_keys = object_keys(std.json.encode<red.Note>(note))
+            let talk_keys = object_keys(std.json.encode<red.Talk>(talk))
+            // Raise SCHEMA when a saved field is added, then list the new keys here.
+            match schema {
+                2 => {
+                    assert clip_keys == ["id", "media", "start", "len", "src_in", "speed", "volume", "fade_in", "fade_out", "fit", "x", "y", "scale", "focus_x", "focus_y", "brightness", "contrast", "saturation", "text", "look", "graphic", "run"]
+                    assert track_keys == ["id", "name", "kind", "hidden", "muted", "music", "clips"]
+                    assert media_keys == ["id", "name", "path", "kind", "frames", "w", "h", "sound", "hdr"]
+                    assert edit_keys == ["format", "media", "tracks", "next_id", "protected_ranges"]
+                    assert note_keys == ["id", "who", "text", "at", "media", "src", "strokes", "done", "about"]
+                    assert talk_keys == ["schema", "revision", "notes", "next_id", "session"]
+                }
+                3 => {
+                    assert clip_keys == ["id", "media", "start", "len", "src_in", "src_phase", "speed", "volume", "fade_in", "fade_out", "fit", "x", "y", "scale", "focus_x", "focus_y", "brightness", "contrast", "saturation", "text", "look", "graphic", "run"]
+                    assert track_keys == ["id", "name", "kind", "hidden", "muted", "music", "clips"]
+                    assert media_keys == ["id", "name", "path", "kind", "frames", "w", "h", "sound", "hdr"]
+                    assert edit_keys == ["format", "media", "tracks", "next_id", "protected_ranges"]
+                    assert note_keys == ["id", "who", "text", "at", "media", "src", "strokes", "done", "about"]
+                    assert talk_keys == ["schema", "revision", "notes", "next_id", "session"]
+                }
+                _ => { assert schema == 3 }
+            }
+        } catch { red.Refused { why } => { assert why == "" } }
+    }
+}
+
 test "a project from before files had a schema keeps its history, and opening does not rewrite it" {
     provide { std.sys.MemFs } {
         try {
@@ -154,7 +212,7 @@ test "a project from before files had a schema keeps its history, and opening do
             // A change that comes to nothing does not rewrite it either.
             let _ = red.change("/v", .You, "x", { mut _e => .Ok(()) })?
             assert raw(FILE) == old
-            assert red.travel("/v", true)? == "Title" && raw(FILE).starts_with("{\"schema\":2,")
+            assert red.travel("/v", true)? == "Title" && raw(FILE).starts_with("{\"schema\":3,")
             assert red.travel("/v", false)? == "Title"
             whole()?
         } catch { red.Refused { why } => { assert why == "" } }
@@ -168,8 +226,8 @@ test "files saved by a newer Red are refused and left as they are" {
             let _ = add("One")?
             let good = raw(FILE)
             // The second one has lost its end, and the third no longer means anything to this Red.
-            let newer = good.replace("{\"schema\":2,", "{\"schema\":3,\"mood\":\"blue\",")
-            for text in [newer.clone(), newer[0..newer.len / 2].clone(), r#"{"schema":3,"reels":[]}"#] {
+            let newer = good.replace("{\"schema\":3,", "{\"schema\":4,\"mood\":\"blue\",")
+            for text in [newer.clone(), newer[0..newer.len / 2].clone(), r#"{"schema":4,"reels":[]}"#] {
                 red.write_file(FILE, text)?
                 assert why(try red.load("/v")).contains("newer Red")
                 assert why(try red.change("/v", .You, "x", { mut e => try e.apply(.Text { text: "x", start: 1.0, duration: 1.0 }) })).contains("newer Red")
@@ -180,14 +238,14 @@ test "files saved by a newer Red are refused and left as they are" {
             }
             // Nothing is left of the project file, but a step says who wrote it.
             red.write_file(FILE, "")?
-            let step = raw("/v/.red/history/2.json").replace("{\"schema\":2,", "{\"schema\":3,")
+            let step = raw("/v/.red/history/2.json").replace("{\"schema\":3,", "{\"schema\":4,")
             red.write_file("/v/.red/history/2.json", step)?
             assert why(try red.recover("/v")).contains("newer Red") && raw(FILE) == ""
             red.write_file(FILE, good)?
             let _ = red.travel("/v", true)?
             let undone = raw(FILE)
             assert why(try red.travel("/v", false)).contains("newer Red") && raw(FILE) == undone
-            let talk = r#"{"schema":3,"notes":[]}"#
+            let talk = r#"{"schema":4,"notes":[]}"#
             red.write_file("/v/.red/talk.json", talk)?
             assert why(try red.change_talk("/v", { mut t => t.session = "s"; .Ok(()) })).contains("newer Red")
             assert raw("/v/.red/talk.json") == talk
