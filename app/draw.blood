@@ -206,17 +206,35 @@ priv fn footage(s: Model, mut v: ui.View<Msg>) {
     let list = v.style(ui.Style { pad: ui.Insets.xy(14.0, 8.0) })
     v.scroll("files", ui.Box { w: .Fill, h: .Fill, gap: 10.0, style: list }) { mut v =>
         if s.shown.media.is_empty() { welcome(s, mut v) }
+        if s.shown.media.find_index({ m => m.kind != .Image }) is .Some(_) {
+            v.row("analysis", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+                let state = if !s.analysis.paused { "Background analysis" }
+                    else if s.analysis.running != 0 { "Pausing after this file" } else { "Analysis paused" }
+                v.text("state", state, words(mut v, 12.5, ui.FACE_MEDIUM, c_ink()))
+                v.space()
+                press(mut v, "toggle", if s.analysis.paused { "Resume" } else { "Pause" }, .Plain, .ToggleAnalysis)
+            }
+        }
         for m in s.shown.media {
             v.row("m${m.id}", ui.Box { gap: 10.0, align: .Center }) { mut v =>
                 poster(s, m, 72.0, 41.0, mut v)
                 v.col("about", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
                     v.text("name", short(m.name, 24), words(mut v, 13.0, ui.FACE_MEDIUM, c_ink()))
-                    let details = if s.analyzing == m.id { "Analyzing…" }
-                        else if s.incomplete.contains(m.id) { "Analysis incomplete" }
+                    let details = if s.analysis.running == m.id { "Analyzing…" }
+                        else if s.analysis.failures.contains(m.id) { "Analysis incomplete" }
+                        else if m.kind != .Image && !s.analysis.attempted.contains(m.id) { "Queued" }
                         else if m.kind == .Image { "Photo" } else { clock(m.frames) }
                     v.text("long", details, words(mut v, 12.0, ui.FACE_REGULAR, c_soft()))
                 }
                 press(mut v, "use", "Add to end", .Plain, .Use { media: m.id })
+            }
+            if s.analysis.failures.get_view(m.id) is .Some(why) {
+                v.row("failure${m.id}", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                    v.col("reason", ui.Box { w: .Fill }) { mut v =>
+                        v.text("why", why, words(mut v, 12.0, ui.FACE_REGULAR, c_words()))
+                    }
+                    press(mut v, "retry", "Retry", .Plain, .RetryAnalysis { media: m.id })
+                }
             }
         }
     }

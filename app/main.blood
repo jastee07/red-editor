@@ -21,7 +21,6 @@ struct Crew {
     picking: bool
     analysis: Kid
     report: std.bytes.Bytes
-    attempted: Set<u64>
     poster: Kid
     poster_bytes: std.bytes.Bytes
     poster_for: u64
@@ -54,7 +53,7 @@ fn crew(me: str) -> Crew {
     Crew {
         player: Player.new(), agent: Kid.empty(), heard: std.bytes.Bytes.new(), grumble: "", asked: "", export: Kid.empty(), export_said: std.bytes.Bytes.new()
         helper: Kid.empty(), helper_said: std.bytes.Bytes.new(), picking: false, poster: Kid.empty(), poster_bytes: std.bytes.Bytes.new(), poster_for: 0
-        analysis: Kid.empty(), report: std.bytes.Bytes.new(), attempted: Set.new<u64>()
+        analysis: Kid.empty(), report: std.bytes.Bytes.new()
         poster_of: 0, poster_size: (0, 0), drawn: [], shelf_stamp: 0, shelf_at: 0
         seen: [], failed: [], stamp: (0, 0), look_at: 0, footage_at: 0, me: me.clone(), version: 0, calm_at: 0
     }
@@ -147,15 +146,11 @@ fn tend(mut s: Model, mut c: Crew, now: u64) -> Found needs { std.sys.Env, std.s
         let state = c.analysis.hear(mut c.report, 64_000)
         c.report.clear()
         if state is .Finished { code } {
-            if s.project.edit.find_media(s.analyzing) is .Some(i) {
-                let m = s.project.edit.media[i]
-                if code != 0 || (m.sound && !current_transcript(s.root, m)) || (m.kind == .Video && !has_scenes(s.root, m)) {
-                    s.incomplete.push(m.id)
-                }
-            }
-            s.analyzing = 0
+            let reason = if s.project.edit.find_media(s.analysis.running) is .Some(i) {
+                analysis_problem(s.root, s.project.edit.media[i], code)
+            } else { "" }
+            s.analysis.finish(reason)
             s.reload_words()
-            if code != 0 { s.notice = "Background analysis stopped. Run red analyze to retry." }
             found.changed = true
         }
     }
@@ -183,16 +178,15 @@ fn tend(mut s: Model, mut c: Crew, now: u64) -> Found needs { std.sys.Env, std.s
         if collect(mut s, mut c)? { found.changed = true }
         // One recording at a time. Reopening retries interrupted or unavailable jobs.
         if !c.analysis.busy() && !c.export.busy() && !s.playing && !s.starting {
-            for m in s.project.edit.media {
-                if !c.attempted.insert(m.id) { continue }
-                if (!m.sound || current_transcript(s.root, m)) && (m.kind != .Video || has_scenes(s.root, m)) { continue }
+            let checked = s.analysis.attempted.len()
+            if s.analysis.next(s.root, s.project.edit) is .Some(id) {
                 let cmd = std.sys.command(c.me)
-                cmd.args = ["analyze", s.root.clone(), "${m.id}"]
-                c.analysis.start(cmd, "", false)?
-                s.analyzing = m.id
-                found.changed = true
-                break
+                cmd.args = ["analyze", s.root.clone(), "${id}"]
+                try { c.analysis.start(cmd, "", false)? } catch {
+                    Refused { why } => s.analysis.finish(why)
+                }
             }
+            if s.analysis.attempted.len() != checked { found.changed = true }
         }
     }
 

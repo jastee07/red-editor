@@ -1,0 +1,96 @@
+/// Per-window analysis state. Completed results live in the usual media
+/// caches, so a retry only needs to finish missing work.
+namespace red
+
+pub struct AnalysisQueue {
+    paused: bool = false
+    running: u64 = 0
+    attempted: Set<u64>
+    failures: Map<u64, str>
+}
+
+pub fn AnalysisQueue.new() -> AnalysisQueue {
+    AnalysisQueue { attempted: Set.new<u64>(), failures: Map.new<u64, str>() }
+}
+
+pub fn AnalysisQueue.retry(mut q: AnalysisQueue, media: u64) {
+    if q.failures.remove(media) is .Some(_) { let _ = q.attempted.remove(media) }
+}
+
+/// Pause between files. A failed recording is not picked again until the
+/// user asks, even when there is no other work.
+pub fn AnalysisQueue.next(mut q: AnalysisQueue, root: str, e: Edit) -> Option<u64> needs { std.sys.Fs } {
+    if q.paused || q.running != 0 { return .None }
+    for m in e.media {
+        if !q.attempted.insert(m.id) { continue }
+        if (!m.sound || current_transcript(root, m)) && (m.kind != .Video || has_scenes(root, m)) { continue }
+        q.running = m.id
+        return .Some(m.id)
+    }
+    .None
+}
+
+pub fn AnalysisQueue.finish(mut q: AnalysisQueue, reason: str) {
+    if q.running != 0 && !reason.is_empty() { q.failures.insert(q.running, reason.clone()) }
+    q.running = 0
+}
+
+pub fn analysis_problem(root: str, m: Media, code: i64) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    if !there(media_path(root, m)) { return "Recording missing. Restore the file and retry." }
+    if code != 0 { return "Analysis stopped. Retry this recording." }
+    if m.sound && !current_transcript(root, m) {
+        if std.sys.which("whisper-cli", .AllowScripts) is .None { return "Install whisper-cli to recognize speech, then retry." }
+        if whisper_model() is .None { return "Add a speech model in ~/.red/models, then retry." }
+        return "Speech recognition failed. Check the audio and retry."
+    }
+    if m.kind == .Video && !has_scenes(root, m) { return "Scene detection failed. Check the video and retry." }
+    ""
+}
+
+test "analysis pauses after a file and retries only the chosen failure" {
+    provide { std.sys.MemFs } {
+        let e = Edit.start(.Youtube)
+        for id in [5u64, 6, 7] {
+            e.media.push(Media { id, name: "video", path: "footage/demo.mp4", kind: .Video, frames: 30 })
+        }
+        let q = AnalysisQueue.new()
+        assert q.next("/v", e) == .Some(5)
+        q.paused = true
+        assert q.running == 5 && q.next("/v", e) is .None
+        q.finish("missing")
+        assert q.next("/v", e) is .None
+        q.paused = false
+        assert q.next("/v", e) == .Some(6)
+        q.finish("failed")
+        assert q.next("/v", e) == .Some(7)
+        q.retry(6)
+        assert q.next("/v", e) is .None
+        q.finish("")
+        q.retry(7)
+        assert q.next("/v", e) == .Some(6)
+        q.finish("")
+        assert q.failures.contains(5) && !q.failures.contains(6)
+        assert q.next("/v", e) is .None
+    }
+}
+
+test "paused retries reuse a transcript supplied while the queue was waiting" {
+    provide { std.sys.MemFs } {
+        try {
+            open_project("/v", .Youtube)?
+            let e = Edit.start(.Youtube)
+            let voice = Media { id: 5, kind: .Audio, name: "talk.wav", path: "footage/talk.wav", sound: true, frames: 30 }
+            e.media.push(voice.clone())
+            let q = AnalysisQueue.new()
+            assert q.next("/v", e) == .Some(5)
+            q.finish("speech unavailable")
+            q.paused = true
+            q.retry(5)
+            assert q.next("/v", e) is .None && !q.attempted.contains(5)
+            save_transcript("/v", voice, Transcript { words: [Word { text: "Hello", from: 0.0, to: 0.5 }] })?
+            q.paused = false
+            assert q.next("/v", e) is .None && q.attempted.contains(5)
+            assert q.running == 0 && !q.failures.contains(5)
+        } catch { Refused { why } => { assert why == "" } }
+    }
+}

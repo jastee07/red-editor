@@ -48,6 +48,8 @@ pub enum Msg {
     CancelCutPreview
     RemoveWords { revision: u64 }
     AddFiles
+    ToggleAnalysis
+    RetryAnalysis { media: u64 }
     Use { media: u64 }
     /// Puts template `choice` of `Model.shelf` in at the playhead.
     UseGraphic { choice: u64 }
@@ -99,8 +101,7 @@ pub struct Model {
     /// What the agent is doing, or "" when it is not working.
     busy: str = ""
     adding: bool = false
-    analyzing: u64 = 0
-    incomplete: Vec<u64> = []
+    analysis: AnalysisQueue
     percent: Option<i64> = .None
     exported: str = ""
     /// Where the person's templates are kept, and all there are.
@@ -118,7 +119,7 @@ pub struct Model {
 }
 
 pub fn Model.open(root: str, project: Project, talk: Talk, shelf_dir: str) -> Model {
-    Model { root: root.clone(), shelf_dir: shelf_dir.clone(), shown: project.edit.clone(), project: project.clone(), talk: talk.clone(), picture: ui.ImageId.none() }
+    Model { analysis: AnalysisQueue.new(), root: root.clone(), shelf_dir: shelf_dir.clone(), shown: project.edit.clone(), project: project.clone(), talk: talk.clone(), picture: ui.ImageId.none() }
 }
 
 /// Takes in what is on disk now, after a change by either side.
@@ -447,6 +448,8 @@ pub fn update(mut s: Model, move m: Msg, mut c: ui.Cmds<Msg>) needs { std.sys.Fs
         .RemoveWords { revision } => {
             if revision == s.project.revision { s.remove_words() }
         }
+        .ToggleAnalysis => s.analysis.paused = !s.analysis.paused
+        .RetryAnalysis { media } => s.analysis.retry(media)
         .AddFiles => s.wants.push(.PickFiles)
         .Use { media } => s.act("Added a clip to the end", [.Place { media }])
         .UseGraphic { choice } => {
