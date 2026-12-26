@@ -49,7 +49,19 @@ You need Clang 16 or newer, ffmpeg, Claude Code, a Vulkan driver, and [wgpu-nati
 3. Watch it. Comment and draw where you want changes, then send.
 4. Press **Export**. The finished video goes in the project's `exports` folder.
 
-Click the picture or the timeline first to use these keys: Space plays, the arrows step one frame (one second with Shift), S splits, D draws, Delete removes the selected clip, and Cmd+Z undoes.
+Click the picture or timeline to use keyboard shortcuts. Press **Space** to play or pause.
+
+| To do this | Press |
+| --- | --- |
+| Jump to the previous or next video cut | Up or Down |
+| Move one frame | Left or Right |
+| Move one second | Shift + Left or Right |
+| Jump to the first or last frame | Home or End |
+| Split a clip or draw a note | S to split, D to draw |
+| Remove the selected clip | Delete |
+| Undo or redo | Cmd+Z or Cmd+Shift+Z (Ctrl on Linux) |
+
+Up and Down stop at both edges of gaps and B-roll clips. They skip hidden video tracks, captions and music.
 
 ## Motion graphics
 
