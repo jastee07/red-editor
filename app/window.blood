@@ -4,7 +4,7 @@ namespace red
 
 /// Something for `main.blood` to do after the click has been handled.
 @derive(Eq)
-pub enum Want { Agent { text: str, drawing: u64 }, StopAgent, PickFiles, OpenFolder { path: str }, Export, StopExport }
+pub enum Want { Agent { text: str, drawing: u64 }, StopAgent, PickFiles { media: u64 }, OpenFolder { path: str }, Export, StopExport }
 
 pub enum Msg {
     Tick
@@ -48,6 +48,7 @@ pub enum Msg {
     CancelCutPreview
     RemoveWords { revision: u64 }
     AddFiles
+    Relink { media: u64 }
     ToggleAnalysis
     RetryAnalysis { media: u64 }
     Use { media: u64 }
@@ -101,6 +102,8 @@ pub struct Model {
     /// What the agent is doing, or "" when it is not working.
     busy: str = ""
     adding: bool = false
+    missing: Vec<u64> = []
+    refresh_posters: Vec<u64> = []
     analysis: AnalysisQueue
     percent: Option<i64> = .None
     exported: str = ""
@@ -133,8 +136,17 @@ pub fn Model.take(mut s: Model, move p: Project) needs { std.sys.Fs } {
         s.notice = "The draft changed. Ask for updated takes."
     }
     if p.edit != s.project.edit { s.version += 1 }
+    // Relink, Undo and Redo keep IDs. Revisit only files whose path changed.
+    for i in 0..p.edit.media.len() {
+        let m = p.edit.media[i]
+        let prior: Option<u64> = if i < s.project.edit.media.len() && s.project.edit.media[i].id == m.id {
+            .Some(i)
+        } else { s.project.edit.find_media(m.id) }
+        if prior is .Some(j) && s.project.edit.media[j].path != m.path { s.refresh_file(m) }
+    }
     s.shown = p.edit.clone()
     s.project = move p
+    if s.tab == 1 { let _ = s.check_files() }
     if s.tab == 3 { s.reload_words() }
     s.hold = .None
     if s.shown.find_clip(s.selected) is .None { s.selected = 0 }
@@ -423,6 +435,7 @@ pub fn update(mut s: Model, move m: Msg, mut c: ui.Cmds<Msg>) needs { std.sys.Fs
         .Tab { choice } => {
             s.tab = choice
             s.doomed = ""
+            if choice == 1 { let _ = s.check_files() }
             if choice == 2 { s.reload_shelf() }
             if choice == 3 { s.reload_words() }
         }
@@ -450,7 +463,8 @@ pub fn update(mut s: Model, move m: Msg, mut c: ui.Cmds<Msg>) needs { std.sys.Fs
         }
         .ToggleAnalysis => s.analysis.paused = !s.analysis.paused
         .RetryAnalysis { media } => s.analysis.retry(media)
-        .AddFiles => s.wants.push(.PickFiles)
+        .AddFiles => s.wants.push(.PickFiles { media: 0 })
+        .Relink { media } => s.wants.push(.PickFiles { media })
         .Use { media } => s.act("Added a clip to the end", [.Place { media }])
         .UseGraphic { choice } => {
             if choice >= s.shelf.len() { return }
@@ -533,4 +547,56 @@ priv fn Model.under(s: Model) -> u64 {
         if t.clip_at(s.at) is .Some(ci) { return t.clips[ci].id }
     }
     0
+}
+
+/// Refresh the Footage list away from the draw path, including photos
+/// and previously analysed files that never pass through the job queue.
+pub fn Model.check_files(mut s: Model) -> bool needs { std.sys.Fs } {
+    let missing: Vec<u64> = []
+    for m in s.project.edit.media {
+        if !there(media_path(s.root, m)) { missing.push(m.id) }
+    }
+    if missing == s.missing { return false }
+    // A restored file can make a failed still or mix playable again.
+    s.version += 1
+    let previous = std.mem.replace<Vec<u64>>(mut s.missing, [])
+    for id in previous {
+        if !missing.contains(id) && s.project.edit.find_media(id) is .Some(i) {
+            let media = s.project.edit.media[i].clone()
+            s.refresh_file(media)
+        }
+    }
+    s.missing = move missing
+    true
+}
+
+priv fn Model.refresh_file(mut s: Model, m: Media) {
+    let _ = s.analysis.attempted.remove(m.id)
+    let _ = s.analysis.failures.remove(m.id)
+    if m.kind != .Audio && !s.refresh_posters.contains(m.id) { s.refresh_posters.push(m.id) }
+}
+
+test "relinking refreshes a missing photo and clears its old analysis failure" {
+    provide { std.sys.MemFs } {
+        try {
+            open_project("/v", .Youtube)?
+            let e = Edit.start(.Youtube)
+            e.media.push(Media { id: 5, name: "old.png", path: "old.png", kind: .Image })
+            e.next_id = 6
+            let s = Model.open("/v", Project { edit: e.clone() }, Talk {}, "/templates")
+            s.tab = 1
+            assert s.check_files() && s.missing == [5u64]
+            assert !s.check_files()
+            let _ = s.analysis.attempted.insert(5)
+            s.analysis.failures.insert(5, "old failure")
+            write_file("/v/new.png", "photo")?
+            e.media[0].path = "new.png"
+            s.take(Project { edit: e.clone(), revision: 1 })
+            assert s.missing.is_empty() && s.refresh_posters == [5u64]
+            assert !s.analysis.attempted.contains(5) && !s.analysis.failures.contains(5)
+            e.media[0].path = "old.png"
+            s.take(Project { edit: e.clone(), revision: 2 })
+            assert s.missing == [5u64]
+        } catch { Refused { why } => { assert why == "" } }
+    }
 }

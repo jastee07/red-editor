@@ -6,6 +6,7 @@ pub const HELP: str = """
     red FOLDER              open a video (makes the folder if it is new)
     red new FOLDER [FORMAT] make a project: youtube, vertical, square or portrait
     red add FOLDER FILE...  add footage, photos or music
+    red relink FOLDER ID FILE   reconnect a moved original to its clips
     red analyze FOLDER [ID] cache speech and video scene starts locally
     red edit FOLDER JSON    make changes, written as a list of actions
     red protect FOLDER FROM TO     protect a timeline range from agent edits
@@ -26,7 +27,7 @@ pub const HELP: str = """
 /// Runs one command and returns the exit status, or `None` when it is not one of these.
 pub fn run(args: Vec<str>) -> Option<u8> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     if args.is_empty() { return .None }
-    let known: Vec<str> = ["new", "add", "ingest", "analyze", "edit", "protect", "unprotect", "look", "thumbnails", "frame", "export", "package", "import-subtitles", "subtitles", "chapters", "mcp", "mix", "recover", "doctor", "help", "--help", "-h"]
+    let known: Vec<str> = ["new", "add", "ingest", "relink", "analyze", "edit", "protect", "unprotect", "look", "thumbnails", "frame", "export", "package", "import-subtitles", "subtitles", "chapters", "mcp", "mix", "recover", "doctor", "help", "--help", "-h"]
     if !known.contains(args[0]) { return .None }
     if args[0] == "doctor" { return .Some(doctor()) }
     if args[0] == "mcp" && args.len() > 1 && red.is_project(full_path(args[1])) { return .Some(red.mcp.serve(full_path(args[1]))) }
@@ -74,6 +75,17 @@ priv fn command(args: Vec<str>) needs { std.sys.Env, std.sys.Fs, std.sys.Process
     if verb == "recover" { say(red.recover(root)?); return }
     if !red.is_project(root) { fail red.Refused { why: "${root} is not a Red project. `red new` makes one." } }
     match verb {
+        "relink" => {
+            let id = try { std.num.parse_u64(need(args, 2, "which media ID")?)? } catch {
+                _ => fail red.Refused { why: "Choose a numeric media ID from red look." }
+            }
+            let path = full_path(need(args, 3, "where the original file is now")?)
+            let expected: Option<u64> = if args.len() > 4 {
+                try { .Some(std.num.parse_u64(args[4])?) } catch { _ => fail red.Refused { why: "Invalid project revision." } }
+            } else { .None }
+            red.relink(root, id, path, expected)?
+            say("Reconnected ${red.file_name(path)}. Check the picture and sound. Undo will restore the old link.")
+        }
         "analyze" => {
             let e = red.load(root)?.edit
             let found = false
