@@ -283,7 +283,10 @@ pub fn mix(root: str, e: Edit, loud: bool) -> str needs { std.sys.Fs, std.sys.Pr
 
 /// Auditioning another take should not evict the sound for the whole draft.
 pub fn mix_cached(root: str, e: Edit, loud: bool, source: bool) -> str needs { std.sys.Fs, std.sys.Process } fails { Refused } {
-    let key = name_of("${loud} ${std.json.encode<Edit>(sound_only(e))}")
+    let spans = duck_spans(root, e)
+    let heard = ""
+    for (a, b) in spans { heard.push("${a}-${b},") }
+    let key = name_of("${loud} ${std.json.encode<Edit>(sound_only(e))} ${heard}")
     let dir = cache_dir(root)
     let kind = if source { "mix-source-" } else if loud { "mix-final-" } else { "mix-draft-" }
     let path = std.path.join(dir, "${kind}${key}.wav")
@@ -316,7 +319,7 @@ pub fn mix_cached(root: str, e: Edit, loud: bool, source: bool) -> str needs { s
     let _ = run_tool(ffmpeg(root, [
         "-f", "s16le", "-ar", "48000", "-ac", "2", "-i", "voice-${key}.raw"
         "-f", "s16le", "-ar", "48000", "-ac", "2", "-i", "music-${key}.raw"
-        "-filter_complex", mix_filter(loud, e.duck_ms), "-map", "[a]", "-t", decimal(e.length().to_f64() / FPS.to_f64(), 6), "-ar", "48000", half.clone()
+        "-filter_complex", mix_filter(loud, e.duck_ms, spans), "-map", "[a]", "-t", decimal(e.length().to_f64() / FPS.to_f64(), 6), "-ar", "48000", half.clone()
     ]), 1_000_000)?
     try { std.sys.Fs.rename(std.path.join(dir, half), path)? } catch { err => fail trouble("Could not mix the sound", err) }
     path
@@ -346,7 +349,7 @@ pub fn sound_only(e: Edit) -> Edit {
         for c in mut own.clips {
             c = Clip {
                 id: 0, media: c.media, start: c.start, len: c.len, src_in: c.src_in, src_phase: c.src_phase, speed: c.speed, volume: if c.speed_keys.is_empty() { c.volume } else { 0 }
-                fade_in: c.fade_in, fade_out: c.fade_out
+                fade_in: c.fade_in, fade_out: c.fade_out, crossfade: c.crossfade
             }
         }
         out.tracks.push(move own)

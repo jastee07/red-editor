@@ -65,6 +65,65 @@ test "a graphic is drawn from its own files, in the part of it that is asked for
     assert red.picture(e, "/v", 170, 200, 640, 360).texts == j.texts
 }
 
+test "a crossfade overlaps neighbouring clips with equal-power fades and keeps the length" {
+    let e = red.action_tests.sample()
+    red.action_tests.done(mut e, [
+        .Place { media: 10, from: .Some(1.0), to: .Some(3.0) }
+        .Place { media: 10, from: .Some(5.0), to: .Some(7.0) }
+        .Set { clip: 20, style: red.Style { crossfade: .Some(0.4) } }
+    ])
+    assert e.tracks[0].clips[0].crossfade == 12
+    assert e.length() == 120
+    let audio = red.sound(e, "/v", 0, e.length()).filter
+    assert audio.contains("curve=qsin")
+    assert audio.split("afade").len() >= 5
+    red.action_tests.done(mut e, [.Set { clip: 20, style: red.Style { crossfade: .Some(0.0) } }])
+    assert e.tracks[0].clips[0].crossfade == 0
+    assert !red.sound(e, "/v", 0, e.length()).filter.contains("curve=qsin")
+}
+
+test "a crossfade never reads past the file, and a split that plays on stays joined" {
+    let e = red.action_tests.sample()
+    red.action_tests.done(mut e, [
+        .Place { media: 11, from: .Some(0.0), to: .Some(2.0) }
+        .Place { media: 11, from: .Some(0.0), to: .Some(2.0) }
+        .Set { clip: 20, style: red.Style { crossfade: .Some(1.0) } }
+    ])
+    // The second clip starts at the beginning of the file, so it has no earlier handle.
+    let audio = red.sound(e, "/v", 0, e.length()).filter
+    assert audio.contains("curve=qsin")
+    let tight = red.action_tests.sample()
+    red.action_tests.done(mut tight, [
+        .Place { media: 11, from: .Some(28.0), to: .Some(30.0) }
+        .Place { media: 11, from: .Some(0.0), to: .Some(2.0) }
+        .Set { clip: 20, style: red.Style { crossfade: .Some(1.0) } }
+    ])
+    assert !red.sound(tight, "/v", 0, tight.length()).filter.contains("curve=qsin")
+    let split = red.action_tests.sample()
+    red.action_tests.done(mut split, [.Place { media: 10, to: .Some(4.0) }, .Split { clip: 20, at: 2.0 }])
+    assert split.tracks[0].clips[0].crossfade == 0
+    assert red.sound(split, "/v", 0, 120).filter.split("afade").len() == 3
+}
+
+test "sound windows never split through a crossfade" {
+    let e = red.action_tests.sample()
+    red.action_tests.done(mut e, [
+        .Place { media: 10, from: .Some(1.0), to: .Some(31.0) }
+        .Place { media: 10, from: .Some(40.0), to: .Some(50.0) }
+        .Set { clip: 20, style: red.Style { crossfade: .Some(0.5) } }
+    ])
+    let join = e.tracks[0].clips[0].end()
+    let windows = red.sound_windows(e)
+    assert windows[0].1 > join && windows[0].1 < join + 30
+    let at: i64 = 0
+    for (from, to) in windows {
+        assert from == at && to > from
+        assert to == e.length() || to <= join - 15 || to >= join
+        at = to
+    }
+    assert at == e.length()
+}
+
 test "a half-frame source offset skips another 800 samples without adding a fade" {
     let e = red.action_tests.sample()
     red.action_tests.done(mut e, [

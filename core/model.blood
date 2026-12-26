@@ -87,6 +87,8 @@ pub struct Clip {
     pub volume: i64 = 100
     pub fade_in: i64 = 0
     pub fade_out: i64 = 0
+    /// Audio overlap with the next clip on this track, in frames. 0 keeps the short edge fade.
+    pub crossfade: i64 = 0
     pub fit: Fit = .Cover
     /// Centre of the picture or words, in percent of the frame.
     pub x: i64 = 50
