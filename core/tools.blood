@@ -51,7 +51,7 @@ pub const GUIDE: str = """
     Times are seconds. x, y, focus_x and focus_y are percent of the frame from the top left. Pictures on later tracks cover earlier ones.
     """
 
-const STYLE_SCHEMA: str = r#"{"type":"object","additionalProperties":false,"description":"Leave out what should not change.","properties":{"volume":{"type":"integer","minimum":0,"maximum":400,"description":"Percent"},"speed":{"type":"integer","minimum":25,"maximum":400,"description":"Percent. The same part of the file plays, so the clip gets shorter or longer."},"fade_in":{"type":"number","description":"Seconds, picture and sound"},"fade_out":{"type":"number"},"fit":{"enum":["cover","contain","blur"],"description":"How a picture of another shape fills the frame: cropped, with bars, or with a blurred copy behind"},"x":{"type":"integer","description":"Centre, percent of the width"},"y":{"type":"integer","description":"Centre, percent of the height"},"scale":{"type":"integer","minimum":5,"maximum":400,"description":"Pictures: percent of the frame, over 100 zooms in, about 30 makes picture-in-picture. Words: percent of the normal size."},"focus_x":{"type":"integer","minimum":0,"maximum":100,"description":"Which part stays when cropped"},"focus_y":{"type":"integer","minimum":0,"maximum":100},"brightness":{"type":"integer","minimum":0,"maximum":200,"description":"100 is as shot"},"contrast":{"type":"integer","minimum":0,"maximum":200},"saturation":{"type":"integer","minimum":0,"maximum":300}}}"#
+const STYLE_SCHEMA: str = r#"{"type":"object","additionalProperties":false,"description":"Leave out what should not change.","properties":{"volume":{"type":"integer","minimum":0,"maximum":400,"description":"Percent"},"speed_keys":{"type":"array","description":"Video only. Silent, excluded from transcript. Use from for the first source frame and omit to and speed. Start at output frame 0. Last frame sets duration at 30 fps. Rates interpolate linearly unless hold. Zero freezes, negatives reverse. [] clears the curve.","items":{"type":"object","additionalProperties":false,"required":["frame","speed"],"properties":{"frame":{"type":"integer","minimum":0,"maximum":30000000},"speed":{"type":"integer","minimum":-400,"maximum":400},"hold":{"type":"boolean"}}}},"speed":{"type":"integer","minimum":25,"maximum":400,"description":"Percent. The same part of the file plays, so the clip gets shorter or longer."},"fade_in":{"type":"number","description":"Seconds, picture and sound"},"fade_out":{"type":"number"},"fit":{"enum":["cover","contain","blur"],"description":"How a picture of another shape fills the frame: cropped, with bars, or with a blurred copy behind"},"x":{"type":"integer","description":"Centre, percent of the width"},"y":{"type":"integer","description":"Centre, percent of the height"},"scale":{"type":"integer","minimum":5,"maximum":400,"description":"Pictures: percent of the frame, over 100 zooms in, about 30 makes picture-in-picture. Words: percent of the normal size."},"focus_x":{"type":"integer","minimum":0,"maximum":100,"description":"Which part stays when cropped"},"focus_y":{"type":"integer","minimum":0,"maximum":100},"brightness":{"type":"integer","minimum":0,"maximum":200,"description":"100 is as shot"},"contrast":{"type":"integer","minimum":0,"maximum":200},"saturation":{"type":"integer","minimum":0,"maximum":300}}}"#
 
 /// What a graphic is made of, for whoever writes one.
 const DESIGN_SCHEMA: str = r##"{"type":"object","additionalProperties":false,"required":["name","layers"],"description":"Lengths and places are in hundredths of the frame's short side: 16:9 is about 178 wide and 100 tall, 9:16 is 100 by 178. 0,0 is the clip's x and y; x grows right, y grows down. It is made smaller or moved if it would leave the frame.","properties":{
@@ -389,7 +389,7 @@ pub fn transcripts(root: str, e: Edit) -> Map<u64, Transcript>
     for t in e.tracks {
         if t.muted || t.music || t.kind == .Text { continue }
         for c in t.clips {
-            if out.contains(c.media) || c.volume == 0 { continue }
+            if out.contains(c.media) || !c.speed_keys.is_empty() || c.volume == 0 { continue }
             let m = media_named(e, c.media)?
             if m.sound { out.insert(c.media, transcribe(root, m)?) }
         }
@@ -404,7 +404,7 @@ priv fn tighten(root: str, a: TightenArgs) -> Reply needs { std.sys.Fs, std.sys.
     let quiet = Map.new<u64, Vec<(i64, i64)>>()
     if e.tracks.find_index({ t => t.kind == .Video }) is .Some(ti) {
         for c in e.tracks[ti].clips {
-            if quiet.contains(c.media) { continue }
+            if !c.speed_keys.is_empty() || quiet.contains(c.media) { continue }
             let m = media_named(e, c.media)?
             if m.sound { quiet.insert(c.media, silences(root, m, a.quieter_than, std.f64.max(a.shortest_pause, 0.15))?) }
         }
@@ -473,7 +473,9 @@ priv fn clip_line(e: Edit, c: Clip) -> str {
         out.push(" ${look} \"${c.text.replace("\n", " / ")}\"")
     } else if e.find_media(c.media) is .Some(mi) {
         out.push(" ${e.media[mi].name}")
-        if e.media[mi].kind != .Image {
+        if !c.speed_keys.is_empty() {
+            out.push(" source origin ${decimal(seconds(c.src_in), 3)}, speed_keys ${std.json.encode<Vec<SpeedKey>>(c.speed_keys)}, offset ${c.speed_offset} frames (silent, no transcript)")
+        } else if e.media[mi].kind != .Image {
             out.push(" from ${decimal(seconds(c.src_in), 2)} to ${decimal(seconds(c.src_in + c.source_len(c.len)), 2)}")
         }
     }

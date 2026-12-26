@@ -248,7 +248,7 @@ priv fn graphic_findings(e: Edit, mut issues: Vec<Finding>) {
 }
 
 /// Whether the sound of `c` is in the video.
-priv fn is_heard(t: Track, c: Clip, m: Media) -> bool { !t.muted && t.kind != .Text && c.volume > 0 && m.sound }
+priv fn is_heard(t: Track, c: Clip, m: Media) -> bool { !t.muted && t.kind != .Text && c.speed_keys.is_empty() && c.volume > 0 && m.sound }
 
 /// Clips that are seen or heard and have no file behind them. One that is neither, or music that
 /// starts after the video ends, is never read.

@@ -130,14 +130,14 @@ priv fn same_moment(e: Edit, a: Piece, b: Piece) -> bool {
     for t in e.tracks {
         if t.muted || t.music || t.kind == .Text { continue }
         for c in t.clips {
-            if c.volume == 0 || a.from < c.start || a.from >= c.end() { continue }
+            if !c.speed_keys.is_empty() || c.volume == 0 || a.from < c.start || a.from >= c.end() { continue }
             places.push((c.media, c.src_in + c.source_len(a.from - c.start), c.src_in + c.source_len(a.to - c.start)))
         }
     }
     for t in e.tracks {
         if t.muted || t.music || t.kind == .Text { continue }
         for c in t.clips {
-            if c.volume == 0 || b.from < c.start || b.from >= c.end() { continue }
+            if !c.speed_keys.is_empty() || c.volume == 0 || b.from < c.start || b.from >= c.end() { continue }
             let from = c.src_in + c.source_len(b.from - c.start)
             let to = c.src_in + c.source_len(b.to - c.start)
             for (media, x, y) in places.view_of() {

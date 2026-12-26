@@ -1,0 +1,60 @@
+namespace red.retime_tests
+
+priv fn curve() -> red.Style {
+    red.Style { speed_keys: .Some([
+        red.SpeedKey { frame: 0, speed: 200 }
+        red.SpeedKey { frame: 12, speed: 0, hold: true }
+        red.SpeedKey { frame: 18, speed: -100 }
+        red.SpeedKey { frame: 30, speed: -100 }
+    ]) }
+}
+
+test "speed curves preserve absolute source time through trims and splits" {
+    let e = red.action_tests.sample()
+    red.action_tests.done(mut e, [.Place { media: 10, style: curve() }])
+    let original = e.tracks[0].clips[0].clone()
+    assert original.len == 30 && original.source_frame(5) == 7
+    assert original.source_frame(12) == 12 && original.source_frame(17) == 12
+    assert original.source_frame(29) == 1
+    assert original.visit(12, 15) == .Some(15)
+    assert original.visit(7, 22) == .Some(23)
+    assert original.visit(7, 4) == .Some(5)
+    assert original.visit(99, 0) == .None
+    red.action_tests.done(mut e, [
+        .Split { clip: 20, at: 0.3 }
+        .Trim { clip: 21, start: .Some(0.5) }
+        .Trim { clip: 21, start: .Some(0.3) }
+    ])
+    for c in e.tracks[0].clips {
+        for f in 0..c.len { assert c.source_frame(f) == original.source_frame(c.start + f) }
+    }
+    assert red.sound(e, "/v", 0, 30).count == 0
+    let words = Map.new<u64, red.Transcript>()
+    words.insert(10, red.Transcript { words: [red.Word { text: "Hi", from: 0.0, to: 0.2 }] })
+    assert red.spoken(e, words).is_empty()
+    red.action_tests.done(mut e, [.Set { clip: 20, style: red.Style { speed_keys: .Some([]) } }])
+    assert red.spoken(e, words).len() == 1 && red.sound(e, "/v", 0, 30).count == 1
+}
+
+test "invalid keys and a turn outside the footage leave the edit untouched" {
+    let e = red.action_tests.sample()
+    let before = e.clone()
+    for (a, b, end) in [(100i64, 100i64, 0i64), (401, 0, 10), (-200, 200, 20)] {
+        let style = red.Style { speed_keys: .Some([red.SpeedKey { frame: 0, speed: a }, red.SpeedKey { frame: end, speed: b }]) }
+        assert (try e.apply(.Place { media: 10, style })) is .Err(_)
+        assert e == before
+    }
+    assert (try e.apply(.Place { media: 13, style: curve() })) is .Err(_)
+    assert e == before
+}
+
+test "a long freeze needs one picture and reverse playback has bounded windows" {
+    let e = red.action_tests.sample()
+    let hold = red.Style { speed_keys: .Some([red.SpeedKey { frame: 0, speed: 0 }, red.SpeedKey { frame: 900, speed: 0 }]) }
+    red.action_tests.done(mut e, [.Place { media: 10, from: .Some(2.0), style: hold }])
+    assert e.picture_end(0, 300) == 300 && e.tracks[0].clips[0].visit(60, 700) == .Some(700)
+    let reverse = red.Style { speed_keys: .Some([red.SpeedKey { frame: 0, speed: -200 }, red.SpeedKey { frame: 30, speed: -200 }]) }
+    red.action_tests.done(mut e, [.Set { clip: 20, style: reverse }])
+    assert e.picture_end(0, 300) == 16 && e.picture_end(16, 300) == 30
+    assert e.tracks[0].clips[0].source_frame(29) == 2
+}

@@ -259,7 +259,7 @@ priv fn held_clips(e: Edit) -> Vec<Held> {
 priv fn spell(s: Held) -> Spell {
     let c = s.clip
     let out = Spell { track: .Some(s.track), from: exact_seconds(c.start), to: exact_seconds(c.end()) }
-    if !s.still {
+    if !s.still && c.speed_keys.is_empty() {
         out.source_from = .Some(exact_seconds(c.src_in))
         out.source_to = .Some(exact_seconds(c.src_in + c.source_len(c.len)))
     }
@@ -330,7 +330,7 @@ priv fn same_sort(a: Clip, b: Clip) -> bool {
 
 /// Whether `part` shows nothing of its file that `whole` does not.
 priv fn part_of(part: Clip, whole: Clip) -> bool {
-    part.media == whole.media && part.src_in >= whole.src_in && source_end(part) <= source_end(whole)
+    part.speed_keys.is_empty() && whole.speed_keys.is_empty() && part.media == whole.media && part.src_in >= whole.src_in && source_end(part) <= source_end(whole)
 }
 
 priv fn source_end(c: Clip) -> i64 { c.src_in + c.source_len(c.len) }

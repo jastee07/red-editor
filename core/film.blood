@@ -339,7 +339,7 @@ pub fn sound_only(e: Edit) -> Edit {
         }
         for c in mut own.clips {
             c = Clip {
-                id: 0, media: c.media, start: c.start, len: c.len, src_in: c.src_in, speed: c.speed, volume: c.volume
+                id: 0, media: c.media, start: c.start, len: c.len, src_in: c.src_in, src_phase: c.src_phase, speed: c.speed, volume: if c.speed_keys.is_empty() { c.volume } else { 0 }
                 fade_in: c.fade_in, fade_out: c.fade_out
             }
         }
@@ -368,7 +368,7 @@ pub fn export_video(root: str, e: Edit, out: str, told: |i64| -> ()) needs { std
     told(0)
     let from: i64 = 0
     while from < total {
-        let to = std.num.min<i64>(from + PIECE, total)
+        let to = e.picture_end(from, from + PIECE)
         let name = "piece-${key}-${from}.mp4"
         pieces.push(name.clone())
         let j = picture(e, root, from, to, w, h)

@@ -1,0 +1,130 @@
+/// Speed curves are in output frames. The last key marks the exclusive end.
+/// A hold keeps the outgoing rate constant. Otherwise the rate changes linearly.
+namespace red
+
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(deny_unknown_fields)
+pub struct SpeedKey {
+    pub frame: i64
+    pub speed: i64
+    pub hold: bool = false
+}
+
+/// Integrate the rate, not the rounded frame positions. Full segments are exact
+/// in 1/200 frame ticks. Only the last, partial segment can have a remainder.
+pub fn Clip.source_frame(c: Clip, offset: i64) -> i64 {
+    if c.speed_keys.is_empty() { return c.src_in + c.source_len(offset) }
+    let at = c.speed_offset + offset
+    let ticks = c.src_in * 200 + c.src_phase * 2
+    for i in 1..c.speed_keys.len() {
+        let a = c.speed_keys[i - 1]
+        let b = c.speed_keys[i]
+        let width = b.frame - a.frame
+        let n = std.num.min<i64>(at, b.frame) - a.frame
+        if n <= 0 || width <= 0 { break }
+        ticks += distance(a, b, n)
+        if at <= b.frame { break }
+    }
+    if ticks < 0 { -1 } else { ticks / 200 }
+}
+
+priv fn distance(a: SpeedKey, b: SpeedKey, n: i64) -> i64 {
+    let ticks = 2 * a.speed * n
+    if a.hold { return ticks }
+    let width = b.frame - a.frame
+    let extra = (b.speed - a.speed) * n * n
+    ticks += extra / width
+    if extra % width < 0 { ticks -= 1 }
+    ticks
+}
+
+priv fn turning(a: SpeedKey, b: SpeedKey) -> i64 {
+    if a.hold || a.speed * b.speed >= 0 { return a.frame }
+    a.frame + (b.frame - a.frame) * a.speed / (a.speed - b.speed)
+}
+
+/// Check both ends of each segment and the two frames around any turning
+/// point. A curve can leave the footage and come back between valid keys.
+pub fn Clip.check_curve(c: Clip, m: Media) fails { Refused } {
+    let keys = c.speed_keys
+    if m.kind != .Video || c.speed != 100 { fail Refused { why: "Speed keys need video without a separate constant speed." } }
+    if keys.len() < 2 || keys[0].frame != 0 { fail Refused { why: "Give at least two speed keys, starting at frame 0." } }
+    let prev = -1i64
+    for k in keys {
+        if k.frame <= prev || k.frame > 30_000_000 || k.speed < -400 || k.speed > 400 {
+            fail Refused { why: "Speed key frames must increase up to 30000000 and speeds must be between -400 and 400 percent." }
+        }
+        prev = k.frame
+    }
+    if c.speed_offset < 0 || c.speed_offset > prev || c.len > prev - c.speed_offset {
+        fail Refused { why: "That trim extends past the speed keys. Extend the curve first." }
+    }
+    if c.src_in < 0 || c.src_in >= m.frames { fail Refused { why: "Start the speed curve inside the video." } }
+    let ticks = c.src_in * 200 + c.src_phase * 2
+    for i in 1..keys.len() {
+        let a = keys[i - 1]
+        let b = keys[i]
+        let turn = turning(a, b)
+        for f in [a.frame, b.frame - 1, turn, std.num.min<i64>(turn + 1, b.frame - 1)] {
+            let src = ticks + distance(a, b, f - a.frame)
+            if src < 0 || src / 200 >= m.frames {
+                fail Refused { why: "Speed curve for clip ${c.id} leaves the footage at frame ${f}. Change its source start or speed keys." }
+            }
+        }
+        ticks += distance(a, b, b.frame - a.frame)
+    }
+}
+
+/// Find the nearest visit to a pinned source frame. Each side of a turn is
+/// monotone, so even an hour-long hold needs only a pair of binary searches.
+pub fn Clip.visit(c: Clip, src: i64, at: i64) -> Option<i64> {
+    let best: Option<i64> = .None
+    let ticks = c.src_in * 200 + c.src_phase * 2
+    let base = c.start - c.speed_offset
+    for i in 1..c.speed_keys.len() {
+        let a = c.speed_keys[i - 1]
+        let b = c.speed_keys[i]
+        let pivot = turning(a, b) + 1
+        for (first, end) in [(a.frame, pivot), (pivot, b.frame)] {
+            let lo = std.num.max<i64>(first, c.speed_offset)
+            let hi = std.num.min<i64>(end, c.speed_offset + c.len)
+            if lo >= hi { continue }
+            let down = distance(a, b, hi - 1 - a.frame) < distance(a, b, lo - a.frame)
+            let near = std.num.clamp<i64>(at - base, lo, hi - 1)
+            while lo < hi {
+                let mid = lo + (hi - lo) / 2
+                let frame = (ticks + distance(a, b, mid - a.frame)) / 200
+                if frame == src {
+                    let here = base + mid
+                    if best is .None || (here - at).abs() < ((best ?? here) - at).abs() { best = .Some(here) }
+                    if mid == near { break }
+                    if mid < near { lo = mid + 1 } else { hi = mid }
+                } else if (frame < src) != down { lo = mid + 1 } else { hi = mid }
+            }
+        }
+        ticks += distance(a, b, b.frame - a.frame)
+    }
+    best
+}
+
+/// Limit how many decoded frames shuffleframes holds at once. Ordinary footage
+/// retains the usual playback and export window.
+pub fn Edit.picture_end(e: Edit, from: i64, limit: i64) -> i64 {
+    let end = std.num.min<i64>(limit, e.length())
+    for t in e.tracks {
+        if t.hidden || t.kind != .Video { continue }
+        for c in t.clips {
+            if c.speed_keys.is_empty() || c.end() <= from || c.start >= end { continue }
+            let start = std.num.max<i64>(from, c.start)
+            let lo = c.source_frame(start - c.start)
+            let hi = lo
+            for f in start..std.num.min<i64>(end, c.end()) {
+                let src = c.source_frame(f - c.start)
+                lo = std.num.min<i64>(lo, src)
+                hi = std.num.max<i64>(hi, src)
+                if hi - lo >= 32 || (hi > lo && f - start >= 32) { end = f; break }
+            }
+        }
+    }
+    end
+}

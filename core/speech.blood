@@ -135,7 +135,7 @@ pub fn spoken(e: Edit, t: Map<u64, Transcript>) -> Vec<Spoken> {
     for track in e.tracks {
         if track.muted || track.music || track.kind == .Text { continue }
         for c in track.clips {
-            if c.volume == 0 { continue }
+            if !c.speed_keys.is_empty() || c.volume == 0 { continue }
             let .Some(heard) = t.get_view(c.media) else { continue }
             let last = c.src_in + c.source_len(c.len)
             for w in heard.words {
@@ -237,6 +237,7 @@ pub fn Edit.tighten(mut e: Edit, quiet: Map<u64, Vec<(i64, i64)>>, keep: i64) ->
     let holes: Vec<(i64, i64)> = []
     let .Some(ti) = e.tracks.find_index({ t => t.kind == .Video }) else { return (0, 0) }
     for c in e.tracks[ti].clips {
+        if !c.speed_keys.is_empty() { continue }
         let .Some(found) = quiet.get_view(c.media) else { continue }
         for (a, b) in found.view_of() {
             // Quiet that reaches the edge of the clip needs no room on that side.

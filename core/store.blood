@@ -444,7 +444,7 @@ priv fn picture_at(e: Edit, at: i64) -> Option<(u64, i64)> {
         if t.kind != .Video || t.hidden { continue }
         if t.clip_at(at) is .Some(ci) {
             let c = t.clips[ci]
-            return .Some((c.media, c.src_in + c.source_len(at - c.start)))
+            return .Some((c.media, c.source_frame(at - c.start)))
         }
     }
     .None
@@ -459,6 +459,13 @@ pub fn Note.now(n: Note, e: Edit) -> Option<i64> {
         if t.kind != .Video { continue }
         for c in t.clips {
             if c.media != n.media { continue }
+            if !c.speed_keys.is_empty() {
+                if c.visit(n.src, at) is .Some(here) {
+                    if best is .Some(b) && (b - at).abs() <= (here - at).abs() { continue }
+                    best = .Some(here)
+                }
+                continue
+            }
             // A still picture has no moments of its own.
             let gone = n.src - c.src_in
             if gone < 0 || gone >= std.num.max<i64>(c.source_len(c.len), 1) { continue }
