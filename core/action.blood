@@ -77,6 +77,7 @@ pub struct Style {
     pub speed_keys: Option<Vec<SpeedKey>> = .None
     pub fade_in: Option<f64> = .None
     pub fade_out: Option<f64> = .None
+    pub crossfade: Option<f64> = .None
     pub fit: Option<Fit> = .None
     pub x: Option<i64> = .None
     pub y: Option<i64> = .None
@@ -343,6 +344,7 @@ priv fn restyle(mut c: Clip, s: Style) fails { Refused } {
     }
     if s.fade_in is .Some(v) { c.fade_in = in_range("fade_in", frames(v), 0, 300)? }
     if s.fade_out is .Some(v) { c.fade_out = in_range("fade_out", frames(v), 0, 300)? }
+    if s.crossfade is .Some(v) { c.crossfade = in_range("crossfade", frames(v), 0, 300)? }
     if s.fit is .Some(v) { c.fit = v }
     if s.x is .Some(v) { c.x = in_range("x", v, -100, 200)? }
     if s.y is .Some(v) { c.y = in_range("y", v, -100, 200)? }
@@ -409,6 +411,7 @@ priv fn split_at(mut t: Track, ci: u64, at: i64, new: u64) {
     right.fade_in = 0
     t.clips[ci].len = left_len
     t.clips[ci].fade_out = 0
+    t.clips[ci].crossfade = 0
     let _ = try t.clips.insert(ci + 1, move right)
 }
 
@@ -531,6 +534,7 @@ pub fn Edit.fault(e: Edit) -> Option<str> {
             if c.start < last { return .Some("clip ${c.id} overlaps the one before it") }
             if c.src_phase < 0 || c.src_phase >= 100 { return .Some("clip ${c.id} has invalid source phase") }
             if c.speed < 25 || c.speed > 400 { return .Some("clip ${c.id} has speed ${c.speed}") }
+            if c.crossfade < 0 || c.crossfade > 300 { return .Some("clip ${c.id} has invalid crossfade") }
             if (try check_clip(e, c)) is .Err(bad) { return .Some(bad.why) }
             if c.graphic is .Some(_) && c.media != 0 { return .Some("clip ${c.id} is both a file and a graphic") }
             if (t.kind == .Text) != (c.media == 0) { return .Some("clip ${c.id} is on the wrong kind of track") }

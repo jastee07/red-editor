@@ -237,7 +237,7 @@ pub fn mark_of(text: str) -> u64 {
 }
 
 /// Where long sound jobs can be split: about every 30 seconds, never inside a clip whose speed is
-/// changed, because stretching it in two halves would click.
+/// changed, because stretching it in two halves would click, and never through a crossfade.
 pub fn sound_windows(e: Edit) -> Vec<(i64, i64)> {
     let total = e.length()
     let out: Vec<(i64, i64)> = []
@@ -248,8 +248,15 @@ pub fn sound_windows(e: Edit) -> Vec<(i64, i64)> {
         while moved && to < total {
             moved = false
             for t in e.tracks {
-                for c in t.clips {
+                for ci in 0..t.clips.len() {
+                    let c = t.clips[ci]
                     if c.speed != 100 && c.start < to && to < c.end() { to = c.end(); moved = true }
+                    if ci + 1 >= t.clips.len() { continue }
+                    let (pre, post) = join_crossfade(e, t, ci)
+                    if pre + post == 0 { continue }
+                    let a = c.end() - pre
+                    let b = c.end() + post
+                    if a < to && to < b { to = b; moved = true }
                 }
             }
         }
@@ -258,6 +265,73 @@ pub fn sound_windows(e: Edit) -> Vec<(i64, i64)> {
         from = to
     }
     out
+}
+
+/// Timeline frames of spare source before the clip starts.
+priv fn handle_before(c: Clip) -> i64 {
+    if c.speed < 1 { return 0 }
+    (c.src_in * 100 + c.src_phase) / c.speed
+}
+
+/// Timeline frames of spare source after the clip ends.
+priv fn handle_after(e: Edit, c: Clip) -> i64 {
+    let .Some(mi) = e.find_media(c.media) else { return 0 }
+    let m = e.media[mi]
+    if m.kind == .Image || c.speed < 1 { return 0 }
+    let end = c.src_in * 100 + c.src_phase + c.len * c.speed
+    let have = m.frames * 100
+    if end >= have { 0 } else { (have - end) / c.speed }
+}
+
+/// Source frame and leftover hundredths at timeline offset `rel` from the clip start.
+priv fn source_at(c: Clip, rel: i64) -> (i64, i64) {
+    let ticks = c.src_in * 100 + c.src_phase + rel * c.speed
+    let src = ticks / 100
+    let phase = ticks - src * 100
+    (src, phase)
+}
+
+/// Overlap before and after the join from clip `ci` into the next, clamped to handles and lengths.
+priv fn join_crossfade(e: Edit, t: Track, ci: u64) -> (i64, i64) {
+    if ci + 1 >= t.clips.len() { return (0, 0) }
+    let a = t.clips[ci]
+    let b = t.clips[ci + 1]
+    if plays_on(a, b) || a.end() != b.start { return (0, 0) }
+    if !a.speed_keys.is_empty() || !b.speed_keys.is_empty() { return (0, 0) }
+    let want = std.num.max<i64>(a.crossfade, b.crossfade)
+    if want <= 0 { return (0, 0) }
+    let avail_in = std.num.min<i64>(handle_before(b), std.num.min<i64>(a.len, b.len))
+    let avail_out = std.num.min<i64>(handle_after(e, a), std.num.min<i64>(a.len, b.len))
+    let total = std.num.min<i64>(want, std.num.min<i64>(avail_in + avail_out, std.num.min<i64>(a.len, b.len)))
+    if total <= 0 { return (0, 0) }
+    let inn = std.num.min<i64>(total / 2, avail_in)
+    let out = std.num.min<i64>(total - inn, avail_out)
+    (std.num.min<i64>(total - out, avail_in), out)
+}
+
+/// Pre-roll, post-roll, and the full fade lengths on each side of clip `ci`.
+priv fn clip_crossfade(e: Edit, t: Track, ci: u64) -> (i64, i64, i64, i64) {
+    let c = t.clips[ci]
+    let pre = 0
+    let post = 0
+    let in_len = 0
+    let out_len = 0
+    if ci > 0 {
+        let (inn, out) = join_crossfade(e, t, ci - 1)
+        pre = inn
+        in_len = inn + out
+    }
+    if ci + 1 < t.clips.len() {
+        let (inn, out) = join_crossfade(e, t, ci)
+        post = out
+        out_len = inn + out
+    }
+    if pre + post > c.len {
+        let extra = pre + post - c.len
+        if post >= extra { post -= extra; out_len = std.num.max<i64>(out_len - extra, 0) }
+        else { pre = std.num.max<i64>(c.len - post, 0); in_len = std.num.max<i64>(in_len - extra, 0) }
+    }
+    (pre, post, in_len, out_len)
 }
 
 /// The sound for frames `from..to` as two stereo 48 kHz streams: `[voice]` and `[music]`.
@@ -272,22 +346,28 @@ pub fn sound(e: Edit, root: str, from: i64, to: i64) -> Job {
             let c = t.clips[ci]
             // Music ends with the video, fading out instead of stopping dead.
             let end = std.num.min<i64>(c.end(), total)
-            if end <= from || c.start >= to || !c.speed_keys.is_empty() || c.volume == 0 { continue }
+            let (pre, post, in_len, out_len) = clip_crossfade(e, t, ci)
+            let audio_start = c.start - pre
+            let audio_end = std.num.min<i64>(end + post, total)
+            if audio_end <= from || audio_start >= to || !c.speed_keys.is_empty() || c.volume == 0 { continue }
             let .Some(mi) = e.find_media(c.media) else { continue }
             let m = e.media[mi]
             if !m.sound { continue }
-            let first = std.num.max<i64>(from - c.start, 0)
-            let count = std.num.min<i64>(to, end) - c.start - first
-            let src = c.src_in + c.source_len(first)
+            let hear_from = std.num.max<i64>(from, audio_start)
+            let hear_to = std.num.min<i64>(to, audio_end)
+            let count = hear_to - hear_from
+            if count <= 0 { continue }
+            let (src, phase) = source_at(c, hear_from - c.start)
+            if src < 0 { continue }
             // Start reading a little early: the first moment after a jump into a file can be damaged.
             let lead = std.num.min<i64>(src, 6)
             let i = j.input([
                 "-ss", at_seconds(src - lead)
-                "-t", at_seconds(c.source_len(count) + lead + 3)
+                "-t", at_seconds((phase + count * c.speed) / 100 + lead + 3)
                 "-i", media_path(root, m)
             ])
             let f = "[${i}:a:0]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,asetpts=PTS-STARTPTS"
-            let skip = lead * SAMPLES + c.phase_at(first) * SAMPLES / 100
+            let skip = lead * SAMPLES + phase * SAMPLES / 100
             if skip > 0 { f.push(",atrim=start_sample=${skip},asetpts=PTS-STARTPTS") }
             if c.speed < 50 { f.push(",atempo=0.5,atempo=${decimal(c.speed.to_f64() / 50.0, 3)}") }
             else if c.speed != 100 { f.push(",atempo=${decimal(c.speed.to_f64() / 100.0, 3)}") }
@@ -297,16 +377,26 @@ pub fn sound(e: Edit, root: str, from: i64, to: i64) -> Job {
             let joined_in = ci > 0 && plays_on(t.clips[ci - 1], c)
             let joined_out = ci + 1 < t.clips.len() && plays_on(c, t.clips[ci + 1])
             let soft: i64 = 480
-            let fade_in = if c.fade_in > 0 { c.fade_in * SAMPLES } else if joined_in { 0 } else { soft }
-            let tail = if t.music && c.end() > total { 45 } else { 0 }
-            let out = std.num.max<i64>(c.fade_out, tail)
-            let fade_out = if out > 0 { out * SAMPLES } else if joined_out { 0 } else { soft }
+            // Fades run in the clip's own time, including any crossfade handles.
+            let first = hear_from - (c.start - pre)
             f.push(",asetpts=PTS+${first * SAMPLES}")
-            if fade_in > 0 { f.push(",afade=t=in:ss=0:ns=${fade_in}") }
-            if fade_out > 0 {
-                f.push(",afade=t=out:ss=${std.num.max<i64>((end - c.start) * SAMPLES - fade_out, 0)}:ns=${fade_out}")
+            if in_len > 0 { f.push(",afade=t=in:ss=0:ns=${in_len * SAMPLES}:curve=qsin") }
+            else {
+                let fade_in = if c.fade_in > 0 { c.fade_in * SAMPLES } else if joined_in || pre > 0 { 0 } else { soft }
+                if fade_in > 0 { f.push(",afade=t=in:ss=${pre * SAMPLES}:ns=${fade_in}") }
             }
-            f.push(",asetpts=PTS-STARTPTS,adelay=delays=${std.num.max<i64>(c.start - from, 0) * SAMPLES}S:all=1[a${i}]")
+            let tail = if t.music && c.end() > total { 45 } else { 0 }
+            let held = pre + (end - c.start) + post
+            if out_len > 0 {
+                f.push(",afade=t=out:ss=${std.num.max<i64>((held - out_len) * SAMPLES, 0)}:ns=${out_len * SAMPLES}:curve=qsin")
+            } else {
+                let out = std.num.max<i64>(c.fade_out, tail)
+                let fade_out = if out > 0 { out * SAMPLES } else if joined_out || post > 0 { 0 } else { soft }
+                if fade_out > 0 {
+                    f.push(",afade=t=out:ss=${std.num.max<i64>((pre + end - c.start) * SAMPLES - fade_out, 0)}:ns=${fade_out}")
+                }
+            }
+            f.push(",asetpts=PTS-STARTPTS,adelay=delays=${std.num.max<i64>(hear_from - from, 0) * SAMPLES}S:all=1[a${i}]")
             if !j.filter.is_empty() { j.filter.push(";") }
             j.filter.push(f)
             if t.music { music.push("[a${i}]") } else { voice.push("[a${i}]") }
@@ -333,14 +423,25 @@ priv fn join_sound(parts: Vec<str>, name: str, frames: i64) -> str {
 }
 
 /// Speech over music: the music dips while someone talks. Input 0 is the voice, input 1 the music.
-pub fn mix_filter(loud: bool, duck_ms: i64) -> str {
+/// The audible voice is left as it is. The detector hears only the speech band, and only the
+/// spoken stretches when `speech` is given. `duck_ms` still moves just that detector earlier.
+pub fn mix_filter(loud: bool, duck_ms: i64, speech: Vec<(i64, i64)>) -> str {
+    let f = "[0:a]asplit[v][key];[key]highpass=f=180,lowpass=f=3400"
+    if !speech.is_empty() {
+        f.push(",volume=enable='not(")
+        for i in 0..speech.len() {
+            if i > 0 { f.push("+") }
+            let (a, b) = speech[i]
+            f.push("between(t,${decimal(seconds(a), 6)},${decimal(seconds(b), 6)})")
+        }
+        f.push(")':volume=0")
+    }
     // Advance only the detector. Both audible streams retain their timestamps.
-    let f = "[0:a]asplit[v][key];"
     if duck_ms > 0 {
         let samples = duck_ms * 48
-        f.push("[key]atrim=start_sample=${samples},asetpts=PTS-STARTPTS,apad=pad_len=${samples}[k];[1:a][k]")
-    } else { f.push("[1:a][key]") }
-    f.push("sidechaincompress=threshold=0.02:ratio=6:attack=15:release=350[m]")
+        f.push(",atrim=start_sample=${samples},asetpts=PTS-STARTPTS,apad=pad_len=${samples}")
+    }
+    f.push("[k];[1:a][k]sidechaincompress=threshold=0.02:ratio=6:attack=15:release=350[m]")
     f.push(";[v][m]amix=inputs=2:normalize=0:dropout_transition=0")
     // YouTube, Instagram and TikTok all play at about -14 LUFS.
     f.push(if loud { ",loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000[a]" } else { ",alimiter=limit=0.95:level=disabled[a]" })

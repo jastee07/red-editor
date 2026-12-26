@@ -423,6 +423,7 @@ priv fn clip_changes(was: Clip, now: Clip, cut_in: bool, cut_out: bool) -> Vec<P
     for p in mut out {
         if p.name == "fade_in" { p.before = std.json.encode<f64>(exact_seconds(was.fade_in)); p.after = std.json.encode<f64>(exact_seconds(now.fade_in)) }
         if p.name == "fade_out" { p.before = std.json.encode<f64>(exact_seconds(was.fade_out)); p.after = std.json.encode<f64>(exact_seconds(now.fade_out)) }
+        if p.name == "crossfade" { p.before = std.json.encode<f64>(exact_seconds(was.crossfade)); p.after = std.json.encode<f64>(exact_seconds(now.crossfade)) }
     }
     if was.graphic is .Some(a) && now.graphic is .Some(b) && a != b {
         let old = a.clone()

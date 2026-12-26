@@ -12,6 +12,15 @@ priv fn heard() -> Map<u64, red.Transcript> {
     out
 }
 
+test "spoken stretches pad a little and merge when they meet" {
+    let words: Vec<red.Spoken> = [
+        red.Spoken { text: "one", from: 10, to: 14 },
+        red.Spoken { text: "two", from: 16, to: 20 },
+        red.Spoken { text: "later", from: 40, to: 44 },
+    ]
+    assert red.speech_spans(words, 50) == [(7i64, 23i64), (37i64, 47i64)]
+}
+
 test "words follow their clips through cuts and speed" {
     let e = red.action_tests.sample()
     red.action_tests.done(mut e, [.Place { media: 10, from: .Some(0.8), to: .Some(4.0), style: red.Style { speed: .Some(200) } }])

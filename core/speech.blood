@@ -158,6 +158,41 @@ pub fn spoken(e: Edit, t: Map<u64, Transcript>) -> Vec<Spoken> {
     out
 }
 
+/// Spoken stretches on the timeline, padded a little and merged when they meet.
+pub fn speech_spans(words: Vec<Spoken>, length: i64) -> Vec<(i64, i64)> {
+    let pad: i64 = 3
+    let out: Vec<(i64, i64)> = []
+    for w in words {
+        let a = std.num.max<i64>(w.from - pad, 0)
+        let b = std.num.min<i64>(w.to + pad, length)
+        if b <= a { continue }
+        let n = out.len()
+        if n > 0 && a <= out[n - 1].1 { out[n - 1] = (out[n - 1].0, std.num.max<i64>(out[n - 1].1, b)) }
+        else { out.push((a, b)) }
+    }
+    out
+}
+
+/// Cached words for non-music clips, as timeline spans. Empty when nothing has a transcript.
+pub fn duck_spans(root: str, e: Edit) -> Vec<(i64, i64)> needs { std.sys.Fs } {
+    let heard = Map.new<u64, Transcript>()
+    let found = false
+    for t in e.tracks {
+        if t.muted || t.music || t.kind == .Text { continue }
+        for c in t.clips {
+            if c.volume == 0 || !c.speed_keys.is_empty() { continue }
+            let .Some(i) = e.find_media(c.media) else { continue }
+            if heard.get_view(c.media) is .Some(_) { continue }
+            if (try cached_words(root, e.media[i])) is .Ok(words) {
+                heard.insert(c.media, words.clone())
+                found = true
+            }
+        }
+    }
+    if !found { return [] }
+    speech_spans(spoken(e, heard), e.length())
+}
+
 /// Phrases with their times, one per line: the quickest way for an agent to read footage.
 pub fn phrases(words: Vec<Spoken>) -> str {
     let out = ""

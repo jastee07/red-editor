@@ -22,6 +22,11 @@ test "an edit survives a round trip through JSON" {
     assert back == e
 }
 
+test "an older clip without a crossfade still reads as no overlap" {
+    let c = try { std.json.decode<red.Clip>("{\"id\":1,\"media\":10,\"start\":0,\"len\":30}")? } catch { std.json.Bad { .. } => red.Clip { id: 0, start: 0, len: 1 } }
+    assert c.crossfade == 0 && c.id == 1
+}
+
 test "two decimal agent timestamps seek back to the same frame" {
     // Cover every frame offset around minute, hour and day boundaries.
     let boundaries: Vec<i64> = [60, 3600, 86400]

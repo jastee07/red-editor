@@ -24,10 +24,34 @@ test "the detector moves earlier without moving either audible track" {
     assert red.sound_only(e) != red.sound_only(before)
     assert red.compare_cuts(before, e).len() == 1
     for loud in [false, true] {
-        let graph = red.mix_filter(loud, 10)
-        assert graph.contains("[key]atrim=start_sample=480,asetpts=PTS-STARTPTS,apad=pad_len=480[k]")
+        let graph = red.mix_filter(loud, 10, [])
+        assert graph.contains("[0:a]asplit[v][key]")
+        assert graph.contains("[key]highpass=f=180,lowpass=f=3400,atrim=start_sample=480,asetpts=PTS-STARTPTS,apad=pad_len=480[k]")
+        assert !graph.contains("[v]highpass") && !graph.contains("[v]lowpass")
         assert graph.contains("[v][m]amix")
     }
     assert (try e.apply(.Duck { lookahead_ms: 31 })) is .Err(_)
     assert e.duck_ms == 10
+}
+
+test "the detector is band-limited and can follow spoken stretches" {
+    let plain = red.mix_filter(false, 0, [])
+    assert plain.contains("[key]highpass=f=180,lowpass=f=3400[k]")
+    assert plain.contains("[0:a]asplit[v][key]")
+    assert !plain.contains("volume=enable")
+    let gated = red.mix_filter(true, 10, [(3i64, 12i64), (20i64, 28i64)])
+    assert gated.contains("volume=enable='not(between(t,0.1,0.4)+between(t,0.666667,0.933333))':volume=0")
+    assert gated.contains("atrim=start_sample=480,asetpts=PTS-STARTPTS,apad=pad_len=480[k]")
+    assert gated.contains("[v][m]amix")
+}
+
+test "setting a crossfade is one clip change that can be refused out of range" {
+    let e = red.action_tests.sample()
+    red.action_tests.done(mut e, [.Place { media: 10, from: .Some(1.0), to: .Some(3.0) }])
+    red.action_tests.done(mut e, [.Set { clip: 20, style: red.Style { crossfade: .Some(0.5) } }])
+    assert e.tracks[0].clips[0].crossfade == 15
+    assert (try e.apply(.Set { clip: 20, style: red.Style { crossfade: .Some(11.0) } })) is .Err(_)
+    assert e.tracks[0].clips[0].crossfade == 15
+    red.action_tests.done(mut e, [.Set { clip: 20, style: red.Style { crossfade: .Some(0.0) } }])
+    assert e.tracks[0].clips[0].crossfade == 0
 }
