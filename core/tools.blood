@@ -122,6 +122,7 @@ pub fn tool_list() -> Vec<(str, str, str)> {
         ("look", "The project as text: files, tracks, clips with ids and times, and the person's open comments. A long timeline is paged, 50 clips at a time. from and to are seconds on the timeline.", schema(r#""from":{"type":"number","description":"Start of the time window, in seconds"},"to":{"type":"number","description":"End of the time window, in seconds"},"offset":{"type":"integer","minimum":0,"description":"Number of clips to skip. Default 0"},"limit":{"type":"integer","minimum":1,"description":"Clips per page. Default 50"}"#, "")),
         ("validate_edit", "Read-only timeline warnings in JSON, 50 per page. Times are frames [from,to) at fps. Clip 0 means no specific clip. Checks for an empty timeline, gaps across visible video tracks, empty text, captions under half a second, captions shown at the same time, and text or graphics at rest outside the frame or vertical safe area (12–78%). Keyframed graphics can report graphic_jump (brief reversal), graphic_flicker (one missing frame) or clipped_motion_text (temporary clipping). Also for graphics that run into text, files missing from disk, and clips that start or stop inside a spoken word, in files that already have a transcript. `other` is the second clip when two are involved, else 0. Inspect warnings with see. No audio or pixel analysis.", schema(r#""offset":{"type":"integer","minimum":0,"description":"Number of findings to skip. Default 0. Restart if revision changes."}"#, "")),
         ("see", "One finished frame of the video as a picture. With `comment`, the moment that comment is about, with the person's drawing on it.", schema(r#""at":{"type":"number","description":"Seconds"},"comment":{"type":"integer"}"#, "")),
+        ("thumbnails", "Compare up to three distinct thumbnail candidates with exact timeline times, ranked by contrast and detail. Inspect faces and meaning yourself. No changes.", schema("", "")),
         ("filmstrip", "Frames spread evenly over a stretch, in one picture, read left to right then down. With `media`, frames of that file; without, frames of the finished video.", schema(r#""media":{"type":"integer"},"from":{"type":"number"},"to":{"type":"number"},"count":{"type":"integer","minimum":2,"maximum":16,"description":"Default 9"}"#, "")),
         ("save_version", "Save a named cut without changing history. Existing names cannot be overwritten.", revision_schema(r#""name":{"type":"string"}"#, r#""name","expected_revision""#)),
         ("chapters", "Draft copyable YouTube chapters from visible Title and Hook text in the current cut. Read only. No publishing. Review the titles as user content.", schema("", "")),
@@ -281,6 +282,11 @@ pub fn call_tool(root: str, name: str, args: str) -> Reply
             .Text(std.json.encode<EditReport>(validate_project(root, load(root)?, a.offset)))
         }
         "see" => see(root, read_args<SeeArgs>(args)?)?
+        "thumbnails" => {
+            let _ = read_args<NoArgs>(args)?
+            let (text, pixels) = thumbnails(root, load(root)?.edit)?
+            .Picture { text, jpeg: move pixels }
+        }
         "filmstrip" => filmstrip(root, read_args<StripArgs>(args)?)?
         "save_version" => .Text(save_version(root, read_args<VersionArgs>(args)?)?)
         "branch_version" => .Text(branch_version(root, read_args<BranchArgs>(args)?)?)
@@ -931,13 +937,17 @@ priv fn filmstrip(root: str, a: StripArgs) -> Reply needs { std.sys.Fs, std.sys.
         let cell = still(root, e, at, w, h)?
         let ox = (i % cols) * (w + gap)
         let oy = (i / cols) * (h + gap)
-        for y in 0..h {
-            let into = (((oy + y) * sw + ox) * 4).to_u64()
-            let row = (y * w * 4).to_u64()
-            for b in 0..(w * 4).to_u64() { sheet[into + b] = cell[row + b] }
-        }
+        put_cell(mut sheet, sw, cell, w, h, ox, oy)
         if i > 0 { times.push(", ") }
         times.push(decimal(seconds(at), 2))
     }
     .Picture { text: "Frames at ${times}, ${cols} per row", jpeg: jpeg(move sheet, sw, sh)? }
+}
+
+pub fn put_cell(mut sheet: Vec<u8>, sw: i64, cell: Vec<u8>, w: i64, h: i64, ox: i64, oy: i64) {
+    for y in 0..h {
+        let into = (((oy + y) * sw + ox) * 4).to_u64()
+        let row = (y * w * 4).to_u64()
+        for b in 0..(w * 4).to_u64() { sheet[into + b] = cell[row + b] }
+    }
 }

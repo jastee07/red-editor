@@ -1,0 +1,136 @@
+/// Sample the composited timeline, including the text visible at that instant.
+/// Twelve low-resolution seeks are the upper bound even on an hour-long cut.
+namespace red
+
+priv fn thumbnail_times(e: Edit) -> Vec<i64> {
+    let spans: Vec<(i64, i64)> = []
+    for track in e.tracks {
+        if track.kind != .Video || track.hidden { continue }
+        for c in track.clips { spans.push((c.start, c.end())) }
+    }
+    spans.sort_by({ a, b => a.0.cmp(b.0) })
+    // Count each frame once even when a cutaway overlaps the main video.
+    let end: i64 = 0
+    let covered: i64 = 0
+    let runs: Vec<(i64, i64)> = []
+    for (start, stop) in spans {
+        if stop <= end { continue }
+        let first = std.num.max<i64>(start, end)
+        runs.push((first, stop - first))
+        covered += stop - first
+        end = stop
+    }
+    let count = std.num.min<i64>(12, covered)
+    let times: Vec<i64> = []
+    let offset: i64 = 0
+    let run: u64 = 0
+    for i in 0i64..count {
+        let pos = (2 * i + 1) * covered / (2 * count)
+        while pos >= offset + runs[run].1 {
+            offset += runs[run].1
+            run += 1
+        }
+        times.push(runs[run].0 + pos - offset)
+    }
+    times
+}
+
+priv struct Candidate { at: i64, score: i64, pixels: Vec<u8> }
+
+priv fn light(pixels: Vec<u8>, i: u64) -> i64 {
+    (pixels[i].to_i64() + 2 * pixels[i + 1].to_i64() + pixels[i + 2].to_i64()) / 4
+}
+
+/// Prefer contrast and sharp edges. Measure both directions on a sparse
+/// grid, avoiding any dependence on the number of samples in the image.
+priv fn clarity(pixels: Vec<u8>, w: i64, h: i64) -> i64 {
+    let sum: i64 = 0
+    let squares: i64 = 0
+    let edges: i64 = 0
+    let count: i64 = 0
+    for y in 0i64..h / 4 {
+        for x in 0i64..w / 4 {
+            let p = ((y * 4 * w + x * 4) * 4).to_u64()
+            let v = light(pixels, p)
+            sum += v
+            squares += v * v
+            edges += (v - light(pixels, p + 4)).abs() + (v - light(pixels, p + w.to_u64() * 4)).abs()
+            count += 1
+        }
+    }
+    let variance = (squares * count - sum * sum) / (count * count)
+    if variance < 64 { return 0 }
+    variance + edges * 120 / count
+}
+
+priv fn similar(a: Vec<u8>, b: Vec<u8>) -> bool {
+    // Sample RGB, not just brightness, so a colour change can be a choice.
+    let diff: i64 = 0
+    let count: i64 = 0
+    let i: u64 = 0
+    while i < a.len() {
+        for c in 0..3 { diff += (a[i + c].to_i64() - b[i + c].to_i64()).abs() }
+        count += 3
+        i += 4 * 37
+    }
+    diff < 12 * count
+}
+
+pub fn thumbnails(root: str, e: Edit) -> (str, Vec<u8>) needs { std.sys.Fs, std.sys.Process } fails { Refused } {
+    let times = thumbnail_times(e)
+    if times.is_empty() { fail Refused { why: "Add a video or photo to a visible track first." } }
+    ready(root)?
+    let (w, h) = preview_size(e.format, 400)
+    let choices: Vec<Candidate> = []
+    for at in times {
+        let pixels = still(root, e, at, w, h)?
+        let score = clarity(pixels, w, h)
+        if score > 0 { choices.push(Candidate { at, score, pixels: move pixels }) }
+    }
+    if choices.is_empty() { fail Refused { why: "The sampled frames had little contrast. Choose a frame manually or try footage with more detail." } }
+    choices.sort_by({ a, b => if a.score == b.score { a.at.cmp(b.at) } else { b.score.cmp(a.score) } })
+    let picks: Vec<u64> = []
+    for i in 0..choices.len() {
+        if picks.find_index({ j => similar(choices[j].pixels, choices[i].pixels) }) is .Some(_) { continue }
+        picks.push(i)
+        if picks.len() == 3 { break }
+    }
+    let gap: i64 = 6
+    let width = picks.len().to_i64() * (w + gap) - gap
+    let sheet: Vec<u8> = Vec.filled((width * h * 4).to_u64(), 255u8)
+    let labels: Vec<str> = []
+    for n in 0..picks.len() {
+        let pick = choices[picks[n]]
+        put_cell(mut sheet, width, pick.pixels, w, h, n.to_i64() * (w + gap), 0)
+        labels.push("${decimal(seconds(pick.at), 2)}s (frame ${pick.at})")
+    }
+    ("Thumbnail choices from left to right by contrast and detail: ${std.text.join(labels, ", ")}", jpeg(move sheet, width, h)?)
+}
+
+test "thumbnail samples skip gaps, hidden tracks and double coverage" {
+    let e = Edit.start(.Youtube)
+    assert thumbnail_times(e).is_empty()
+    e.tracks[0].clips.push(Clip { id: 5, start: 100, len: 1 })
+    assert thumbnail_times(e) == [100i64]
+    e.tracks[0].clips.push(Clip { id: 6, start: 200, len: 3 })
+    e.tracks[1].clips.push(Clip { id: 7, start: 201, len: 4 })
+    e.tracks[2].clips.push(Clip { id: 8, start: 0, len: 9999 })
+    assert thumbnail_times(e) == [100i64, 200, 201, 202, 203, 204]
+    e.tracks[1].hidden = true
+    assert thumbnail_times(e) == [100i64, 200, 201, 202]
+    e.tracks[0].clips.push(Clip { id: 9, start: 300, len: 108000 })
+    let times = thumbnail_times(e)
+    assert times.len() == 12 && times[0] >= 300 && times[11] < 108300
+}
+
+test "thumbnail scoring rejects blank pictures and filters near duplicates" {
+    let blank: Vec<u8> = Vec.filled(8 * 8 * 4, 0u8)
+    let detail = blank.clone()
+    for i in 0..32 {
+        for channel in 0..3 { detail[i * 4 + channel] = 200u8 }
+    }
+    assert clarity(blank, 8, 8) == 0 && clarity(detail, 8, 8) > 0
+    let changed = detail.clone()
+    changed[0] = 201u8
+    assert similar(detail, changed) && !similar(detail, blank)
+}
