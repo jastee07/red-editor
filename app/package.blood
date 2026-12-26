@@ -8,4 +8,9 @@ Package {
         Dep { name: "ui.app", source: .Blood, allow_ffi: true },
         Dep { name: "ui.tokens", source: .Blood },
     ]
+    // See mac/stat_intel.c.
+    ffi: .Some { value: Ffi {
+        symbols: []
+        macos: Link { c_sources: ["mac/stat_intel.c"] }
+    } }
 }
