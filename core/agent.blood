@@ -99,7 +99,7 @@ priv fn codex_command(root: str, red: str, session: str, local: str) -> std.sys.
         "-c", "mcp_servers.red.default_tools_approval_mode=\"approve\""
     ]
     if !local.is_empty() {
-        for a in ["--oss", "--local-provider", "ollama", "--model", local] { cmd.args.push(a.clone()) }
+        for a in ["--oss", "--local-provider", "ollama", "--model", local.clone()] { cmd.args.push(a.clone()) }
     }
     // These options belong to `exec`, so they come before `resume`.
     if !session.is_empty() {
