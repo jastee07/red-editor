@@ -52,7 +52,7 @@ pub struct Project {
     pub revision: u64 = 0
     pub edit: Edit
     pub steps: Vec<Step> = []
-    /// Which version of the video this is. The others wait in `.red/versions`.
+    /// Which version of the video this is. The others wait in `.red/variants`.
     pub version: u64 = 1
     pub name: str = "Version 1"
     /// How many of `steps` are in effect. Fewer than all of them after an undo.

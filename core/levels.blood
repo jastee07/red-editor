@@ -37,11 +37,15 @@ priv fn pcm_at(pcm: Vec<u8>, i: u64) -> f64 {
     (if v >= 32768 { v - 65536 } else { v }).to_f64() / 32768.0
 }
 
-pub fn levels_file(root: str, media: u64) -> str { std.path.join(cache_dir(root), "levels-${media}.bin") }
+pub fn levels_file(root: str, m: Media) -> str needs { std.sys.Fs } {
+    let info = try { std.sys.Fs.stat(media_path(root, m))? } catch { _ => return "" }
+    std.path.join(cache_dir(root), "levels-${m.id}-${name_of(m.path)}-${info.len}-${info.modified.ns}.bin")
+}
 
 /// The levels of a whole file, for drawing it. Measured once.
 pub fn levels(root: str, m: Media) -> Vec<u8> needs { std.sys.Fs, std.sys.Process } fails { Refused } {
-    let path = levels_file(root, m.id)
+    let path = levels_file(root, m)
+    if path.is_empty() { fail Refused { why: "Could not read ${m.name}." } }
     if there(path) { return try { std.sys.Fs.read(path)? } catch { e => fail trouble("Could not read the levels", e) } }
     let out = levels_of(mono(root, m, 0, m.frames)?)
     try { std.sys.Fs.write_atomic(path, out)? } catch { e => fail trouble("Could not save the levels", e) }

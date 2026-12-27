@@ -86,7 +86,7 @@ pub fn transcribe(root: str, m: Media) -> Transcript needs { std.sys.Env, std.sy
     let target = generated_file(root, m)?
     if there(target) { return read_file<Transcript>(target)? }
     if !m.sound { fail Refused { why: "\"${m.name}\" has no sound." } }
-    // Whisper makes up words for wind and traffic, so footage without talking is not given to it.
+    // Skip silence. On steady audio retain the recognizer’s own timestamps.
     if judge(levels(root, m)?).top < -62.0 { write_file(target, std.json.encode<Transcript>(Transcript {}))?; return Transcript {} }
     if std.sys.which("whisper-cli", .AllowScripts) is .None {
         fail Refused { why: "Red cannot listen to speech yet: `whisper-cli` is not installed. `red doctor` says how to add it." }
@@ -135,11 +135,6 @@ pub fn transcribe(root: str, m: Media) -> Transcript needs { std.sys.Env, std.sy
 /// between them.
 pub fn no_talking(l: Loudness) -> bool { l.top < -62.0 || l.speech - l.noise < 5.0 }
 
-priv fn keep_silent(root: str, m: Media) -> Transcript needs { std.sys.Fs } fails { Refused } {
-    write_file(words_file(root, m.id), std.json.encode<Transcript>(Transcript {}))?
-    Transcript {}
-}
-
 /// What whisper.cpp calls the model in `file`, which it must know to time words well. `None` for a
 /// model of another kind.
 priv fn attention_of(file: str) -> Option<str> {
@@ -180,7 +175,10 @@ pub fn place_words(words: Vec<Word>, marks: Vec<i64>, levels: Vec<u8>) -> Vec<Wo
     if words.is_empty() || levels.is_empty() { return words.clone() }
     let end = levels.len().to_i64()
     // Two steps a decibel: a gap between words is 12 dB under the talking or more.
-    let quiet = ((judge(levels).speech + 84.0) * 2.0).to_i64()
+    let sound = judge(levels)
+    // A constant level has no reliable landmarks for word boundaries.
+    if no_talking(sound) { return words.clone() }
+    let quiet = ((sound.speech + 84.0) * 2.0).to_i64()
     let at: Vec<i64> = []
     for m in marks {
         let least = if at.is_empty() { 0 } else { at[at.len() - 1] + 1 }

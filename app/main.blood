@@ -294,7 +294,6 @@ fn tend(mut s: Model, mut c: Crew, now: u64) -> Found needs { std.sys.Clock, std
             s.starting = false
             s.playing = true
             c.player.rate = s.rate
-            c.player.voice_clock = .None
             c.player.play(s.root, s.shown, s.at)?
             found.changed = true
         }
@@ -676,7 +675,7 @@ fn listen_to_files(mut s: Model, mut c: Crew) -> bool needs { std.sys.Fs, std.sy
     if c.ear.busy() { return false }
     for m in s.project.edit.media {
         if !m.sound || s.levels.find_index({ l => l.0 == m.id }) is .Some(_) { continue }
-        if there(levels_file(s.root, m.id)) {
+        if there(levels_file(s.root, m)) {
             s.levels.push((m.id, levels(s.root, m)?))
             return true
         }
