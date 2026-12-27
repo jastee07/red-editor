@@ -1,0 +1,125 @@
+/// What Red remembers between videos: which AI edits them, and the videos opened lately.
+/// It lives in `~/.red/settings.json`.
+namespace red
+
+/// The programs that can edit a video. Each is run with the person's own sign-in.
+/// `Ollama` is a model on this computer, run through Codex.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Provider { Claude, Codex, Gemini, Ollama }
+
+pub const PROVIDERS: u64 = 4
+
+pub fn provider_at(i: u64) -> Provider {
+    match i { 1 => .Codex, 2 => .Gemini, 3 => .Ollama, _ => .Claude }
+}
+
+pub fn Provider.label(p: Provider) -> str {
+    match p { .Claude => "Claude", .Codex => "Codex", .Gemini => "Gemini", .Ollama => "Local" }
+}
+
+/// The name kept beside a conversation, so another provider does not try to resume it.
+pub fn Provider.key(p: Provider) -> str {
+    match p { .Claude => "claude", .Codex => "codex", .Gemini => "gemini", .Ollama => "ollama" }
+}
+
+/// The programs that must be installed for it to work.
+pub fn Provider.programs(p: Provider) -> Vec<str> {
+    match p { .Claude => ["claude"], .Codex => ["codex"], .Gemini => ["gemini"], .Ollama => ["ollama", "codex"] }
+}
+
+/// How to get what is missing.
+pub fn Provider.setup(p: Provider) -> str {
+    match p {
+        .Claude => "Install Claude Code, then run `claude` once to sign in."
+        .Codex => "Install Codex (`brew install codex`), then run `codex` once to sign in."
+        .Gemini => "Install Gemini CLI (`brew install gemini-cli`), then run `gemini` once to sign in."
+        .Ollama => "Install Ollama and Codex (`brew install ollama codex`), then `ollama pull` a model that can use tools."
+    }
+}
+
+const RECENT: u64 = 20
+
+@derive(std.Json)
+pub struct Settings {
+    pub provider: Provider = .Claude
+    /// The local model, for `Ollama`.
+    pub model: str = ""
+    /// Project folders, the last one opened first.
+    pub recent: Vec<str> = []
+}
+
+pub fn settings_file() -> str needs { std.sys.Env } { std.path.join(std.sys.Env.var("HOME") ?? "/tmp", ".red/settings.json") }
+
+/// The saved settings. A missing or unreadable file gives the defaults: nothing here is worth
+/// stopping the app for.
+pub fn load_settings(path: str) -> Settings needs { std.sys.Fs } {
+    if !there(path) { return Settings {} }
+    try { read_file<Settings>(path)? } catch { Refused { .. } => Settings {} }
+}
+
+pub fn save_settings(path: str, s: Settings) needs { std.sys.Fs } fails { Refused } {
+    let cut: u64 = 0
+    for i in 0..path.len { if path.byte(i) == 47u8 { cut = i } }
+    try { std.sys.Fs.make_dir_all(path[0..cut].clone())? } catch { e => fail trouble("Could not save your settings", e) }
+    write_file(path, std.json.encode<Settings>(s))?
+}
+
+/// Puts `root` at the head of the recent videos.
+pub fn Settings.opened(mut s: Settings, root: str) {
+    let next: Vec<str> = [root.clone()]
+    for one in s.recent { if one != root && next.len() < RECENT { next.push(one.clone()) } }
+    s.recent = move next
+}
+
+/// Every video that can be opened: the recent ones, then others in `home`, the folder new videos
+/// are made in. Folders that are gone are left out.
+pub fn known_projects(s: Settings, home: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    for root in s.recent { if is_project(root) { out.push(root.clone()) } }
+    let others: Vec<str> = []
+    try {
+        for f in std.sys.Fs.list(home)? {
+            let root = std.path.join(home, f.name)
+            if is_project(root) && !out.contains(root) { others.push(move root) }
+        }
+    } catch { _ => () }
+    others.sort()
+    for one in others { out.push(one.clone()) }
+    out
+}
+
+/// The folder for a new video called `name` in `home`.
+pub fn new_project_path(home: str, name: str) -> str needs { std.sys.Fs } fails { Refused } {
+    let plain = name.trim()
+    if plain.is_empty() { fail Refused { why: "Give the new video a name." } }
+    if plain.contains("/") || plain.starts_with(".") { fail Refused { why: "A name cannot contain / or start with a dot." } }
+    let root = std.path.join(home, plain)
+    if surely_there(root)? { fail Refused { why: "There is already a folder called \"${plain}\". Choose another name, or open it from the list." } }
+    root
+}
+
+test "recent videos come first, without repeats, and missing ones are left out" {
+    provide { std.sys.MemFs } {
+        try {
+            open_project("/red/a", .Youtube)?
+            open_project("/red/b", .Youtube)?
+            open_project("/elsewhere/c", .Youtube)?
+            let s = Settings {}
+            s.opened("/elsewhere/c")
+            s.opened("/red/gone")
+            s.opened("/red/b")
+            s.opened("/elsewhere/c")
+            assert s.recent == ["/elsewhere/c", "/red/b", "/red/gone"]
+            assert known_projects(s, "/red") == ["/elsewhere/c", "/red/b", "/red/a"]
+            s.provider = .Ollama
+            s.model = "llama3"
+            save_settings("/h/.red/settings.json", s)?
+            let back = load_settings("/h/.red/settings.json")
+            assert back.provider == .Ollama && back.model == "llama3" && back.recent == s.recent
+            assert new_project_path("/red", " New one ")? == "/red/New one"
+            assert (try new_project_path("/red", "a")) is .Err(_)
+            assert (try new_project_path("/red", "../x")) is .Err(_)
+            assert (try new_project_path("/red", "  ")) is .Err(_)
+        } catch { Refused { why } => { assert why == "" } }
+    }
+}

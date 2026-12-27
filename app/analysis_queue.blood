@@ -1,29 +1,68 @@
-/// Per-window analysis state. Completed results live in the usual media
-/// caches, so a retry only needs to finish missing work.
+/// Per-window analysis state. Nothing is analyzed until the person asks. Completed results live
+/// in the usual media caches, so a retry only needs to finish missing work.
 namespace red
 
 pub struct AnalysisQueue {
     paused: bool = false
     running: u64 = 0
-    attempted: Set<u64>
+    /// Files whose cache has been looked at.
+    checked: Set<u64>
+    /// Files with nothing left to analyze.
+    done: Set<u64>
+    /// Files the person asked to have analyzed, not yet started.
+    wanted: Set<u64>
     failures: Map<u64, str>
 }
 
 pub fn AnalysisQueue.new() -> AnalysisQueue {
-    AnalysisQueue { attempted: Set.new<u64>(), failures: Map.new<u64, str>() }
+    AnalysisQueue { checked: Set.new<u64>(), done: Set.new<u64>(), wanted: Set.new<u64>(), failures: Map.new<u64, str>() }
+}
+
+priv fn analyzed(root: str, m: Media) -> bool needs { std.sys.Fs } {
+    (!m.sound || current_transcript(root, m)) && (m.kind != .Video || has_scenes(root, m))
+}
+
+/// Looks once at each new file for results left from before. True when something was learned.
+pub fn AnalysisQueue.scan(mut q: AnalysisQueue, root: str, e: Edit) -> bool needs { std.sys.Fs } {
+    let learned = false
+    for m in e.media {
+        if !q.checked.insert(m.id) { continue }
+        learned = true
+        if analyzed(root, m) { let _ = q.done.insert(m.id) }
+    }
+    learned
+}
+
+/// Whether the person could ask for this file to be analyzed.
+pub fn AnalysisQueue.waiting(q: AnalysisQueue, id: u64) -> bool {
+    q.checked.contains(id) && !q.done.contains(id) && !q.wanted.contains(id) && q.running != id && !q.failures.contains(id)
+}
+
+/// The Analyze button: every file that still needs it.
+pub fn AnalysisQueue.start(mut q: AnalysisQueue, e: Edit) {
+    for m in e.media { if q.waiting(m.id) { let _ = q.wanted.insert(m.id) } }
+    q.paused = false
 }
 
 pub fn AnalysisQueue.retry(mut q: AnalysisQueue, media: u64) {
-    if q.failures.remove(media) is .Some(_) { let _ = q.attempted.remove(media) }
+    if q.failures.remove(media) is .Some(_) { let _ = q.wanted.insert(media) }
 }
 
-/// Pause between files. A failed recording is not picked again until the
-/// user asks, even when there is no other work.
+/// A file that changed on disk is looked at again, and waits to be asked for.
+pub fn AnalysisQueue.forget(mut q: AnalysisQueue, media: u64) {
+    let _ = q.checked.remove(media)
+    let _ = q.done.remove(media)
+    let _ = q.wanted.remove(media)
+    let _ = q.failures.remove(media)
+}
+
+/// The next file asked for. Pause between files.
 pub fn AnalysisQueue.next(mut q: AnalysisQueue, root: str, e: Edit) -> Option<u64> needs { std.sys.Fs } {
     if q.paused || q.running != 0 { return .None }
     for m in e.media {
-        if !q.attempted.insert(m.id) { continue }
-        if (!m.sound || current_transcript(root, m)) && (m.kind != .Video || has_scenes(root, m)) { continue }
+        if !q.wanted.remove(m.id) { continue }
+        // It may have been done meanwhile, by the agent or the command line.
+        if analyzed(root, m) { let _ = q.done.insert(m.id); continue }
         q.running = m.id
         return .Some(m.id)
     }
@@ -31,7 +70,9 @@ pub fn AnalysisQueue.next(mut q: AnalysisQueue, root: str, e: Edit) -> Option<u6
 }
 
 pub fn AnalysisQueue.finish(mut q: AnalysisQueue, reason: str) {
-    if q.running != 0 && !reason.is_empty() { q.failures.insert(q.running, reason.clone()) }
+    if q.running != 0 {
+        if reason.is_empty() { let _ = q.done.insert(q.running) } else { q.failures.insert(q.running, reason.clone()) }
+    }
     q.running = 0
 }
 
@@ -47,13 +88,16 @@ pub fn analysis_problem(root: str, m: Media, code: i64) -> str needs { std.sys.F
     ""
 }
 
-test "analysis pauses after a file and retries only the chosen failure" {
+test "nothing is analyzed until asked, and only the chosen failure is retried" {
     provide { std.sys.MemFs } {
         let e = Edit.start(.Youtube)
         for id in [5u64, 6, 7] {
             e.media.push(Media { id, name: "video", path: "footage/demo.mp4", kind: .Video, frames: 30 })
         }
         let q = AnalysisQueue.new()
+        assert q.scan("/v", e) && !q.scan("/v", e)
+        assert q.waiting(5) && q.next("/v", e) is .None
+        q.start(e)
         assert q.next("/v", e) == .Some(5)
         q.paused = true
         assert q.running == 5 && q.next("/v", e) is .None
@@ -71,6 +115,8 @@ test "analysis pauses after a file and retries only the chosen failure" {
         q.finish("")
         assert q.failures.contains(5) && !q.failures.contains(6)
         assert q.next("/v", e) is .None
+        e.media.push(Media { id: 8, name: "video", path: "footage/more.mp4", kind: .Video, frames: 30 })
+        assert q.scan("/v", e) && q.waiting(8) && q.next("/v", e) is .None
     }
 }
 
@@ -82,14 +128,16 @@ test "paused retries reuse a transcript supplied while the queue was waiting" {
             let voice = Media { id: 5, kind: .Audio, name: "talk.wav", path: "footage/talk.wav", sound: true, frames: 30 }
             e.media.push(voice.clone())
             let q = AnalysisQueue.new()
+            let _ = q.scan("/v", e)
+            q.start(e)
             assert q.next("/v", e) == .Some(5)
             q.finish("speech unavailable")
             q.paused = true
             q.retry(5)
-            assert q.next("/v", e) is .None && !q.attempted.contains(5)
+            assert q.next("/v", e) is .None && q.wanted.contains(5)
             save_transcript("/v", voice, Transcript { words: [Word { text: "Hello", from: 0.0, to: 0.5 }] })?
             q.paused = false
-            assert q.next("/v", e) is .None && q.attempted.contains(5)
+            assert q.next("/v", e) is .None && !q.wanted.contains(5) && q.done.contains(5)
             assert q.running == 0 && !q.failures.contains(5)
         } catch { Refused { why } => { assert why == "" } }
     }

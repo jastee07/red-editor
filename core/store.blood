@@ -399,6 +399,14 @@ pub struct Talk {
     pub next_id: u64 = 1
     /// The agent's own conversation, so it remembers what was said before the window was closed.
     pub session: str = ""
+    /// Whose conversation `session` is. Empty means Claude's, as before there was a choice.
+    pub provider: str = ""
+}
+
+/// The conversation to continue with `provider`, or "" to start one.
+pub fn Talk.session_for(t: Talk, provider: Provider) -> str {
+    let owner = if t.provider.is_empty() { "claude" } else { t.provider.clone() }
+    if owner == provider.key() { t.session.clone() } else { "" }
 }
 
 priv fn talk_file(root: str) -> str { std.path.join(red_dir(root), "talk.json") }

@@ -71,7 +71,7 @@ pub fn Player.still_of(mut p: Player, root: str, e: Edit, version: i64, at: i64)
     if p.still.busy() {
         let (w, h) = p.still_size
         let need = (w * h * 4).to_u64()
-        let heard = p.still.hear(mut p.still_bytes, need)
+        let heard = p.still.pour(mut p.still_bytes, need)
         if p.still_bytes.len() == need {
             p.still.stop()
             let rgba = std.mem.replace<std.bytes.Bytes>(mut p.still_bytes, std.bytes.Bytes.new())
@@ -173,7 +173,7 @@ pub fn Player.advance(mut p: Player, root: str, e: Edit, now: u64) -> Option<(i6
             p.film_end = p.next_end
             p.next_end = 0
         }
-        let heard = p.film.hear(mut p.film_bytes, need)
+        let heard = p.film.pour(mut p.film_bytes, need)
         if p.film_bytes.len() < need {
             // A program that stopped early leaves a gap; the clock carries on past it.
             if heard is .Finished { .. } {
