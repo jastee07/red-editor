@@ -18,7 +18,7 @@ if [ ! -d "$src/pkg/ui" ]; then
     git clone --quiet --depth 1 --branch "$tag" https://github.com/anomalyco/blood "$src"
 fi
 mkdir -p "$work/pkg"
-[ -d "$work/pkg/verify" ] || cp -R "$src/pkg/ui" "$src/pkg/abi" "$src/pkg/image" "$src/pkg/verify" "$work/pkg/"
+for p in ui abi image verify; do [ -d "$work/pkg/$p" ] || cp -R "$src/pkg/$p" "$work/pkg/"; done
 rm -rf "$work/core" "$work/app"
 cp -R "$here/core" "$here/app" "$work/"
 sed -i 's/, source: \.Blood//; s/, allow_callbacks: \[[^]]*\]//' "$work/core/package.blood" "$work/app/package.blood"
