@@ -27,7 +27,10 @@ pub fn draw(s: Model, mut v: ui.View<Msg>) {
     }
 }
 
-priv fn bench_height(s: Model) -> f32 { (RULER + lanes_height(lanes(s.shown, LANES)) + 14.0).to_f32() }
+const BENCH_BOTTOM: f64 = 14.0
+const BENCH_RIGHT: f64 = 16.0
+
+priv fn bench_height(s: Model) -> f32 { (RULER + lanes_height(lanes(s.shown, LANES)) + BENCH_BOTTOM).to_f32() }
 
 // ---- The start screen ----
 
@@ -285,7 +288,7 @@ priv fn footage(s: Model, mut v: ui.View<Msg>) {
             press(mut v, "choose", "Import media…", .Main, .AddFiles)
             press(mut v, "folder", "Open footage folder", .Plain, .ShowFootage)
         }
-        v.text("guide", "Choose files or drop them into the footage folder. Add clips below in the order you want.", words(mut v, 12.5, ui.FACE_REGULAR, c_soft()))
+        v.text("guide", "Drag a thumbnail or filename to the timeline, or use the button to append it.", words(mut v, 12.5, ui.FACE_REGULAR, c_soft()))
         let waiting = s.shown.media.find_index({ m => s.analysis.waiting(m.id) }) is .Some(_)
         let working = s.analysis.running != 0 || !s.analysis.wanted.is_empty()
         if waiting || working {
@@ -301,15 +304,25 @@ priv fn footage(s: Model, mut v: ui.View<Msg>) {
         for m in s.shown.media {
             let missing = s.missing.contains(m.id)
             v.row("m${m.id}", ui.Box { gap: 10.0, align: .Center }) { mut v =>
-                poster(s, m, 72.0, 41.0, mut v)
-                v.col("about", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
-                    v.text("name", short(m.name, 24), words(mut v, 13.0, ui.FACE_MEDIUM, c_ink()))
-                    let details = if missing { "File missing" } else if s.analysis.running == m.id { "Analyzing…" }
-                        else if s.analysis.failures.contains(m.id) { "Analysis incomplete" }
-                        else if s.analysis.wanted.contains(m.id) { "Queued" }
-                        else if s.analysis.waiting(m.id) { "${clock(m.frames)} · not analyzed" }
-                        else if m.kind == .Image { "Photo" } else { clock(m.frames) }
-                    v.text("long", details, words(mut v, 12.0, ui.FACE_REGULAR, c_soft()))
+                let media = m.id
+                v.row("source", ui.Box { w: .Fill, gap: 10.0, align: .Center }) { mut v =>
+                    poster(s, m, 72.0, 41.0, mut v)
+                    v.col("about", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
+                        v.text("name", short(m.name, 24), words(mut v, 13.0, ui.FACE_MEDIUM, c_ink()))
+                        let details = if missing { "File missing" } else if s.analysis.running == m.id { "Analyzing…" }
+                            else if s.analysis.failures.contains(m.id) { "Analysis incomplete" }
+                            else if s.analysis.wanted.contains(m.id) { "Queued" }
+                            else if s.analysis.waiting(m.id) { "${clock(m.frames)} · not analyzed" }
+                            else if m.kind == .Image { "Photo" } else { clock(m.frames) }
+                        v.text("long", details, words(mut v, 12.0, ui.FACE_REGULAR, c_soft()))
+                    }
+                }
+                if !missing {
+                    let width = v.width().to_f64() - SIDE - HEADER - BENCH_RIGHT
+                    let top = (v.height() - bench_height(s)).to_f64()
+                    v.on_drag { ev =>
+                        .Some(.DragFootage { media, kind: ev.kind, x: ev.x.to_f64() - SIDE - HEADER, y: ev.y.to_f64() - top, width })
+                    }
                 }
                 if missing { press(mut v, "relink", "Locate file", .Plain, .Relink { media: m.id }) }
                 else { press(mut v, "use", if s.shown.length() == 0 { "Add to timeline" } else { "Add to end" }, if s.shown.length() == 0 { .Main } else { .Plain }, .Use { media: m.id }) }
@@ -587,6 +600,16 @@ priv fn letter(text: str) -> ui.Reply<Msg> {
 priv fn transport(s: Model, mut v: ui.View<Msg>) {
     let bar = v.style(ui.Style { pad: ui.Insets.xy(16.0, 7.0) })
     v.row("transport", ui.Box { h: .Fixed(44.0), align: .Center, gap: 8.0, style: bar }) { mut v =>
+        if s.footage_drag is .Some(dragging) {
+            let hint = if dragging.target is .Some(hit) {
+                let name = s.shown.tracks[hit.lane.track].name
+                if !hit.problem.is_empty() { hit.problem.clone() }
+                else if hit.insert { "Insert on ${name} at ${clock(hit.at)} · later edits shift right" }
+                else { "Place on ${name} at ${clock(hit.at)}" }
+            } else { "Drag to a timeline track. Release outside to cancel." }
+            v.text("placement", hint, words(mut v, 13.0, ui.FACE_MEDIUM, c_ink()))
+            return
+        }
         if s.recording {
             let status = if s.saving_voice { "Saving voiceover…" } else if s.voice_frames == 0 { "Opening microphone…" } else { "Recording  ${clock(s.voice_frames)}" }
             v.text("recording", status, words(mut v, 14.0, ui.FACE_SEMIBOLD, c_grease()))
@@ -614,10 +637,10 @@ priv fn transport(s: Model, mut v: ui.View<Msg>) {
 
 priv fn bench(s: Model, w: f32, mut v: ui.View<Msg>) {
     let all = lanes(s.shown, LANES)
-    let width = w - HEADER.to_f32() - 16.0
+    let width = w - HEADER.to_f32() - BENCH_RIGHT.to_f32()
     let scale = Scale.around(s.shown.length(), s.zoom, s.at, width.to_f64())
     let tall = (RULER + lanes_height(all)).to_f32()
-    v.row("bench", ui.Box { h: .Fixed(tall + 14.0) }) { mut v =>
+    v.row("bench", ui.Box { h: .Fixed(tall + BENCH_BOTTOM.to_f32()) }) { mut v =>
         v.col("names", ui.Box { w: .Fixed(HEADER.to_f32()), h: .Fixed(tall) }) { mut v =>
             v.spacer("top", .Fill, .Fixed(RULER.to_f32()))
             for l in all {
@@ -640,6 +663,19 @@ priv fn bench(s: Model, w: f32, mut v: ui.View<Msg>) {
                 for l in all { lane(s, l, scale, mut v) }
             }
             playhead(s, scale, tall, mut v)
+            if s.footage_drag is .Some(d) && d.target is .Some(hit) {
+                let x = std.f64.min(scale.x(hit.at), scale.width - 1.0)
+                let width = std.f64.min(scale.width - x, std.f64.max(2.0, scale.x(hit.at + hit.length) - x))
+                let color = if hit.problem.is_empty() { c_sound() } else { c_grease() }
+                let ghost = v.style(ui.Style { bg: .Some(color.with_alpha(0.48)), border: .Some(color), border_w: 1.5, radius: 4.0 })
+                v.col("drop", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    v.spacer("above", .Fill, .Fixed((RULER + hit.lane.y).to_f32()))
+                    v.row("target", ui.Box { w: .Fill, h: .Fixed(hit.lane.h.to_f32()) }) { mut v =>
+                        v.spacer("before", .Fixed(x.to_f32()), .Fill)
+                        v.rect("clip", ui.Box { w: .Fixed(width.to_f32()), h: .Fill, style: ghost })
+                    }
+                }
+            }
         }
         v.on_input { move e =>
             let (x, y) = (e.x.to_f64(), e.y.to_f64())

@@ -1,0 +1,140 @@
+/// A drag from Footage holds a source ID, never a copy of the timeline.
+/// The edit stays unchanged until release, so the time scale stays put.
+namespace red
+
+pub struct FootageDrag {
+    media: u64
+    revision: u64
+    target: Option<Landing> = .None
+}
+
+pub struct Landing {
+    lane: Lane
+    at: i64
+    length: i64
+    insert: bool = false
+    problem: str = ""
+}
+
+/// Coordinates are in the timeline field, including the ruler.
+pub fn landing(s: Model, media: u64, x: f64, y: f64, width: f64) -> Option<Landing> {
+    if x < 0.0 || x >= width || y < RULER { return .None }
+    let .Some(mi) = s.shown.find_media(media) else { return .None }
+    let m = s.shown.media[mi]
+    let scale = Scale.around(s.shown.length(), s.zoom, s.at, width)
+    for l in lanes(s.shown, LANES) {
+        if y < RULER + l.y || y >= RULER + l.y + l.h { continue }
+        let t = s.shown.tracks[l.track]
+        let at = scale.frame(x)
+        let distance = REACH
+        for mark in [0i64, s.at] {
+            let d = (scale.x(mark) - x).abs()
+            if mark >= scale.left && d <= distance { at = mark; distance = d }
+        }
+        for clip in t.clips {
+            for mark in [clip.start, clip.end()] {
+                let d = (scale.x(mark) - x).abs()
+                if mark >= scale.left && d <= distance { at = mark; distance = d }
+            }
+        }
+        let length = if m.kind == .Image { 5 * FPS } else { m.frames }
+        let hit = Landing { lane: l, at, length }
+        if m.kind == .Audio && t.kind != .Audio { hit.problem = "Drop audio on a sound track." }
+        else if m.kind != .Audio && t.kind != .Video { hit.problem = "Drop video or photos on Main or B-roll." }
+        else if t.hidden || t.muted { hit.problem = "Turn this track on before dropping here." }
+        else if t.clips.find_index({ c => c.start < at + length && c.end() > at }) is .Some(_) {
+            if is_main(s.shown, l.track) { hit.insert = true }
+            else { hit.problem = "That space is occupied. Choose a gap or another track." }
+        }
+        return .Some(hit)
+    }
+    .None
+}
+
+pub fn Model.drag_footage(mut s: Model, media: u64, kind: ui.DragKind, x: f64, y: f64, width: f64)
+    needs { std.sys.Fs } {
+    if kind == .Cancel { s.footage_drag = .None; return }
+    if kind == .Start {
+        if s.hold is .Some(_) || s.missing.contains(media) { return }
+        s.playing = false
+        s.starting = false
+        s.footage_drag = .Some(FootageDrag { media, revision: s.project.revision })
+        return
+    }
+    let .Some(dragging) = std.mem.replace<Option<FootageDrag>>(mut s.footage_drag, .None) else { return }
+    if dragging.media != media || dragging.revision != s.project.revision || s.missing.contains(media) {
+        s.notice = "The project changed. Drag the file again."
+        return
+    }
+    let target = landing(s, media, x, y, width)
+    if kind == .Move {
+        s.footage_drag = .Some(FootageDrag { media, revision: dragging.revision, target: move target })
+        return
+    }
+    let .Some(hit) = target else { return }
+    if !hit.problem.is_empty() { s.notice = hit.problem.clone(); return }
+    let track = s.shown.tracks[hit.lane.track].id
+    let action = Action.Place { media, track: .Some(track), start: .Some(seconds(hit.at)), insert: hit.insert }
+    try {
+        let p = change_at(s.root, .Some(dragging.revision), .You, "Placed footage", { mut e => try e.apply(action) })?
+        s.take(move p)
+        s.at = hit.at
+        s.notice = ""
+        if s.shown.find_track(track) is .Some(ti) && s.shown.tracks[ti].clip_at(hit.at) is .Some(ci) {
+            s.selected = s.shown.tracks[ti].clips[ci].id
+        }
+    } catch { Refused { why } => s.notice = why.clone() }
+}
+
+test "a drop is one undoable edit and a canceled drag changes nothing" {
+    provide { std.sys.MemFs } {
+        try {
+            open_project("/v", .Youtube)?
+            write_file("/v/a.png", "photo")?
+            let p = change("/v", .You, "Import", { mut e =>
+                let id = e.new_id()
+                e.media.push(Media { id, name: "a.png", path: "a.png", kind: .Image })
+                .Ok(())
+            })?
+            let s = Model.open("/v", p, Talk {}, "/templates")
+            s.tab = 1
+            let rows = lanes(s.shown, LANES)
+            let y = RULER + rows[2].y + 8.0
+            let width = 785.0
+            s.drag_footage(5, .Start, 0.0, 0.0, width)
+            s.drag_footage(5, .Move, 150.0, y, width)
+            assert s.footage_drag is .Some(d) && d.target is .Some(hit) && hit.at == 30
+            s.drag_footage(5, .Cancel, 150.0, y, width)
+            assert s.footage_drag is .None && s.project.revision == p.revision
+            s.drag_footage(5, .Start, 0.0, 0.0, width)
+            s.drag_footage(5, .End, 150.0, y, width)
+            assert s.at == 30 && s.selected != 0
+            assert s.shown.tracks[0].clips[0].start == 30
+            assert landing(s, 5, 300.0, y, width) is .Some(h) && h.insert
+            let _ = travel("/v", true)?
+            // Undo restores the cut but never recycles an issued clip ID.
+            let expected = p.edit.clone()
+            expected.next_id = s.shown.next_id
+            let restored = load("/v")?
+            assert restored.edit == expected && restored.can_redo()
+        } catch { Refused { why } => { assert why == "" } }
+    }
+}
+
+test "drop targeting respects zoom, track type, gaps and occupied B-roll" {
+    let e = Edit.start(.Youtube)
+    e.media.push(Media { id: 5, name: "sound", path: "a.wav", kind: .Audio, frames: 30, sound: true })
+    e.media.push(Media { id: 6, name: "movie", path: "a.mp4", kind: .Video, frames: 60 })
+    e.tracks[1].clips.push(Clip { id: 7, start: 300, len: 300, media: 6 })
+    let s = Model.open("/v", Project { edit: e.clone() }, Talk {}, "/templates")
+    s.zoom = 2
+    s.at = 320
+    let rows = lanes(e, LANES)
+    let y = RULER + rows[1].y + 2.0
+    let sound = RULER + rows[3].y + 2.0
+    assert landing(s, 6, 200.0, y, 630.0) is .Some(h) && h.at == 415 && !h.problem.is_empty()
+    assert landing(s, 5, 200.0, y, 630.0) is .Some(a) && !a.problem.is_empty()
+    assert landing(s, 5, 200.0, sound, 630.0) is .Some(b) && b.problem.is_empty()
+    assert landing(s, 6, -1.0, y, 630.0) is .None
+    assert landing(s, 6, 20.0, RULER - 1.0, 630.0) is .None
+}
