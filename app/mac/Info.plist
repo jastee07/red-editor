@@ -20,6 +20,8 @@
 	<string>AppIcon</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>15.0</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Record voiceovers for your video when you press Record.</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<!-- Opened from Finder, an app does not get the shell's PATH, so Homebrew's programs are named here. -->

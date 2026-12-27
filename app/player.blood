@@ -31,6 +31,8 @@ pub struct Player {
     priv coming: i64
     priv film_end: i64
     priv next_end: i64
+    pub rate: u64 = 1
+    pub silent: bool = false
     priv started: u64
     priv size: (i64, i64)
 }
@@ -159,7 +161,7 @@ pub fn Player.advance(mut p: Player, root: str, e: Edit, now: u64) -> Option<(i6
     needs { std.sys.Fs, std.sys.Process } fails { Refused } {
     let (w, h) = p.size
     let need = (w * h * 4).to_u64()
-    let due = if p.started == 0 { p.from } else { p.from + ((now - p.started) * FPS.to_u64() / 1_000_000_000).to_i64() }
+    let due = if p.started == 0 { p.from } else { p.from + ((now - p.started) * FPS.to_u64() * p.rate / 1_000_000_000).to_i64() }
     if due >= e.length() { return .None }
     let out: Option<Picture> = .None
     while p.coming <= due {
@@ -215,10 +217,11 @@ pub fn Player.advance(mut p: Player, root: str, e: Edit, now: u64) -> Option<(i6
 
 /// Plays the mix from where the picture starts. Without sound the picture still plays.
 priv fn Player.start_sound(mut p: Player, root: str) needs { std.sys.Fs, std.sys.Process } {
-    if p.mix.is_empty() { return }
+    if p.silent || p.mix.is_empty() { return }
     let part = std.path.join(cache_dir(root), "playing.wav")
     let _ = try run_tool(ffmpeg(root, ["-ss", decimal(seconds(p.from), 3), "-i", p.mix.clone(), "-c", "copy", part.clone()]), 100_000)
     let cmd = if std.os.target() is .MacOs { std.sys.command("afplay") } else { std.sys.command("ffplay") }
-    cmd.args = if std.os.target() is .MacOs { [part] } else { ["-nodisp", "-autoexit", "-loglevel", "quiet", part] }
+    cmd.args = if std.os.target() is .MacOs { ["-r", "${p.rate}", part] }
+        else { ["-nodisp", "-autoexit", "-loglevel", "quiet", "-af", "atempo=${p.rate}", part] }
     let _ = try p.sound.start(cmd, "", false)
 }

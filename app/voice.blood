@@ -1,0 +1,37 @@
+namespace red
+
+/// Add both the source and its clip in one undo step. Keep overlapping
+/// takes on separate tracks, away from the music track's reduced gain.
+pub fn place_voice(mut e: Edit, source: Media, at: i64) fails { Refused } {
+    let m = source.clone()
+    let media = e.new_id()
+    m.id = media
+    e.media.push(move m)
+    let track: u64 = 0
+    for t in e.tracks {
+        if t.kind != .Audio || t.music || t.muted || t.hidden || t.name != "Voiceover" { continue }
+        if t.clips.find_index({ c => c.end() > at && c.start < at + source.frames }) is .None {
+            track = t.id
+            break
+        }
+    }
+    if track == 0 {
+        e.apply(.AddTrack { name: "Voiceover", kind: .Audio })?
+        track = e.tracks[e.tracks.len() - 1].id
+    }
+    e.apply(.Place { media, track: .Some(track), start: .Some(seconds(at)) })?
+}
+
+test "a take starts at the playhead, avoids music and preserves overlapping takes" {
+    let e = Edit.start(.Youtube)
+    let m = Media { id: 0, name: "take.wav", path: "recordings/take.wav", kind: .Audio, frames: 45, sound: true }
+    try {
+        place_voice(mut e, m, 30)?
+        assert e.tracks[3].clips.is_empty()
+        assert e.tracks[4].clips[0].start == 30 && e.tracks[4].clips[0].volume == 100
+        place_voice(mut e, m, 75)?
+        assert e.tracks[4].clips.len() == 2
+        place_voice(mut e, m, 31)?
+        assert e.tracks[5].clips[0].start == 31
+    } catch { Refused { why } => { assert why == "" } }
+}

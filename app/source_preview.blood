@@ -16,6 +16,7 @@ pub fn Model.audition(mut s: Model, range: SourceRange) {
     s.at = 0
     s.version += 1
     s.playing = false
+    s.rate = 1
     s.starting = true
     s.pen = false
     s.notice = ""

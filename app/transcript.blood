@@ -117,6 +117,7 @@ pub fn Model.preview_cut(mut s: Model) needs { std.sys.Fs } {
         s.version += 1
         s.at = std.num.clamp<i64>(p.ws[p.first].from - FPS, 0, s.shown.length() - 1)
         s.playing = false
+        s.rate = 1
         s.starting = true
         s.pen = false
         s.notice = ""

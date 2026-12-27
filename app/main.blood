@@ -6,6 +6,12 @@ namespace red
 
 /// Everything that is started here and must be stopped before the window closes.
 struct Crew {
+    mic: Kid
+    progress: std.bytes.Bytes
+    errors: std.bytes.Bytes
+    take_path: str = ""
+    take_at: i64 = 0
+    stop_at: u64 = 0
     player: Player
     agent: Kid
     heard: std.bytes.Bytes
@@ -62,6 +68,7 @@ const FACE_H: i64 = 126
 
 fn crew(me: str) -> Crew {
     Crew {
+        mic: Kid.empty(), progress: std.bytes.Bytes.new(), errors: std.bytes.Bytes.new()
         player: Player.new(), agent: Kid.empty(), heard: std.bytes.Bytes.new(), grumble: "", asked: "", export: Kid.empty(), export_said: std.bytes.Bytes.new()
         helper: Kid.empty(), helper_said: std.bytes.Bytes.new(), picking: false, poster: Kid.empty(), poster_bytes: std.bytes.Bytes.new(), poster_for: 0
         analysis: Kid.empty(), report: std.bytes.Bytes.new()
@@ -71,7 +78,9 @@ fn crew(me: str) -> Crew {
 }
 
 fn Crew.end(move c: Crew) needs { std.sys.Process } {
-    let Crew { player, agent, export, helper, poster, analysis, .. } = move c
+    let Crew { mic, player, agent, export, helper, poster, analysis, .. } = move c
+    if mic.busy() { mic.tell("q"); mic.linger(1500) }
+    mic.end()
     player.end()
     agent.end()
     export.end()
@@ -135,7 +144,7 @@ fn run(move s: Model) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.
     while r.next(mut s, { s, mut sh =>
         sh.window(.Main, if s.start is .Some(_) { "Red" } else { file_name(s.root) }, 1320.0, 860.0)
         // Look often while something is moving, and seldom while nothing is.
-        let soon = s.playing || s.starting || s.hold is .Some(_) || s.drawing
+        let soon = s.recording || s.playing || s.starting || s.hold is .Some(_) || s.drawing
         sh.every("tick", std.time.millis(if soon { 16 } else { 60 }), .Tick)
     }, { _, s, mut v => draw(s, mut v) }, { mut s, move m, mut cmds => update(mut s, move m, mut cmds) }) {
         let new = try tend(mut s, mut c, r.now_ns())
@@ -170,6 +179,18 @@ fn tend(mut s: Model, mut c: Crew, now: u64) -> Found needs { std.sys.Env, std.s
     // With no video open there is nothing else to look after.
     if s.start is .Some(_) {
         if c.helper.busy() && c.browsing && hear_browse(mut s, mut c) { found.changed = true }
+        return found
+    }
+    if s.recording {
+        try { record_voice(mut s, mut c, now, mut found)? } catch {
+            Refused { why } => {
+                c.mic.stop()
+                c.player.pause()
+                s.recording = false
+                s.notice = why.clone()
+            }
+        }
+        found.changed = true
         return found
     }
     if c.agent.busy() && hear_agent(mut s, mut c)? { found.changed = true }
@@ -235,6 +256,8 @@ fn tend(mut s: Model, mut c: Crew, now: u64) -> Found needs { std.sys.Env, std.s
         if c.player.mixed(s.root, s.version, c.me, cut, source)? {
             s.starting = false
             s.playing = true
+            c.player.rate = s.rate
+            c.player.silent = false
             c.player.play(s.root, s.shown, s.at)?
             found.changed = true
         }
@@ -616,4 +639,78 @@ fn next_poster(mut s: Model, mut c: Crew) -> Option<(ui.ImageId, u64, Picture)> 
         return .None
     }
     .None
+}
+
+/// Keep unfinished WAVs outside footage so the folder watcher never imports
+/// a partial take. FFmpeg finalizes the header on q, before we probe the file.
+fn record_voice(mut s: Model, mut c: Crew, now: u64, mut found: Found)
+    needs { std.sys.Process, std.sys.Fs } fails { Refused } {
+    if !c.mic.busy() {
+        c.player.pause()
+        if s.saving_voice { s.recording = false; return }
+        if c.helper.busy() { fail Refused { why: "Finish choosing files before recording." } }
+        try { std.sys.Fs.make_dir_all(std.path.join(s.root, "recordings"))? }
+        catch { e => fail trouble("Could not create the recordings folder", e) }
+        c.take_at = s.at
+        c.take_path = "recordings/Voiceover-${now}.wav"
+        c.stop_at = 0
+        c.progress.clear()
+        c.errors.clear()
+        let mac = std.os.target() is .MacOs
+        let cmd = std.sys.command("ffmpeg")
+        cmd.args = ["-hide_banner", "-loglevel", "error", "-n", "-stdin", "-nostats", "-stats_period", "0.1",
+            "-progress", "pipe:1", "-f", if mac { "avfoundation" } else { "pulse" }, "-i",
+            if mac { ":default" } else { "default" }, "-ac", "1", "-ar", "48000", "-c:a", "pcm_s16le",
+            std.path.join(s.root, c.take_path)]
+        c.mic.start_open(cmd)?
+        return
+    }
+    if s.saving_voice && c.stop_at == 0 { c.mic.tell("q"); c.stop_at = now }
+    c.mic.grumbles(mut c.errors)
+    let state = c.mic.hear(mut c.progress, 64_000)
+    if state is .Finished { code } {
+        c.player.pause()
+        s.recording = false
+        s.at = c.take_at
+        if code != 0 || !s.saving_voice {
+            let detail = std.bytes.to_str(c.errors.view_of()) ?? ""
+            fail Refused { why: "Recording stopped. Check microphone access and the default input. ${detail}" }
+        }
+        let m = probe(s.root, c.take_path)?
+        let at = c.take_at
+        let p = change_at(s.root, .Some(s.project.revision), .You, "Recorded a voiceover", { mut e =>
+            try place_voice(mut e, m, at)
+        })?
+        s.take(move p)
+        s.notice = "Voiceover added at ${clock(at)}. Press Space to listen."
+        return
+    }
+    if s.saving_voice {
+        if now - c.stop_at > 5_000_000_000 { fail Refused { why: "The microphone did not stop. Check the recordings folder for the take." } }
+        return
+    }
+    let opening = s.voice_frames == 0
+    for line in take_lines(mut c.progress) {
+        if line.starts_with("out_time_us=") {
+            let us = std.num.parse_i64(line[12..].trim()) ?? 0
+            s.voice_frames = std.num.max<i64>(s.voice_frames, us * FPS / 1_000_000)
+        }
+    }
+    if opening && s.voice_frames > 0 && s.shown.length() > 0 {
+        c.player.rate = 1
+        c.player.silent = true
+        try { c.player.play(s.root, s.shown, c.take_at)? } catch { _ => c.player.pause() }
+    }
+    if c.player.playing() {
+        // A missing picture must never interrupt a recording.
+        try {
+            match c.player.advance(s.root, s.shown, now)? {
+                .None => c.player.pause()
+                .Some((at, new)) => {
+                    s.at = at
+                    if move new is .Some(p) { found.pictures.push((s.picture, 0, move p)) }
+                }
+            }
+        } catch { _ => c.player.pause() }
+    }
 }

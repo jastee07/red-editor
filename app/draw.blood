@@ -13,6 +13,9 @@ pub fn draw(s: Model, mut v: ui.View<Msg>) {
         v.col("start", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: root }) { mut v => start_screen(s, page, h, mut v) }
         return
     }
+    v.key(.Char { ch: 'b' }, ui.Mods { cmd: true }, .Split)
+    v.key(.Char { ch: 'b' }, ui.Mods { ctrl: true }, .Split)
+    if s.recording { v.key(.Space, ui.Mods {}, .Record) }
     v.row("root", ui.Box { w: .Fill, h: .Fill, style: root }) { mut v =>
         side(s, h, mut v)
         v.col("work", ui.Box { w: .Fill, h: .Fill }) { mut v =>
@@ -43,13 +46,13 @@ priv fn start_screen(s: Model, page: StartPage, h: f32, mut v: ui.View<Msg>) {
             press(mut v, "resume", "Resume ${video_name(last)}", .Main, .OpenProject { path: last.clone() })
             v.text("where", short(last, 70), body)
         }
-        v.text("new-h", "New video", heading)
+        v.text("new-h", "New project", heading)
         v.row("new", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
             v.field("name", "Name your video", page.name, ui.FieldSpec { w: .Fill, h: .Fixed(36.0), style: typing(page.name.is_empty(), mut v) }, |move text| .NewName { text: move text })
             v.on_key(.Enter, ui.Mods {}, .Create)
             press(mut v, "create", "Create", if page.projects.is_empty() { .Main } else { .Plain }, .Create)
         }
-        v.text("old-h", "Older videos", heading)
+        v.text("old-h", "Other projects", heading)
         if page.projects.len() < 2 { v.text("none", "Videos you open will be listed here.", body) } else {
             v.scroll("older", ui.Box { w: .Fill, h: .Fixed(std.f32.max(std.f32.min(h - 420.0, 220.0), 80.0)), gap: 6.0 }) { mut v =>
                 for i in 1..page.projects.len() {
@@ -110,7 +113,7 @@ priv fn side(s: Model, h: f32, mut v: ui.View<Msg>) {
                 v.button_styled("tab${i}", tabs[i], st, .Tab { choice: i })
             }
             v.space()
-            if s.adding { v.text("adding", "Working…", words(mut v, 12.0, ui.FACE_REGULAR, c_soft())) } else if s.source_preview is .None { press(mut v, "add", "Add files", if s.shown.media.is_empty() { .Main } else { .Plain }, .AddFiles) }
+            if s.adding { v.text("adding", "Working…", words(mut v, 12.0, ui.FACE_REGULAR, c_soft())) } else if s.source_preview is .None { press(mut v, "add", "Import", if s.shown.media.is_empty() { .Main } else { .Plain }, .AddFiles) }
         }
         if s.tab == 1 { footage(s, mut v) } else if s.tab == 2 { graphics(s, mut v) } else if s.tab == 3 { transcript_panel(s, mut v) } else {
             feed(s, h - 46.0 - 184.0 - (if s.settings.provider == .Ollama { 62.0 } else { 0.0 }), mut v)
@@ -278,7 +281,11 @@ priv fn footage(s: Model, mut v: ui.View<Msg>) {
     let list = v.style(ui.Style { pad: ui.Insets.xy(14.0, 8.0) })
     v.scroll("files", ui.Box { w: .Fill, h: .Fill, gap: 10.0, style: list }) { mut v =>
         notice(s, mut v)
-        if s.shown.media.is_empty() { welcome(s, mut v) }
+        v.row("imports", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            press(mut v, "choose", "Import media…", .Main, .AddFiles)
+            press(mut v, "folder", "Open footage folder", .Plain, .ShowFootage)
+        }
+        v.text("guide", "Choose files or drop them into the footage folder. Add clips below in the order you want.", words(mut v, 12.5, ui.FACE_REGULAR, c_soft()))
         let waiting = s.shown.media.find_index({ m => s.analysis.waiting(m.id) }) is .Some(_)
         let working = s.analysis.running != 0 || !s.analysis.wanted.is_empty()
         if waiting || working {
@@ -434,7 +441,7 @@ priv fn top(s: Model, mut v: ui.View<Msg>) {
             press(mut v, "return", "Back to draft", .Main, .EndAudition)
             return
         }
-        press(mut v, "projects", "Videos", .Quiet, .Projects)
+        press(mut v, "projects", "Projects", .Plain, .Projects)
         let shapes = [(Format.Youtube, "YouTube"), (Format.Vertical, "Reel"), (Format.Square, "Square"), (Format.Portrait, "Portrait")]
         for i in 0..4u64 {
             press(mut v, "shape${i}", shapes[i].1, if shapes[i].0 == s.shown.format { .Plain } else { .Quiet }, .Shape { choice: i })
@@ -469,7 +476,9 @@ priv fn stage(s: Model, w: f32, h: f32, mut v: ui.View<Msg>) {
                 v.col("preview-help", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 10.0 }) { mut v =>
                     if s.shown.length() == 0 {
                         if s.shown.media.is_empty() {
-                            press(mut v, "import", "Add files", .Main, .AddFiles)
+                            v.text("prompt", "Bring in video, photos or audio to get started.", words(mut v, 14.0, ui.FACE_MEDIUM, c_ink()))
+                            press(mut v, "import", "Import media…", .Main, .AddFiles)
+                            press(mut v, "folder", "Open footage folder", .Plain, .ShowFootage)
                         } else {
                             v.text("hint", "Add a clip to the timeline to see it here.", words(mut v, 14.0, ui.FACE_MEDIUM, c_ink()))
                             press(mut v, "footage", "Open Footage", .Main, .Tab { choice: 1 })
@@ -568,6 +577,7 @@ priv fn keys(s: Model, key: ui.KeyIn, mods: ui.Mods) -> ui.Reply<Msg> {
 priv fn letter(text: str) -> ui.Reply<Msg> {
     match text {
         " " => .Send(.Play)
+        "l" | "L" => .Send(.Faster)
         "s" => .Send(.Split)
         "d" => .Send(.Pen)
         _ => .Pass
@@ -577,11 +587,19 @@ priv fn letter(text: str) -> ui.Reply<Msg> {
 priv fn transport(s: Model, mut v: ui.View<Msg>) {
     let bar = v.style(ui.Style { pad: ui.Insets.xy(16.0, 7.0) })
     v.row("transport", ui.Box { h: .Fixed(44.0), align: .Center, gap: 8.0, style: bar }) { mut v =>
+        if s.recording {
+            let status = if s.saving_voice { "Saving voiceover…" } else if s.voice_frames == 0 { "Opening microphone…" } else { "Recording  ${clock(s.voice_frames)}" }
+            v.text("recording", status, words(mut v, 14.0, ui.FACE_SEMIBOLD, c_grease()))
+            if !s.saving_voice { press(mut v, "stop-voice", "Stop recording", .Main, .Record) }
+            return
+        }
         press(mut v, "play", if s.starting { "Getting ready" } else if s.playing { "Pause" } else { "Play" }, .Plain, .Play)
         let digits = words(mut v, 13.0, ui.FACE_MEDIUM, c_ink())
+        if (s.playing || s.starting) && s.rate > 1 { v.text("rate", "${s.rate}×", digits) }
         v.text("time", "${clock(s.at)} of ${clock(s.shown.length())}", digits)
         v.space()
         if s.source_preview is .Some(_) { return }
+        if s.cut_preview is .None { press(mut v, "voice", "Record voiceover", .Plain, .Record) }
         press(mut v, "pen", if s.pen { "Drawing" } else { "Draw" }, if s.pen { .On } else { .Plain }, .Pen)
         if !s.strokes.is_empty() { press(mut v, "wipe", "Clear drawing", .Quiet, .Wipe) }
         press(mut v, "split", "Split", .Plain, .Split)
