@@ -42,6 +42,19 @@ priv fn run(root: str, source: red.Media) needs { std.sys.Fs, std.sys.Process, s
     // A late decode of frame 39 must not be handed back for frame 17.
     let _ = player.still_of(root, e, 4, 39)?
     seek(mut player, root, e, 4, 17, "scrub")?
+    // A decode that exits without pixels must report an error, not
+    // strand this request on a blank preview.
+    e.media[0].path = "missing.mp4"
+    let failed = false
+    let deadline = std.sys.Clock.now() + 5_000_000_000
+    while !failed && std.sys.Clock.now() < deadline {
+        try {
+            let _ = player.still_of(root, e, 5, 18)?
+        } catch { red.Refused { why } => { failed = why.contains("Could not preview") } }
+        std.time.sleep(std.time.millis(1))
+    }
+    if !failed { fail red.Refused { why: "A failed preview should report its error." } }
+
 }
 
 pub fn main() -> u8 {
