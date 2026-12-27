@@ -229,7 +229,7 @@ priv fn footage(s: Model, mut v: ui.View<Msg>) {
                     v.text("long", details, words(mut v, 12.0, ui.FACE_REGULAR, c_soft()))
                 }
                 if missing { press(mut v, "relink", "Locate file", .Plain, .Relink { media: m.id }) }
-                else { press(mut v, "use", "Add to end", .Plain, .Use { media: m.id }) }
+                else { press(mut v, "use", if s.shown.length() == 0 { "Add to timeline" } else { "Add to end" }, if s.shown.length() == 0 { .Main } else { .Plain }, .Use { media: m.id }) }
             }
             if missing { continue }
             if s.analysis.failures.get_view(m.id) is .Some(why) {
@@ -388,6 +388,18 @@ priv fn stage(s: Model, w: f32, h: f32, mut v: ui.View<Msg>) {
         let black = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x000000, 1.0)), clip_children: true })
         v.stack("picture", ui.Box { w: .Fixed(pw), h: .Fixed(ph), style: black }) { mut v =>
             if s.shown.length() > 0 && !s.picture.is_none() { v.image("frame", ui.Size { w: pw, h: ph }, s.picture) }
+            if s.shown.length() == 0 || (s.picture.is_none() && !s.notice.is_empty()) {
+                v.col("preview-help", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 10.0 }) { mut v =>
+                    if s.shown.length() == 0 {
+                        if s.shown.media.is_empty() {
+                            press(mut v, "import", "Add files", .Main, .AddFiles)
+                        } else {
+                            v.text("hint", "Add a clip to the timeline to see it here.", words(mut v, 14.0, ui.FACE_MEDIUM, c_ink()))
+                            press(mut v, "footage", "Open Footage", .Main, .Tab { choice: 1 })
+                        }
+                    } else { notice(s, mut v) }
+                }
+            }
             // Your drawing for a comment comes back whenever you are at its moment.
             if !s.playing && s.source_preview is .None {
                 for n in s.talk.notes {

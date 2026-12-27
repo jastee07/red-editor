@@ -71,7 +71,7 @@ pub fn Player.still_of(mut p: Player, root: str, e: Edit, version: i64, at: i64)
     if p.still.busy() {
         let (w, h) = p.still_size
         let need = (w * h * 4).to_u64()
-        let _ = p.still.hear(mut p.still_bytes, need)
+        let heard = p.still.hear(mut p.still_bytes, need)
         if p.still_bytes.len() == need {
             p.still.stop()
             let rgba = std.mem.replace<std.bytes.Bytes>(mut p.still_bytes, std.bytes.Bytes.new())
@@ -83,7 +83,12 @@ pub fn Player.still_of(mut p: Player, root: str, e: Edit, version: i64, at: i64)
                 p.cache.remember(p.pending_key, rgba.view_of())
                 if p.still_for == (version, at) { return .Some(Picture { rgba: move rgba, w, h }) }
             }
-        } else if p.still.busy() { return .None }
+        } else if heard is .Finished { .. } {
+            p.still_bytes.clear()
+            if p.still_for == (version, at) {
+                fail Refused { why: "Could not preview the frame at ${clock(at)}. Check that the source files are available in Footage and that FFmpeg is installed." }
+            }
+        } else { return .None }
     }
     if p.still_for == (version, at) { return .None }
     let length = e.length()
@@ -171,7 +176,13 @@ pub fn Player.advance(mut p: Player, root: str, e: Edit, now: u64) -> Option<(i6
         let heard = p.film.hear(mut p.film_bytes, need)
         if p.film_bytes.len() < need {
             // A program that stopped early leaves a gap; the clock carries on past it.
-            if heard is .Finished { .. } { p.coming = p.film_end }
+            if heard is .Finished { .. } {
+                if p.started == 0 {
+                    p.pause()
+                    fail Refused { why: "Playback could not decode its first frame. Check that the source files are available in Footage and that FFmpeg is installed." }
+                }
+                p.coming = p.film_end
+            }
             break
         }
         let all = std.mem.replace<std.bytes.Bytes>(mut p.film_bytes, std.bytes.Bytes.new())

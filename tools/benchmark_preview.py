@@ -95,8 +95,8 @@ def evaluate(probe, folder, uhd=False):
     assert pixels("visible") != pixels("later")
     assert pixels("scrub") == pixels("visible")
     count = len(launches.read_text().splitlines())
-    # Four initial seeks, one visible edit, one superseded seek.
-    assert count == 6, (count, elapsed)
+    # Four initial seeks, one visible edit, one superseded seek and one failed decode.
+    assert count == 7, (count, elapsed)
     cold = [ms for key, ms in elapsed.items() if key.startswith("pass0")]
     warm = [ms for key, ms in elapsed.items() if key.startswith(("pass1", "pass2", "pass3"))]
     print(f"2,000 lookups on 3,600 captions: scan {elapsed['scan']:.3f} ms, indexed {elapsed['indexed']:.3f} ms.")
