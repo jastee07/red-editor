@@ -61,9 +61,11 @@ jobs:
           set -u
           sed -i 's/std\.time\.millis(1)/std.time.millis(16)/' tools/preview_probe.blood
           echo "== after"; timeout 900 python3 tools/benchmark_preview.py || echo "after failed"
+          echo "== after, 4K footage"; timeout 900 python3 tools/benchmark_preview.py --uhd || echo "after 4K failed"
           git show origin/main:app/kid.blood > app/kid.blood
           git show origin/main:app/player.blood > app/player.blood
           echo "== before"; timeout 900 python3 tools/benchmark_preview.py || echo "before failed"
+          echo "== before, 4K footage"; timeout 900 python3 tools/benchmark_preview.py --uhd || echo "before 4K failed"
           git checkout -q -- app tools
 
   mac:
