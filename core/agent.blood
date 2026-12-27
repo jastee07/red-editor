@@ -76,7 +76,7 @@ priv fn claude_command(root: str, red: str, session: str) -> std.sys.Command {
     cmd.args = [
         "-p", "--output-format", "stream-json", "--verbose"
         "--mcp-config", servers, "--strict-mcp-config", "--tools", "", "--allowedTools", "mcp__red"
-        "--append-system-prompt", GUIDE.clone()
+        "--append-system-prompt", guide()
     ]
     if !session.is_empty() {
         cmd.args.push("--resume")
@@ -160,9 +160,11 @@ pub fn sign_in_trouble(provider: Provider, text: str) -> Option<str> {
 }
 
 /// The message with what the person was looking at when they sent it.
-pub fn agent_message(e: Edit, text: str, at: i64, selected: u64, drawing: u64) -> str {
-    let out = "${text}\n\n(In the window: the playhead is at ${decimal(seconds(at), 2)} seconds"
-    if e.find_clip(selected) is .Some((ti, ci)) {
+pub fn agent_message(e: Edit, text: str, at: i64, selected: u64, drawing: u64, over: Option<Pointed>) -> str {
+    let out = "${text}\n\n"
+    if over is .Some(p) { out.push("${p.told(e)}\n") }
+    out.push("(In the window: the playhead is at ${decimal(seconds(at), 2)} seconds")
+    if over is .None && e.find_clip(selected) is .Some((ti, ci)) {
         let c = e.tracks[ti].clips[ci]
         out.push(", and clip ${c.id} is selected, ${decimal(seconds(c.start), 2)} to ${decimal(seconds(c.end()), 2)}")
     }
@@ -249,6 +251,16 @@ priv fn doing(tool: str) -> str {
         "captions" => "Writing captions"
         "tighten" => "Taking out pauses"
         "import_media" => "Adding a file"
+        "cut_parts" => "Cutting selected passages"
+        "write_script" => "Writing voiceover lines"
+        "fix_sound" => "Repairing speech"
+        "fix_color" => "Adjusting color"
+        "beats" => "Finding beats"
+        "steady" => "Stabilizing footage"
+        "versions" => "Checking versions"
+        "my_style" => "Checking your style"
+        "dictionary" => "Looking up editing terms"
+        "save_cover" => "Saving a cover frame"
         "undo" => "Undoing a change"
         "answer_comment" => "Answering a comment"
         "export_package" => "Exporting video, captions and transcript"

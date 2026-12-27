@@ -1,0 +1,510 @@
+/// Small moving examples for the dictionary, drawn dot by dot. The pictures are the person's own
+/// footage when there is some, and simple drawings when there is none. Under a cut, a tiny timeline
+/// shows what happens on it.
+namespace red
+
+pub const DEMO_W: i64 = 320
+pub const DEMO_H: i64 = 180
+/// The tiny timeline under the picture.
+pub const STRIP: i64 = 46
+
+/// Pictures a second, how many of each shot there are, and how long an example runs before it starts again.
+pub const DEMO_RATE: i64 = 10
+pub const DEMO_SHOT: i64 = 24
+pub const DEMO_LOOP: i64 = 48
+
+const DOTS: u64 = 57_600
+
+/// Two shots to show things with, each [[red.DEMO_SHOT]] pictures of RGBA dots, one after another.
+pub struct Reel { pub dots: std.bytes.Bytes, pub own: bool }
+
+/// How many bytes the pictures of a [[red.Reel]] take.
+pub const REEL_BYTES: u64 = 11_059_200
+
+/// A drawn picture being made.
+pub struct Sheet { pub rgba: Vec<u8>, pub w: i64, pub h: i64 }
+
+/// Words the window lays over an example, and how.
+@derive(Eq, Show)
+pub struct Laid { pub text: str, pub look: Look }
+
+priv fn Sheet.box(mut s: Sheet, x: i64, y: i64, w: i64, h: i64, ink: (u8, u8, u8)) {
+    for row in std.num.max<i64>(y, 0)..std.num.min<i64>(y + h, s.h) {
+        for col in std.num.max<i64>(x, 0)..std.num.min<i64>(x + w, s.w) {
+            let p = ((row * s.w + col) * 4).to_u64()
+            s.rgba[p] = ink.0
+            s.rgba[p + 1] = ink.1
+            s.rgba[p + 2] = ink.2
+        }
+    }
+}
+
+priv fn Sheet.disc(mut s: Sheet, cx: i64, cy: i64, r: i64, ink: (u8, u8, u8)) {
+    for y in cy - r..cy + r + 1 { for x in cx - r..cx + r + 1 { if (x - cx) * (x - cx) + (y - cy) * (y - cy) <= r * r { s.box(x, y, 1, 1, ink) } } }
+}
+
+priv fn blank(w: i64, h: i64) -> Sheet {
+    let s = Sheet { rgba: Vec.filled((w * h * 4).to_u64(), 255u8), w, h }
+    s.box(0, 0, w, h, ROOM)
+    s
+}
+
+const ROOM: (u8, u8, u8) = (30u8, 31u8, 33u8)
+const RAISED: (u8, u8, u8) = (54u8, 56u8, 60u8)
+const INK: (u8, u8, u8) = (236u8, 234u8, 230u8)
+const PICTURE_A: (u8, u8, u8) = (94u8, 126u8, 160u8)
+const PICTURE_B: (u8, u8, u8) = (176u8, 120u8, 92u8)
+const PICTURE_C: (u8, u8, u8) = (120u8, 104u8, 156u8)
+const HEARD: (u8, u8, u8) = (111u8, 168u8, 138u8)
+const SONG: (u8, u8, u8) = (70u8, 104u8, 92u8)
+const WORDS: (u8, u8, u8) = (226u8, 181u8, 74u8)
+const MARK: (u8, u8, u8) = (229u8, 57u8, 46u8)
+
+/// A shot to use when there is no footage: a person talking, or a sunny hill.
+priv fn drawn(which: i64, k: i64) -> Sheet {
+    let s = blank(DEMO_W, DEMO_H)
+    if which == 0 {
+        s.box(0, 0, DEMO_W, DEMO_H, (196u8, 186u8, 170u8))
+        s.box(0, 140, DEMO_W, 40, (138u8, 112u8, 88u8))
+        s.box(232, 26, 58, 62, (150u8, 184u8, 200u8))
+        s.box(259, 26, 4, 62, (236u8, 232u8, 224u8))
+        // The head sways and the mouth opens, so that a skip can be seen.
+        let sway = [0i64, 1, 3, 5, 7, 8, 9, 9, 8, 6, 4, 2, 0, -2, -4, -6, -8, -9, -9, -8, -6, -4, -2, -1][(k % 24).to_u64()]
+        let x = 150 + sway
+        s.disc(150, 178, 52, (74u8, 98u8, 122u8))
+        s.box(140 + sway / 2, 96, 20, 36, (206u8, 158u8, 128u8))
+        s.disc(x, 78, 30, (224u8, 176u8, 146u8))
+        s.box(x - 30, 44, 61, 20, (78u8, 54u8, 44u8))
+        s.disc(x - 11, 76, 3, (50u8, 40u8, 38u8))
+        s.disc(x + 11, 76, 3, (50u8, 40u8, 38u8))
+        let open = if k % 6 < 3 { 6 } else { 2 }
+        s.box(x - 8, 92, 16, open, (150u8, 70u8, 66u8))
+        return s
+    }
+    s.box(0, 0, DEMO_W, DEMO_H, (142u8, 186u8, 214u8))
+    s.disc(230 - k, 46, 22, (250u8, 222u8, 130u8))
+    s.disc(80, 250, 120, (96u8, 142u8, 92u8))
+    s.disc(240, 270, 130, (70u8, 118u8, 78u8))
+    s.box(118 + k * 2, 118, 26, 14, (196u8, 70u8, 60u8))
+    s.box(124 + k * 2, 108, 14, 10, (226u8, 226u8, 226u8))
+    s.disc(124 + k * 2, 133, 5, (40u8, 40u8, 44u8))
+    s.disc(138 + k * 2, 133, 5, (40u8, 40u8, 44u8))
+    s
+}
+
+/// The drawn shots.
+pub fn drawn_reel() -> Reel {
+    let b = std.bytes.Bytes.with_capacity(REEL_BYTES)
+    for which in 0..2i64 { for k in 0..DEMO_SHOT { b.push_bytes(drawn(which, k).rgba.view_of()) } }
+    Reel { dots: move b, own: false }
+}
+
+/// How a shot is laid on the picture. `zoom` is in percent, and `x` and `y` say where the closer
+/// view looks, in percent. The box is where it goes.
+@derive(Copy)
+priv struct View { shot: i64, k: i64, zoom: i64 = 100, x: i64 = 50, y: i64 = 50, mix: i64 = 100, left: i64 = 0, top: i64 = 0, w: i64 = 320, h: i64 = 180, dx: i64 = 0, dy: i64 = 0, dim: i64 = 100 }
+
+/// Draws a shot. `mix` lets what is under it show through, and `dim` takes it to black.
+priv fn Sheet.lay(mut s: Sheet, r: Reel, v: View) {
+    let k = std.num.clamp<i64>(v.k, 0, DEMO_SHOT - 1)
+    let from = (v.shot % 2 * DEMO_SHOT + k).to_u64() * DOTS * 4
+    let all = r.dots.view_of()
+    // The part of the shot that is seen, in 1/256 of a dot.
+    let (pw, ph) = (DEMO_W * 25_600 / v.zoom, DEMO_H * 25_600 / v.zoom)
+    // The third shot is the second one seen from close by, mirrored.
+    let flip = v.shot >= 2
+    let (x0, y0) = ((DEMO_W * 256 - pw) * v.x / 100, (DEMO_H * 256 - ph) * v.y / 100)
+    // The shape of the box is kept: what does not fit is cropped evenly.
+    let tall = v.w * DEMO_H < v.h * DEMO_W
+    let step = if tall { ph / v.h } else { pw / v.w }
+    let (sx, sy) = ((pw - step * v.w) / 2, (ph - step * v.h) / 2)
+    for row in 0..v.h {
+        let ty = v.top + row
+        if ty < 0 || ty >= DEMO_H || ty >= s.h { continue }
+        let y = std.num.clamp<i64>(y0 + sy + row * step + v.dy * 256, 0, DEMO_H * 256 - 257)
+        for col in 0..v.w {
+            let tx = v.left + col
+            if tx < 0 || tx >= s.w { continue }
+            let x = std.num.clamp<i64>(x0 + sx + col * step + v.dx * 256, 0, DEMO_W * 256 - 257)
+            if flip { x = DEMO_W * 256 - 257 - x }
+            let (ix, iy, fx, fy) = (x / 256, y / 256, x % 256, y % 256)
+            let a = from + ((iy * DEMO_W + ix) * 4).to_u64()
+            let to = ((ty * s.w + tx) * 4).to_u64()
+            for c in 0..3u64 {
+                let n = if fx == 0 && fy == 0 { all[a + c].to_i64() } else {
+                    let up = all[a + c].to_i64() * (256 - fx) + all[a + 4 + c].to_i64() * fx
+                    let low = all[a + (DEMO_W * 4).to_u64() + c].to_i64() * (256 - fx) + all[a + (DEMO_W * 4 + 4).to_u64() + c].to_i64() * fx
+                    (up * (256 - fy) + low * fy) / 65_536
+                }
+                if v.dim != 100 { n = n * v.dim / 100 }
+                if v.mix != 100 { n = (n * v.mix + s.rgba[to + c].to_i64() * (100 - v.mix)) / 100 }
+                s.rgba[to + c] = n.to_u8()
+            }
+        }
+    }
+}
+
+/// Runs the colour settings of `c` over the picture from column `from` on.
+priv fn Sheet.grade(mut s: Sheet, from: i64, to: i64, c: Clip) {
+    for y in 0..std.num.min<i64>(s.h, DEMO_H) {
+        for x in from..to {
+            let p = ((y * s.w + x) * 4).to_u64()
+            let d = graded_dot(Dot { r: s.rgba[p].to_f64() / 255.0, g: s.rgba[p + 1].to_f64() / 255.0, b: s.rgba[p + 2].to_f64() / 255.0 }, c)
+            s.rgba[p] = (d.r * 255.0).to_u8()
+            s.rgba[p + 1] = (d.g * 255.0).to_u8()
+            s.rgba[p + 2] = (d.b * 255.0).to_u8()
+        }
+    }
+}
+
+/// A piece on the tiny timeline, from tick to tick. Row 0 is the pictures, row 1 the sound.
+@derive(Copy)
+priv struct Piece { row: i64, from: i64, to: i64, ink: (u8, u8, u8) }
+
+priv fn Sheet.strip(mut s: Sheet, pieces: Vec<Piece>, t: i64) {
+    let rows = [DEMO_H + 6, DEMO_H + 27]
+    for p in pieces { s.box(p.from * DEMO_W / DEMO_LOOP + 1, rows[p.row.to_u64()], (p.to - p.from) * DEMO_W / DEMO_LOOP - 2, 18, p.ink) }
+    s.box(t * DEMO_W / DEMO_LOOP, DEMO_H + 2, 2, STRIP - 2, INK)
+}
+
+/// How loud a drawn voice is at `x` of 320, from 0 to 100: words with gaps between them.
+priv fn voice_at(x: i64) -> i64 {
+    let word = x % 80
+    if word > 58 { return 0 }
+    let shape = std.num.min<i64>(word, 58 - word) * 5
+    std.num.min<i64>(shape, 90) * (55 + (x * 37 + x * x % 41) % 45) / 100
+}
+
+priv fn hiss_at(x: i64) -> i64 { 9 + (x * 7919 % 13) }
+
+/// A big waveform around height `mid`, at most `most` dots to each side.
+priv fn Sheet.wave(mut s: Sheet, mid: i64, most: i64, ink: (u8, u8, u8), loud: |i64| -> i64) {
+    let x: i64 = 2
+    while x < DEMO_W - 2 {
+        let h = std.num.clamp<i64>(loud(x) * most / 100, if ink.0 == MARK.0 { 0 } else { 1 }, most)
+        if h > 0 { s.box(x, mid - h, 2, h * 2, ink) }
+        x += 3
+    }
+}
+
+/// The colour settings a word is shown with: what is wrong first, and what it is made into.
+priv fn shades(word: str) -> Option<(Clip, Clip)> {
+    let (a, b) = (Clip { id: 0, start: 0, len: 1 }, Clip { id: 0, start: 0, len: 1 })
+    match word {
+        "Exposure" => { a.brightness = 45; b.brightness = 110 }
+        "Contrast" => { a.contrast = 55; b.contrast = 125 }
+        "White balance" => { a.warmth = 60; a.tint = -15 }
+        "Warmth" => { a.warmth = -35; b.warmth = 40 }
+        "Tint" => { a.tint = -70 }
+        "Saturation" => { a.saturation = 35; b.saturation = 160 }
+        "Highlights" => { a.highlights = 80; a.brightness = 115; b.highlights = -60; b.brightness = 115 }
+        "Shadows" => { a.shadows = -90; a.brightness = 70; b.shadows = 70; b.brightness = 90 }
+        "Colour correction" => { a.contrast = 60; a.warmth = 45; a.brightness = 70; b.contrast = 108 }
+        "Grade" | "LUT" => { b.warmth = 28; b.contrast = 118; b.saturation = 88; b.shadows = 15; b.highlights = -20 }
+        "Black and white" => { b.saturation = 0; b.contrast = 112 }
+        _ => return .None
+    }
+    .Some((a, b))
+}
+
+/// Whether the example is a picture before and after, side by side.
+pub fn two_sided(word: str) -> bool { shades(word) is .Some(_) || TWO_SIDES.find_index({ w => w == word }) is .Some(_) }
+
+const TWO_SIDES: [str; 6] = ["Noise reduction", "Levels", "EQ", "Compression", "Room tone", "Filler words"]
+
+/// What the window writes over the example at tick `t`.
+pub fn demo_words(word: str, t: i64) -> Option<Laid> {
+    let say: Vec<str> = ["Bread", "in", "ten", "minutes"]
+    match word {
+        "Title" => .Some(Laid { text: "Bread in ten minutes", look: .Title })
+        "Lower third" => if t >= 8 { .Some(Laid { text: "Ana, baker", look: .Label }) } else { .None }
+        "Captions" => .Some(Laid { text: if t % 24 < 12 { "so today we are" } else { "making fresh bread" }, look: .Caption })
+        "Animated text" => .Some(Laid { text: say[(t / 6 % 4).to_u64()].clone(), look: .Title })
+        "Safe zone" => .Some(Laid { text: "Words here", look: .Caption })
+        "Hook" => if t < 24 { .Some(Laid { text: "Never buy bread again", look: .Hook }) } else { .None }
+        "Cold open" => if t >= 18 && t < 30 { .Some(Laid { text: "How it began", look: .Title }) } else { .None }
+        // The usual words first, then the person's own.
+        "Branding" => .Some(Laid { text: "Bread in ten minutes", look: if t < 24 { .Caption } else { .Hook } })
+        "Call to action" => .Some(Laid { text: "Follow for part two", look: .Hook })
+        _ => .None
+    }
+}
+
+/// How tall the example of `word` is.
+pub fn demo_height(word: str) -> i64 {
+    if shades(word) is .Some(_) || two_sided(word) || word == "Ducking" || word == "Dead air" || word == "Safe zone" { DEMO_H } else { DEMO_H + STRIP }
+}
+
+/// What to write over the left and the right half: which side, or which moment, is before the change.
+pub fn demo_sides(word: str, t: i64) -> (str, str) {
+    if two_sided(word) { return ("Before", "After") }
+    if word == "Stabilise" || word == "Blurred background" || word == "Match the shots" { return (if t < DEMO_LOOP / 2 { "Before" } else { "After" }, "") }
+    ("", "")
+}
+
+/// The example of `word` at tick `t`.
+pub fn demo_frame(word: str, t: i64, r: Reel) -> Sheet {
+    let s = blank(DEMO_W, demo_height(word))
+    if shades(word) is .Some((a, b)) {
+        s.lay(r, View { shot: 0, k: t / 2 })
+        s.grade(0, DEMO_W / 2, a)
+        s.grade(DEMO_W / 2, DEMO_W, b)
+        s.box(DEMO_W / 2 - 1, 0, 2, DEMO_H, INK)
+        return s
+    }
+    let half = DEMO_LOOP / 2
+    let (a, b, c, talk, song) = (PICTURE_A, PICTURE_B, PICTURE_C, HEARD, SONG)
+    let first = View { shot: 0, k: t % DEMO_SHOT }
+    let second = View { shot: 1, k: t % DEMO_SHOT }
+    let on: Vec<Piece> = []
+    match word {
+        "Hard cut" => {
+            s.lay(r, if t < half { first } else { second })
+            on = [p(0, 0, 24, a), p(0, 24, 48, b), p(1, 0, 24, talk), p(1, 24, 48, song)]
+        }
+        "Jump cut" => {
+            // The first half plays on, then skips ahead in the same shot.
+            s.lay(r, View { shot: 0, k: if t < half { t / 3 } else { 14 + (t - half) / 3 }, zoom: if t < half { 100 } else { 104 } })
+            on = [p(0, 0, 24, a), p(0, 24, 48, a), p(1, 0, 24, talk), p(1, 24, 48, talk)]
+        }
+        "J-cut" | "L-cut" => {
+            s.lay(r, if t < half { first } else { second })
+            let turn: i64 = if word == "J-cut" { 14 } else { 34 }
+            on = [p(0, 0, 24, a), p(0, 24, 48, b), p(1, 0, turn, a), p(1, turn, 48, b)]
+        }
+        "Cutaway" | "B-roll" | "Voice-over" | "A-roll" => {
+            let all = word == "Voice-over"
+            let none = word == "A-roll"
+            let over = all || !none && t >= 14 && t < 36
+            s.lay(r, if over { if all && t >= half { View { shot: 2, k: t % DEMO_SHOT, zoom: 130 } } else { second } } else { first })
+            on = if all { [p(0, 0, 24, b), p(0, 24, 48, c), p(1, 0, 48, talk)] } else if none { [p(0, 0, 48, a), p(1, 0, 48, talk)] } else { [p(0, 0, 14, a), p(0, 14, 36, b), p(0, 36, 48, a), p(1, 0, 48, talk)] }
+        }
+        "Match cut" => {
+            // A round thing in the same place in both shots.
+            let ink = if t < half { ((214u8, 208u8, 196u8), (120u8, 88u8, 66u8)) } else { ((250u8, 222u8, 130u8), (96u8, 150u8, 196u8)) }
+            s.box(0, 0, DEMO_W, DEMO_H, ink.1)
+            if t >= half { s.box(0, 140, DEMO_W, 40, (84u8, 128u8, 84u8)) }
+            s.disc(160, 84, 50, ink.0)
+            if t < half { s.disc(160, 84, 36, (232u8, 228u8, 218u8)) }
+            on = [p(0, 0, 24, a), p(0, 24, 48, b), p(1, 0, 48, song)]
+        }
+        "Cut to the beat" | "Montage" => {
+            let long: i64 = if word == "Montage" { 6 } else { 8 }
+            let n = t / long
+            s.lay(r, View { shot: n % 3, k: n * 5 % DEMO_SHOT + t % long, zoom: 100 + n % 2 * 35, x: 30 + n * 10 })
+            for i in 0..DEMO_LOOP / long { on.push(p(0, i * long, i * long + long, if i % 3 == 0 { a } else if i % 3 == 1 { b } else { c })) }
+            on.push(p(1, 0, 48, song))
+        }
+        "Crossfade" => {
+            s.lay(r, View { shot: 0, k: t * 23 / 32 })
+            if t >= 18 { s.lay(r, View { shot: 1, k: (t - 18) * 23 / 30, mix: std.num.min<i64>((t - 18) * 100 / 12, 100) }) }
+            on = [p(0, 0, 30, a), p(0, 18, 48, b), p(0, 18, 30, (135u8, 123u8, 126u8)), p(1, 0, 24, talk), p(1, 24, 48, song)]
+        }
+        "Fade" => {
+            let dim = std.num.clamp<i64>(std.num.min<i64>(t * 100 / 12, (47 - t) * 100 / 12), 0, 100)
+            s.lay(r, View { shot: 0, k: t / 2, dim })
+            on = [p(0, 0, 48, a), p(1, 0, 48, talk)]
+        }
+        "Dip to black" => {
+            let dim = std.num.clamp<i64>((t - half).abs() * 100 / 7 - 12, 0, 100)
+            s.lay(r, View { shot: if t < half { 0 } else { 1 }, k: t % DEMO_SHOT, dim })
+            on = [p(0, 0, 23, a), p(0, 25, 48, b), p(1, 0, 23, talk), p(1, 25, 48, song)]
+        }
+        "Split" => {
+            s.lay(r, View { shot: 0, k: t / 2 })
+            on = if t < 16 { [p(0, 0, 48, a), p(1, 0, 48, talk)] } else { [p(0, 0, 24, a), p(0, 24, 48, a), p(1, 0, 24, talk), p(1, 24, 48, talk)] }
+        }
+        "Trim" => {
+            let start = std.num.clamp<i64>(t - 8, 0, 16)
+            s.lay(r, View { shot: 0, k: start })
+            on = [p(0, start, 48, a), p(1, start, 48, talk)]
+        }
+        "Ripple delete" => {
+            let gone = t >= 12
+            let shift = std.num.clamp<i64>(t - 20, 0, 14)
+            s.lay(r, if t < 24 { first } else { second })
+            on = [p(0, 0, 16, a), p(1, 0, 16, talk), p(0, 30 - shift, 48 - shift, b), p(1, 30 - shift, 48 - shift, song)]
+            if !gone { on.push(p(0, 16, 30, MARK)); on.push(p(1, 16, 30, MARK)) }
+        }
+        "Wipe" => {
+            s.lay(r, first)
+            let edge = std.num.clamp<i64>((t - 14) * DEMO_W / 20, 0, DEMO_W)
+            if edge > 0 {
+                let under = blank(DEMO_W, DEMO_H)
+                under.lay(r, second)
+                for y in 0..DEMO_H { for x in 0..edge * 4 { let q = (y * DEMO_W * 4 + x).to_u64(); s.rgba[q] = under.rgba[q] } }
+                if edge < DEMO_W { s.box(edge - 1, 0, 3, DEMO_H, INK) }
+            }
+            on = [p(0, 0, 24, a), p(0, 24, 48, b)]
+        }
+        "Punch in" => {
+            let close = t >= 16 && t < 36
+            s.lay(r, View { shot: 0, k: t / 2, zoom: if close { 145 } else { 100 }, x: 46, y: 30 })
+            on = [p(0, 0, 16, a), p(0, 16, 36, (134u8, 166u8, 200u8)), p(0, 36, 48, a), p(1, 0, 48, talk)]
+        }
+        "Slow zoom" => {
+            s.lay(r, View { shot: 0, k: 6 + t / 8, zoom: 100 + t * 35 / DEMO_LOOP, x: 46, y: 34 })
+            on = [p(0, 0, 48, a)]
+        }
+        "Pan" => {
+            s.lay(r, View { shot: 1, k: 8, zoom: 170, x: t * 100 / (DEMO_LOOP - 1), y: 60 })
+            on = [p(0, 0, 48, b)]
+        }
+        "Reframe" => {
+            // The tall crop goes along; what it leaves out is dark.
+            let go = std.num.clamp<i64>((t - 8) * 100 / 30, 0, 100)
+            let x = 40 + go * 110 / 100
+            s.lay(r, View { shot: 1, k: t / 2, dim: 35 })
+            let bright = blank(DEMO_W, DEMO_H)
+            bright.lay(r, View { shot: 1, k: t / 2 })
+            for y in 0..DEMO_H { for col in x * 4..(x + 101) * 4 { let q = (y * DEMO_W * 4 + col).to_u64(); s.rgba[q] = bright.rgba[q] } }
+            s.box(x, 0, 2, DEMO_H, INK)
+            s.box(x + 99, 0, 2, DEMO_H, INK)
+            on = [p(0, 0, 48, b)]
+        }
+        "Establishing shot" => {
+            s.lay(r, if t < 18 { second } else { View { shot: 0, k: t % DEMO_SHOT, zoom: 120, y: 30 } })
+            on = [p(0, 0, 18, b), p(0, 18, 48, a), p(1, 18, 48, talk)]
+        }
+        "Picture in picture" => {
+            s.lay(r, second)
+            s.box(210, 10, 100, 58, INK)
+            s.lay(r, View { shot: 0, k: t % DEMO_SHOT, left: 212, top: 12, w: 96, h: 54 })
+            on = [p(0, 0, 48, b), p(1, 0, 48, talk)]
+        }
+        "Stabilise" => {
+            let shake = [(3i64, -4i64), (-6, 2), (5, 5), (-2, -6), (7, 1), (-5, 4), (2, -3), (-7, -2)]
+            let (dx, dy) = if t < half { shake[(t % 8).to_u64()] } else { (0i64, 0i64) }
+            s.lay(r, View { shot: 1, k: t % DEMO_SHOT, zoom: 112, dx, dy })
+            on = [p(0, 0, 24, MARK), p(0, 24, 48, b)]
+        }
+        "Slow motion" | "Speed ramp" => {
+            let k = if word == "Slow motion" { if t < 12 { t } else { 12 + (t - 12) / 4 } } else if t < 5 { t * 3 } else if t < 9 { 15 + (t - 5) } else { 19 + (t - 9) / 8 }
+            s.lay(r, View { shot: 1, k })
+            on = if word == "Slow motion" { [p(0, 0, 12, b), p(0, 12, 48, c)] } else { [p(0, 0, 5, b), p(0, 5, 9, a), p(0, 9, 48, c)] }
+        }
+        "Freeze frame" => {
+            s.lay(r, View { shot: 1, k: if t < 12 { t } else if t < 34 { 12 } else { t - 22 } })
+            on = [p(0, 0, 12, b), p(0, 12, 34, INK), p(0, 34, 48, b), p(1, 0, 48, talk)]
+        }
+        "Blurred background" => {
+            // First with bars, then with a soft copy behind.
+            if t >= half {
+                let small = blank(DEMO_W, DEMO_H)
+                small.lay(r, View { shot: 0, k: t % DEMO_SHOT, zoom: 180, y: 40, dim: 70 })
+                s.soften(small)
+            } else { s.box(0, 0, DEMO_W, DEMO_H, (0u8, 0u8, 0u8)) }
+            s.lay(r, View { shot: 0, k: t % DEMO_SHOT, left: 109, top: 0, w: 101, h: 180 })
+            on = [p(0, 0, 24, MARK), p(0, 24, 48, a)]
+        }
+        "Match the shots" => {
+            // The second shot is cold until it is matched.
+            let cold = Clip { id: 0, start: 0, len: 1, warmth: -60, brightness: 80, contrast: 85 }
+            s.lay(r, View { shot: 0, k: t / 2, left: 0, w: 159, h: 180 })
+            s.lay(r, View { shot: 0, k: t / 2 + 1, left: 161, w: 159, h: 180, zoom: 130, y: 30 })
+            if t < half { s.grade(161, DEMO_W, cold) }
+            on = [p(0, 0, 24, a), p(0, 24, 48, a)]
+        }
+        "Ducking" => {
+            let playing = t * DEMO_W / DEMO_LOOP
+            s.wave(56, 40, HEARD, { x => if x > 90 && x < 240 { voice_at(x) } else { 0 } })
+            s.wave(134, 34, WORDS, { x => (if x > 82 && x < 250 { 25 } else { 85 }) * (70 + x * 31 % 30) / 100 })
+            s.box(playing, 0, 2, DEMO_H, INK)
+        }
+        "Noise reduction" => s.wave(90, 74, HEARD, { x => if x < DEMO_W / 2 { std.num.max<i64>(voice_at(x), hiss_at(x) * 2) } else { voice_at(x) } })
+        "Room tone" => s.wave(90, 74, HEARD, { x => if x % 160 > 60 && x % 160 < 110 { if x < DEMO_W / 2 { 0 } else { hiss_at(x) } } else { std.num.max<i64>(voice_at(x), hiss_at(x)) } })
+        "Levels" => s.wave(90, 74, HEARD, { x => if x < 80 { voice_at(x) * 30 / 100 } else if x < DEMO_W / 2 { voice_at(x) * 115 / 100 } else { voice_at(x) * 75 / 100 } })
+        "Compression" => s.wave(90, 74, HEARD, { x => let n = voice_at(x) * (35 + x % 80); if x < DEMO_W / 2 { n / 90 } else { 38 + n / 260 } * (if voice_at(x) == 0 { 0 } else { 1 }) })
+        "Filler words" => {
+            s.wave(90, 74, HEARD, { x => if x < DEMO_W / 2 { if x > 62 && x < 100 { 0 } else { voice_at(x) } } else { voice_at(x * 80 / 72) } })
+            s.wave(90, 74, MARK, { x => if x > 62 && x < 98 { 26 } else { 0 } })
+        }
+        "Dead air" => {
+            let shift = std.num.clamp<i64>((t - 16) * 9, 0, 130)
+            s.wave(90, 74, HEARD, { x => if x < 90 { voice_at(x + 80) } else if x < 230 - shift { 0 } else if x < DEMO_W - shift { voice_at(x + shift) } else { 0 } })
+            if t < 16 { s.box(92, 40, 134, 100, RAISED) }
+        }
+        "EQ" => {
+            // Bars from low to high; the right side has less boom and more crispness.
+            for i in 0..9i64 {
+                let h = [120i64, 132, 110, 84, 66, 52, 38, 26, 16][i.to_u64()]
+                let to = [62i64, 80, 92, 88, 80, 82, 88, 72, 48][i.to_u64()]
+                s.box(10 + i * 16, 160 - h, 12, h, if i < 3 { MARK } else { HEARD })
+                s.box(170 + i * 16, 160 - to, 12, to, HEARD)
+            }
+        }
+        "Sound effect" => {
+            let hit = t >= half && t < half + 8
+            s.lay(r, View { shot: 1, k: t % DEMO_SHOT, zoom: if hit { 128 - (t - half) * 3 } else { 100 } })
+            on = [p(0, 0, 48, b), p(1, 24, 32, WORDS)]
+        }
+        "Safe zone" => {
+            s.box(0, 0, DEMO_W, DEMO_H, (0u8, 0u8, 0u8))
+            s.lay(r, View { shot: 0, k: t % DEMO_SHOT, left: 109, w: 101, h: 180 })
+            s.box(109, 0, 101, 21, MARK)
+            s.box(109, 141, 101, 39, MARK)
+            s.box(196, 74, 14, 67, MARK)
+        }
+        "Hook" | "Cold open" => {
+            let start: i64 = if word == "Hook" { 24 } else { 18 }
+            if t < start { s.lay(r, View { shot: 1, k: t, zoom: 125 }) } else if word == "Cold open" && t < 30 { s.box(0, 0, DEMO_W, DEMO_H, (0u8, 0u8, 0u8)) } else { s.lay(r, first) }
+            on = if word == "Hook" { [p(0, 0, 24, MARK), p(0, 24, 48, a)] } else { [p(0, 0, 18, MARK), p(0, 18, 30, WORDS), p(0, 30, 48, a)] }
+        }
+        "Watermark" => {
+            s.lay(r, if t < 16 { first } else if t < 32 { second } else { View { shot: 2, k: t % DEMO_SHOT, zoom: 130 } })
+            // A round badge that stays while the shots change.
+            s.disc(290, 28, 17, INK)
+            s.disc(290, 28, 13, MARK)
+            s.disc(290, 28, 5, INK)
+            on = [p(0, 0, 16, a), p(0, 16, 32, b), p(0, 32, 48, c), p(1, 0, 48, WORDS)]
+        }
+        "Branding" => {
+            s.lay(r, first)
+            if t >= half { s.disc(290, 28, 17, INK); s.disc(290, 28, 13, MARK) }
+            on = [p(0, 0, 24, a), p(0, 24, 48, WORDS)]
+        }
+        "Retake" => {
+            // Two tries at the same line; the second one is kept.
+            let two = t >= half
+            s.lay(r, View { shot: 0, k: if two { t - half } else { t / 2 }, zoom: if two { 104 } else { 100 } })
+            on = [p(0, 0, 24, MARK), p(0, 24, 48, a), p(1, 0, 8, MARK), p(1, 12, 18, MARK), p(1, 24, 48, talk)]
+        }
+        "Pacing" => {
+            // One long shot, then short ones.
+            let n = if t < half { 0 } else { (t - half) / 6 + 1 }
+            s.lay(r, View { shot: n % 3, k: if n == 0 { t / 2 } else { t % 6 + n * 3 }, zoom: 100 + n % 2 * 30 })
+            on = [p(0, 0, 24, a), p(0, 24, 30, b), p(0, 30, 36, c), p(0, 36, 42, a), p(0, 42, 48, b), p(1, 0, 48, song)]
+        }
+        _ => {
+            s.lay(r, first)
+            on = [p(0, 0, 48, a), p(1, 0, 48, talk)]
+        }
+    }
+    if two_sided(word) && on.is_empty() { s.box(DEMO_W / 2 - 1, 0, 2, DEMO_H, INK) }
+    if !on.is_empty() { s.strip(on, t) }
+    s
+}
+
+priv fn p(row: i64, from: i64, to: i64, ink: (u8, u8, u8)) -> Piece { Piece { row, from, to, ink } }
+
+/// Fills the picture with a soft copy of `from`: squares of 16 dots, blended into each other.
+priv fn Sheet.soften(mut s: Sheet, from: Sheet) {
+    let (cols, rows) = (DEMO_W / 16 + 1, DEMO_H / 16 + 2)
+    let few: Vec<i64> = []
+    for r in 0..rows { for c in 0..cols { for k in 0..3i64 {
+        let sum: i64 = 0
+        for y in 0..4i64 { for x in 0..4i64 {
+            let (px, py) = (std.num.min<i64>(c * 16 + x * 4, DEMO_W - 1), std.num.min<i64>(r * 16 + y * 4, DEMO_H - 1))
+            sum += from.rgba[((py * DEMO_W + px) * 4 + k).to_u64()].to_i64()
+        } }
+        few.push(sum / 16)
+    } } }
+    for y in 0..DEMO_H { for x in 0..DEMO_W { for k in 0..3i64 {
+        let (c, r, fx, fy) = (x / 16, y / 16, x % 16, y % 16)
+        let i = ((r * cols + c) * 3 + k).to_u64()
+        let down = (cols * 3).to_u64()
+        let up = few[i] * (16 - fx) + few[i + 3] * fx
+        let low = few[i + down] * (16 - fx) + few[i + down + 3] * fx
+        s.rgba[((y * DEMO_W + x) * 4 + k).to_u64()] = ((up * (16 - fy) + low * fy) / 256).to_u8()
+    } } }
+}

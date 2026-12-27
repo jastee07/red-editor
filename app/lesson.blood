@@ -1,0 +1,307 @@
+/// The words of editing, in the window: a list to browse and search, and a page for each word with a
+/// small moving example. The words themselves are in `core/dictionary.blood`.
+namespace red
+
+/// The tab the words are on. Tab 3 belongs to the style.
+pub const WORDS_TAB: u64 = 4
+
+pub enum LearnDo {
+    /// Shows the list of one topic.
+    Topic { topic: Topic }
+    Open { word: str }
+    Close
+    Find { text: str }
+    /// Puts the example request in the chat box.
+    Try
+    /// Sends the example request for what is pointed at.
+    Use
+}
+
+pub struct Lesson {
+    all: Vec<Term>
+    find: str = ""
+    topic: Topic = .Cuts
+    open: Option<u64> = .None
+    /// The example as it is drawn now, and the moment in it.
+    picture: ui.ImageId
+    tick: i64 = 0
+}
+
+pub fn Lesson.new() -> Lesson { Lesson { all: dictionary(), picture: ui.ImageId.none() } }
+
+pub fn Model.learn(mut s: Model, what: LearnDo) needs { std.sys.Fs } {
+    match what {
+        .Topic { topic } => {
+            s.lesson.topic = topic
+            s.lesson.open = .None
+            s.lesson.find = ""
+            s.tab = WORDS_TAB
+        }
+        .Open { word } => {
+            let .Some(i) = find_term(s.lesson.all, word) else { return }
+            s.lesson.open = .Some(i)
+            s.lesson.topic = s.lesson.all[i].topic
+            s.lesson.tick = 0
+            s.tab = WORDS_TAB
+        }
+        .Close => s.lesson.open = .None
+        .Find { text } => { s.lesson.find = text.clone(); s.lesson.open = .None }
+        .Try => {
+            let .Some(i) = s.lesson.open else { return }
+            s.draft = s.lesson.all[i].ask.clone()
+            s.tab = 0
+            s.back = 0
+        }
+        .Use => {
+            let .Some(i) = s.lesson.open else { return }
+            let ask = s.lesson.all[i].ask.clone()
+            s.ask(ask, "")
+        }
+    }
+}
+
+// ---- Drawing it ----
+
+/// A word that opens its page, wherever it is needed.
+pub fn word_link(mut v: ui.View<Msg>, key: str, label: str, word: str, w: ui.Sizing, ink: ui.Color) {
+    let st = v.style(ui.Style {
+        color: .Some(ink), hover_color: .Some(c_words()), pressed_color: .Some(c_words()), bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), pressed_bg: .Some(ui.Color.clear())
+        pad: ui.Insets.zero(), font: ui.Font.sized(12.0, ui.FACE_REGULAR)
+    })
+    v.button_box(key, label, w, .Hug, st, .Learn { what: .Open { word: word.clone() } })
+}
+
+/// A button that opens the words about one part of editing.
+pub fn topic_link(mut v: ui.View<Msg>, key: str, label: str, topic: Topic) { press(mut v, key, label, .Quiet, .Learn { what: .Topic { topic } }) }
+
+pub fn words_tab(s: Model, mut v: ui.View<Msg>) {
+    let top = v.style(ui.Style { pad: ui.Insets { left: 14.0, right: 14.0, top: 6.0, bottom: 6.0 } })
+    v.col("find", ui.Box { w: .Fill, gap: 8.0, style: top }) { mut v =>
+        let field = v.style(ui.Style {
+            bg: .Some(c_room()), hover_bg: .Some(c_room()), pressed_bg: .Some(c_room()), border: .Some(c_lit()), border_w: 1.0
+            color: .Some(c_ink()), caret_ink: .Some(c_ink()), radius: 8.0, pad: ui.Insets.xy(11.0, 8.0), font: ui.Font.sized(13.5, ui.FACE_REGULAR)
+        })
+        v.field("q", "Search: jump cut, or \"too orange\"", s.lesson.find, ui.FieldSpec { w: .Fill, h: .Fixed(38.0), style: field }, |move text| .Learn { what: .Find { text: move text } })
+        if s.lesson.find.trim().is_empty() && s.lesson.open is .None {
+            v.row("topics", ui.Box { w: .Fill, gap: 0.0 }) { mut v =>
+                for i in 0..TOPICS.len {
+                    let on = TOPICS[i] == s.lesson.topic
+                    let st = v.style(ui.Style {
+                        bg: .Some(if on { c_raised() } else { ui.Color.clear() }), hover_bg: .Some(c_raised()), pressed_bg: .Some(c_raised())
+                        color: .Some(if on { c_ink() } else { c_soft() }), hover_color: .Some(c_ink()), pressed_color: .Some(c_ink())
+                        radius: 6.0, pad: ui.Insets.xy(7.5, 5.0), font: ui.Font.sized(12.0, ui.FACE_MEDIUM)
+                    })
+                    v.button_styled("t${i}", TOPICS[i].name(), st, .Learn { what: .Topic { topic: TOPICS[i] } })
+                }
+            }
+        }
+    }
+    if s.lesson.open is .Some(i) { one_word(s, s.lesson.all[i], mut v); return }
+    let list = v.style(ui.Style { pad: ui.Insets.xy(8.0, 2.0) })
+    v.scroll("list", ui.Box { w: .Fill, h: .Fill, gap: 1.0, style: list }) { mut v =>
+        let found = look_up(s.lesson.all, s.lesson.find)
+        let asked = !s.lesson.find.trim().is_empty()
+        if found.is_empty() {
+            let none = v.style(ui.Style { pad: ui.Insets.xy(8.0, 6.0) })
+            v.col("none", ui.Box { w: .Fill, style: none }) { mut v =>
+                v.text("t", "No word for that here. Ask your editor in Talk, in your own words.", words(mut v, 13.0, ui.FACE_REGULAR, c_soft()))
+            }
+        }
+        for t in found {
+            if !asked && t.topic != s.lesson.topic { continue }
+            let st = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(c_raised()), pressed_bg: .Some(c_raised()), radius: 6.0, pad: ui.Insets.xy(8.0, 6.0) })
+            v.col("w${t.word}", ui.Box { w: .Fill, gap: 2.0, style: st }) { mut v =>
+                v.row("n", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                    v.text("t", t.word, words(mut v, 13.5, ui.FACE_SEMIBOLD, c_ink()))
+                    if t.able == .No { v.text("no", "Not in Red yet", words(mut v, 11.5, ui.FACE_REGULAR, c_words())) }
+                }
+                v.text("w", t.what, words(mut v, 12.5, ui.FACE_REGULAR, c_soft()))
+            }
+            v.on_click(.Learn { what: .Open { word: t.word.clone() } })
+        }
+    }
+}
+
+priv fn one_word(s: Model, t: Term, mut v: ui.View<Msg>) {
+    let page = v.style(ui.Style { pad: ui.Insets.xy(14.0, 2.0) })
+    v.scroll("page", ui.Box { w: .Fill, h: .Fill, gap: 9.0, style: page }) { mut v =>
+        v.row("head", ui.Box { w: .Fill, align: .Center }) { mut v =>
+            v.text("word", t.word, words(mut v, 18.0, ui.FACE_SEMIBOLD, c_ink()))
+            v.space()
+            press(mut v, "all", if s.lesson.find.trim().is_empty() { "All words" } else { "Back" }, .Quiet, .Learn { what: .Close })
+        }
+        v.text("what", t.what, words(mut v, 14.0, ui.FACE_REGULAR, c_ink()))
+        example(s, t, mut v)
+        if t.able != .Yes {
+            let st = v.style(ui.Style { bg: .Some(c_raised()), radius: 6.0, pad: ui.Insets.xy(10.0, 7.0) })
+            v.col("able", ui.Box { w: .Fill, style: st }) { mut v =>
+                v.text("t", if t.able == .No { "Red cannot do this yet. ${t.instead}" } else { t.instead.clone() }, words(mut v, 12.5, ui.FACE_REGULAR, c_words()))
+            }
+        }
+        for (key, name, text) in [("when", "When", t.when.clone()), ("like", match t.topic { .Sound => "How it sounds", .Cuts | .Story => "How it feels", _ => "How it looks" }, t.like.clone())] {
+            v.col(key, ui.Box { w: .Fill, gap: 1.0 }) { mut v =>
+                v.text("n", name, words(mut v, 12.0, ui.FACE_SEMIBOLD, c_soft()))
+                v.text("t", text, words(mut v, 13.0, ui.FACE_REGULAR, c_ink()))
+            }
+        }
+        let quote = v.style(ui.Style { bg: .Some(c_room()), radius: 8.0, pad: ui.Insets.all(11.0) })
+        v.col("ask", ui.Box { w: .Fill, gap: 8.0, style: quote }) { mut v =>
+            v.text("n", if t.able == .No { "Ask for this instead" } else { "Ask for it like this" }, words(mut v, 12.0, ui.FACE_SEMIBOLD, c_soft()))
+            v.text("t", t.ask, words(mut v, 14.0, ui.FACE_MEDIUM, c_ink()))
+            v.row("do", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                let ready = s.busy.is_empty() && s.shown.length() > 0
+                if ready && s.pointed() is .Some(p) {
+                    press(mut v, "use", if p.clip != 0 { "Do it to this clip" } else { "Do it at ${clock(p.span.from)}" }, .Main, .Learn { what: .Use })
+                    press(mut v, "try", "Put in chat", .Plain, .Learn { what: .Try })
+                } else { press(mut v, "try", "Put in chat", .Main, .Learn { what: .Try }) }
+            }
+            if s.pointed() is .None && s.shown.length() > 0 {
+                v.text("tip", "Highlight part of the timeline first, and it happens just there.", words(mut v, 12.0, ui.FACE_REGULAR, c_soft()))
+            }
+        }
+        let other = ""
+        for i in 0..std.num.min<u64>(t.also.len(), 4) { other.push(if i == 0 { "" } else { ", " }); other.push(t.also[i]) }
+        v.text("also", "People also say: ${other}", words(mut v, 12.0, ui.FACE_REGULAR, c_soft()))
+        if !s.notice.is_empty() { told_you(s, mut v) }
+        v.spacer("foot", .Fill, .Fixed(8.0))
+    }
+}
+
+/// The moving example, with its words laid over it.
+priv fn example(s: Model, t: Term, mut v: ui.View<Msg>) {
+    let (w, h) = (DEMO_W.to_f32(), demo_height(t.word).to_f32())
+    let st = v.style(ui.Style { bg: .Some(c_room()), radius: 6.0, clip_children: true })
+    v.stack("example", ui.Box { w: .Fixed(w), h: .Fixed(h), style: st }) { mut v =>
+        if !s.lesson.picture.is_none() { v.image("p", ui.Size { w, h }, s.lesson.picture) }
+        let (left, right) = demo_sides(t.word, s.lesson.tick)
+        for (key, x, side) in [("a", 6.0f32, left), ("b", DEMO_W.to_f32() / 2.0 + 6.0, right)] {
+            if side.is_empty() { continue }
+            v.col(key, ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                v.spacer("y", .Fill, .Fixed(6.0))
+                v.row("r", ui.Box { w: .Fill }) { mut v =>
+                    v.spacer("x", .Fixed(x), .Fixed(1.0))
+                    let st = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x000000, 0.6)), radius: 4.0, pad: ui.Insets.xy(6.0, 2.0) })
+                    v.row("tag", ui.Box { w: .Hug, h: .Hug, style: st }) { mut v => v.text("t", side, words(mut v, 11.0, ui.FACE_MEDIUM, c_ink())) }
+                }
+            }
+        }
+        if demo_words(t.word, s.lesson.tick) is .Some(l) { laid(l, t.word == "Safe zone", mut v) }
+    }
+}
+
+/// Words on the example, set about as they are in a video.
+priv fn laid(l: Laid, small: bool, mut v: ui.View<Msg>) {
+    let (down, size, ink, paper) = match l.look {
+        .Title => (72.0f32, 24.0f32, c_ink(), ui.Color.from_rgb(0x000000, 0.35))
+        .Caption => (118.0f32, if small { 11.0f32 } else { 17.0f32 }, c_ink(), ui.Color.from_rgb(0x000000, 0.45))
+        .Label => (140.0f32, 13.0f32, c_ink(), ui.Color.from_rgb(0x000000, 0.7))
+        .Hook => (22.0f32, 16.0f32, c_room(), c_ink())
+    }
+    v.col("laid", ui.Box { w: .Fill, h: .Fill, align: if l.look == .Label { .Start } else { .Center } }) { mut v =>
+        v.spacer("y", .Fill, .Fixed(down))
+        v.row("r", ui.Box { w: if l.look == .Label { .Fill } else { .Hug }, h: .Hug }) { mut v =>
+            if l.look == .Label { v.spacer("x", .Fixed(16.0), .Fixed(1.0)) }
+            let st = v.style(ui.Style { bg: .Some(paper), radius: 3.0, pad: ui.Insets.xy(8.0, 3.0) })
+            v.row("b", ui.Box { w: .Hug, h: .Hug, style: st }) { mut v => v.text("t", l.text, words(mut v, size, ui.FACE_BOLD, ink)) }
+        }
+    }
+}
+
+// ---- Making the examples ----
+
+/// Makes the pictures of the example that is open. Kept by `main.blood`.
+pub struct Tutor {
+    kid: Kid
+    dots: std.bytes.Bytes
+    reel: Reel
+    drawn: bool
+    /// The footage the reel is made from, and the footage it should be: file and frame, twice.
+    from: (u64, i64, u64, i64)
+    word: str
+    due: u64
+}
+
+pub fn Tutor.new() -> Tutor {
+    Tutor { kid: Kid.empty(), dots: std.bytes.Bytes.new(), reel: Reel { dots: std.bytes.Bytes.new(), own: false }, drawn: false, from: (0, 0, 0, 0), word: "", due: 0 }
+}
+
+pub fn Tutor.end(move t: Tutor) needs { std.sys.Process } {
+    let Tutor { kid, .. } = move t
+    kid.end()
+}
+
+/// The footage to show an example with: what is pointed at or on show, and something else beside it.
+priv fn Model.show_with(s: Model) -> (u64, i64, u64, i64) {
+    let e = s.shown
+    let a: Option<(u64, i64)> = .None
+    if s.pointed() is .Some(p) {
+        for (ti, ci) in e.under_highlight(p) {
+            let c = e.tracks[ti].clips[ci]
+            if a is .None && e.tracks[ti].kind == .Video { a = .Some((c.media, c.src_in + c.source_len(std.num.max<i64>(p.span.from - c.start, 0)))) }
+        }
+    }
+    if a is .None {
+        for t in e.tracks {
+            if t.kind != .Video || t.clips.is_empty() || a is .Some(_) { continue }
+            let c = t.clips[t.clip_at(s.at) ?? 0]
+            a = .Some((c.media, c.src_in + c.source_len(c.len) / 3))
+        }
+    }
+    let .Some((media, at)) = a else { return (0, 0, 0, 0) }
+    for m in e.media { if m.id != media && m.kind != .Audio && m.of == 0 { return (media, at, m.id, m.frames / 3) } }
+    let far = if e.find_media(media) is .Some(mi) { e.media[mi].frames * 3 / 4 } else { 0 }
+    (media, at, media, far)
+}
+
+/// Reads both shots small, one after the other, as raw dots.
+priv fn reel_command(root: str, e: Edit, from: (u64, i64, u64, i64)) -> Option<std.sys.Command> {
+    let args: Vec<str> = []
+    let filter = ""
+    let shots = [(from.0, from.1), (from.2, from.3)]
+    for i in 0..2u64 {
+        let .Some(mi) = e.find_media(shots[i].0) else { return .None }
+        let m = e.media[mi]
+        let long = DEMO_SHOT.to_f64() / DEMO_RATE.to_f64()
+        let start = std.f64.max(std.f64.min(seconds(shots[i].1), seconds(m.frames) - long), 0.0)
+        if m.kind == .Image { for a in ["-loop", "1", "-framerate", "${DEMO_RATE}"] { args.push(a.clone()) } } else { args.push("-ss"); args.push(decimal(start, 2)) }
+        for a in ["-t", decimal(long, 2), "-i", media_path(root, m)] { args.push(a.clone()) }
+        filter.push("[${i}:v]fps=${DEMO_RATE}:start_time=0,scale=${DEMO_W}:${DEMO_H}:force_original_aspect_ratio=increase,crop=${DEMO_W}:${DEMO_H},setsar=1,tpad=stop=-1:stop_mode=clone,trim=end_frame=${DEMO_SHOT},format=rgba[v${i}];")
+    }
+    filter.push("[v0][v1]concat=n=2:v=1:a=0[v]")
+    for a in ["-filter_complex", filter, "-map", "[v]", "-f", "rawvideo", "pipe:1"] { args.push(a.clone()) }
+    .Some(ffmpeg(root, args))
+}
+
+/// The next picture of the open example, when it is time for one.
+pub fn Tutor.tend(mut t: Tutor, mut s: Model, now: u64) -> Option<Picture> needs { std.sys.Process } {
+    let .Some(i) = s.lesson.open else { t.word = ""; return .None }
+    if s.tab != WORDS_TAB { return .None }
+    if !t.drawn { t.reel = drawn_reel(); t.drawn = true }
+    let word = s.lesson.all[i].word.clone()
+    if word != t.word {
+        t.word = word.clone()
+        t.due = now
+        let want = s.show_with()
+        // Their own footage, once ffmpeg has read it. Until then, and without any, the drawings.
+        if want != t.from {
+            t.from = want
+            t.dots.clear()
+            if t.reel.own { t.reel = drawn_reel() }
+            if reel_command(s.root, s.shown, want) is .Some(cmd) { let _ = try t.kid.start(cmd, "", false) }
+        }
+    }
+    if t.kid.busy() {
+        let _ = t.kid.hear(mut t.dots, REEL_BYTES)
+        if t.dots.len() >= REEL_BYTES {
+            t.kid.stop()
+            t.reel = Reel { dots: std.mem.replace<std.bytes.Bytes>(mut t.dots, std.bytes.Bytes.new()), own: true }
+        }
+    }
+    if now < t.due { return .None }
+    t.due = now + 1_000_000_000 / DEMO_RATE.to_u64()
+    let f = demo_frame(word, s.lesson.tick, t.reel)
+    s.lesson.tick = (s.lesson.tick + 1) % DEMO_LOOP
+    let rgba = std.bytes.Bytes.with_capacity(f.rgba.len())
+    rgba.push_bytes(f.rgba.view_of())
+    .Some(Picture { rgba: move rgba, w: f.w, h: f.h })
+}

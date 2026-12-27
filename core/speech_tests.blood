@@ -51,7 +51,7 @@ test "pauses come out and a little quiet stays" {
     red.action_tests.done(mut e, [.Place { media: 10, from: .Some(1.0), to: .Some(10.0) }])
     let quiet = Map.new<u64, Vec<(i64, i64)>>()
     quiet.insert(10, [(0i64, 45i64), (120, 180), (290, 400)])
-    let (cuts, saved) = e.tighten(quiet, 4)
+    let (cuts, saved) = e.tighten(quiet, 4, [])
     assert cuts == 3
     assert saved == (45 - 30 - 4) + (60 - 8) + (300 - 290 - 4)
     assert e.fault() == .None && e.tracks[0].clips[0].src_in == 41

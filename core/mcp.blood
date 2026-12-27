@@ -59,7 +59,7 @@ pub fn answer(root: str, line: str) -> str needs { std.sys.Env, std.sys.Fs, std.
             let known: Vec<str> = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
             let version = if known.contains(q.params.protocolVersion) { q.params.protocolVersion.clone() } else { VERSION }
             let info = r#""capabilities":{"tools":{}},"serverInfo":{"name":"red","title":"Red video editor","version":"0.1.0"}"#
-            result(q.id, "{\"protocolVersion\":\"${version}\",${info},\"instructions\":${quote(red.GUIDE)}}")
+            result(q.id, "{\"protocolVersion\":\"${version}\",${info},\"instructions\":${quote(red.guide())}}")
         }
         "ping" => result(q.id, "{}")
         "tools/list" => {

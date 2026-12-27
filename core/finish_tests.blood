@@ -1,0 +1,147 @@
+namespace red.finish_tests
+
+priv fn done(mut e: red.Edit, actions: Vec<red.Action>) { red.action_tests.done(mut e, actions) }
+
+test "a slow zoom carries on through a split" {
+    let e = red.action_tests.sample()
+    done(mut e, [.Place { media: 10, from: .Some(0.0), to: .Some(10.0) }])
+    let id = e.tracks[0].clips[0].id
+    done(mut e, [.Set { clip: id, style: red.Style { zoom_from: .Some(100), zoom_to: .Some(120), dissolve: .Some(0.5) } }, .Split { clip: id, at: 5.0 }])
+    let (a, b) = (e.tracks[0].clips[0].clone(), e.tracks[0].clips[1].clone())
+    assert a.zoom_from == 100 && a.zoom_to == 110
+    assert b.zoom_from == 110 && b.zoom_to == 120
+    assert a.dissolve == 15 && b.dissolve == 0
+}
+
+test "sound taken off its picture lands on a sound track at the same moment" {
+    let e = red.action_tests.sample()
+    done(mut e, [.Place { media: 10, from: .Some(1.0), to: .Some(5.0) }])
+    let id = e.tracks[0].clips[0].id
+    done(mut e, [.DetachSound { clip: id }])
+    assert e.tracks[0].clips[0].volume == 0
+    let found = false
+    for t in e.tracks {
+        if t.kind != .Audio || t.music { continue }
+        for c in t.clips { if c.media == 10 && c.start == 0 && c.src_in == 30 && c.len == 120 && c.volume == 100 { found = true } }
+    }
+    assert found
+    let again = try { e.apply_all([.DetachSound { clip: id }])?; "" } catch { red.Refused { why } => why }
+    assert again != ""
+}
+
+test "parts cut together are given in the times before any cut" {
+    let e = red.action_tests.sample()
+    done(mut e, [.Place { media: 10, from: .Some(0.0), to: .Some(10.0) }])
+    let gone = e.cut_all([(60, 90), (200, 230), (80, 100)])
+    assert gone == 70
+    assert e.length() == 230
+    assert e.fault() == .None
+    assert e.tracks[0].clips[1].src_in == 100 && e.tracks[0].clips[2].src_in == 230
+}
+
+test "ums are found and the words beside them are left whole" {
+    let words: Vec<red.Spoken> = [
+        red.Spoken { text: "First,", from: 0, to: 10 }, red.Spoken { text: "um,", from: 14, to: 20 }
+        red.Spoken { text: "you", from: 21, to: 25 }, red.Spoken { text: "Uh", from: 25, to: 30 }, red.Spoken { text: "umbrella", from: 40, to: 50 }
+    ]
+    assert red.filler_ranges(words) == [(12, 21), (25, 32)]
+}
+
+test "words are put where they are heard, not in the silence beside them" {
+    // Half a second of silence, a word, a gap, and two words that run together.
+    let levels: Vec<u8> = []
+    for (long, level) in [(15i64, 4u8), (10i64, 150u8), (12i64, 6u8), (8i64, 150u8), (1i64, 128u8), (9i64, 152u8), (20i64, 5u8)] { for _ in 0..long { levels.push(level) } }
+    let w: Vec<red.Word> = [
+        red.Word { text: "Hello,", from: 0.0, to: 1.2 }, red.Word { text: "at", from: 1.2, to: 1.9 }, red.Word { text: "home.", from: 1.9, to: 2.5 }
+    ]
+    let out = red.place_words(w, [20, 40, 50], levels)
+    let at: Vec<(i64, i64)> = []
+    for o in out { at.push((red.frames(o.from), red.frames(o.to))) }
+    assert at == [(15, 25), (37, 45), (45, 55)]
+}
+
+test "a blue, dark picture is brought back to neutral" {
+    let shot: Vec<red.Dot> = []
+    for i in 0..200i64 {
+        let y = 0.02 + i.to_f64() / 200.0 * 0.5
+        shot.push(red.Dot { r: y * 0.8, g: y, b: y * 1.25 })
+    }
+    let s = red.correct(shot, .None)
+    let c = red.Clip { id: 0, start: 0, len: 1 }
+    c.brightness = s.brightness ?? 100
+    c.contrast = s.contrast ?? 100
+    c.saturation = s.saturation ?? 100
+    c.warmth = s.warmth ?? 0
+    c.tint = s.tint ?? 0
+    c.shadows = s.shadows ?? 0
+    c.highlights = s.highlights ?? 0
+    let after: Vec<red.Dot> = []
+    for d in shot { after.push(red.graded_dot(d, c)) }
+    let (was, now) = (red.tones(shot), red.tones(after))
+    assert c.warmth > 20
+    assert (now.red - now.blue).abs() < (was.red - was.blue).abs() / 2.0
+    assert now.middle > was.middle + 0.05
+    assert now.bright > was.bright + 0.2
+}
+
+test "a good picture is hardly touched" {
+    let shot: Vec<red.Dot> = []
+    for i in 0..200i64 {
+        let y = 0.04 + i.to_f64() / 200.0 * 0.9
+        shot.push(red.Dot { r: y, g: y * 0.98, b: y * 0.8 })
+    }
+    let s = red.correct(shot, .None)
+    assert ((s.brightness ?? 100) - 100).abs() <= 12
+    assert ((s.contrast ?? 100) - 100).abs() <= 12
+}
+
+test "a quiet clip is told from a loud one, and its background from its talking" {
+    let quiet: Vec<u8> = []
+    // 50 frames of talking at -30 dB and 50 of room noise at -60 dB.
+    for _ in 0..50 { quiet.push(132u8) }
+    for _ in 0..50 { quiet.push(72u8) }
+    let h = red.judge(quiet)
+    assert (h.speech + 30.0).abs() < 0.5
+    assert (h.noise + 60.0).abs() < 0.5
+}
+
+test "the beat of a click at 120 a minute is found" {
+    let pcm: Vec<u8> = []
+    // 12 seconds at 12000 samples a second, with a short thump every half second.
+    for i in 0..144000u64 {
+        let k = i % 6000
+        let v: i64 = if k < 240 { if (k / 40) % 2 == 0 { 20000 } else { -20000 } } else { 0 }
+        let u = (if v < 0 { v + 65536 } else { v }).to_u64()
+        pcm.push((u % 256).to_u8())
+        pcm.push((u / 256).to_u8())
+    }
+    let b = red.beat_of(pcm)
+    assert (b.tempo - 120.0).abs() < 1.0
+    for t in b.at {
+        let off = t * 2.0 - std.f64.round(t * 2.0)
+        assert off.abs() < 0.08
+    }
+}
+
+test "no scraps are left between cuts or at the ends" {
+    let e = red.action_tests.sample()
+    done(mut e, [.Place { media: 10, from: .Some(0.0), to: .Some(10.0) }])
+    let quiet = Map.new<u64, Vec<(i64, i64)>>()
+    quiet.insert(10, [(100, 140)])
+    let (cuts, saved) = e.tighten(quiet, 4, [(3, 20), (80, 101), (280, 297)])
+    assert cuts == 3
+    assert saved == 20 + 56 + 20
+    for c in e.tracks[0].clips { assert c.len > 6 }
+}
+
+test "music is never taken for a voice" {
+    let e = red.action_tests.sample()
+    done(mut e, [.Place { media: 10, to: .Some(5.0) }, .Place { media: 13 }])
+    let songs: u64 = 0
+    for t in e.tracks { for c in t.clips {
+        assert e.on_music(c.id) == t.music
+        if t.music { songs += 1; assert !red.voices(e).contains(c.id) }
+    } }
+    assert songs == 1
+    assert !e.on_music(9999)
+}
