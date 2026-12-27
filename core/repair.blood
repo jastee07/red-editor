@@ -1,0 +1,142 @@
+/// Repairs that need a look at the footage first: colour, and shaky pictures.
+namespace red
+
+/// The moments of a clip its colour is judged by.
+const LOOKS: i64 = 4
+
+/// Dots from clip `c` as it was shot, or with its own colour settings.
+priv fn sample_clip(root: str, e: Edit, c: Clip, own: bool) -> Vec<Dot> needs { std.sys.Fs, std.sys.Process } fails { Refused } {
+    let one = Edit { format: .Youtube, media: e.media.clone(), next_id: e.next_id, tracks: [Track { id: 1, name: "", kind: .Video }] }
+    // The whole picture without its zoom, bars or place on the screen.
+    let bare = Clip { id: c.id, media: c.media, start: 0, len: c.len, src_in: c.src_in, speed: c.speed, focus_x: c.focus_x, focus_y: c.focus_y }
+    let long = c.len
+    one.tracks[0].clips.push(move bare)
+    let out: Vec<Dot> = []
+    ready(root)?
+    for i in 0..LOOKS {
+        for d in dots_of(still(root, one, long * (2 * i + 1) / (2 * LOOKS), 128, 72)?, 11) { out.push(if own { graded_dot(d, c) } else { d }) }
+    }
+    out
+}
+
+priv fn seen_clip(e: Edit, id: u64) -> Clip fails { Refused } {
+    let .Some((ti, ci)) = e.find_clip(id) else { fail Refused { why: "There is no clip ${id}." } }
+    if e.tracks[ti].kind != .Video { fail Refused { why: "Clip ${id} has no picture." } }
+    e.tracks[ti].clips[ci].clone()
+}
+
+/// Corrects the colour of the clips `ids`: to a clean, natural picture, or to look like the clip
+/// `like`. Clips cut from the same file get the same settings, so a cut never changes the colour.
+pub fn fix_color(root: str, who: Author, ids: Vec<u64>, like: Option<u64>) -> str
+    needs { std.sys.Fs, std.sys.Process } fails { Refused } {
+    let e = load(root)?.edit
+    let goal: Option<Tones> = if like is .Some(id) { .Some(tones(sample_clip(root, e, seen_clip(e, id)?, true)?)) } else { .None }
+    let out = if goal is .Some(g) { "The clip to match: ${g.words()}\n" } else { "" }
+    let fixes: Vec<Action> = []
+    let files: Vec<u64> = []
+    for id in ids {
+        let media = seen_clip(e, id)?.media
+        if !files.contains(media) { files.push(media) }
+    }
+    for media in files {
+        let dots: Vec<Dot> = []
+        let same: Vec<u64> = []
+        for id in ids {
+            let c = seen_clip(e, id)?
+            if c.media != media || like == .Some(id) { continue }
+            same.push(id)
+            // Three clips of a file say enough about its light.
+            if same.len() <= 3 { for d in sample_clip(root, e, c, false)? { dots.push(d) } }
+        }
+        if same.is_empty() { continue }
+        let style = correct(dots, goal)
+        let after = Clip { id: 0, start: 0, len: 1 }
+        after.brightness = style.brightness ?? 100
+        after.contrast = style.contrast ?? 100
+        after.saturation = style.saturation ?? 100
+        after.warmth = style.warmth ?? 0
+        after.tint = style.tint ?? 0
+        after.shadows = style.shadows ?? 0
+        after.highlights = style.highlights ?? 0
+        let now: Vec<Dot> = []
+        for d in dots { now.push(graded_dot(d, after)) }
+        let names = ""
+        for id in same {
+            fixes.push(.Set { clip: id, style: style.clone() })
+            if !names.is_empty() { names.push(", ") }
+            names.push("${id}")
+        }
+        out.push("clip ${names}\n  as shot: ${tones(dots).words()}\n  now: ${tones(now).words()}\n")
+        out.push("  set brightness ${after.brightness}, contrast ${after.contrast}, saturation ${after.saturation}, warmth ${after.warmth}, tint ${after.tint}, shadows ${after.shadows}, highlights ${after.highlights}\n")
+    }
+    if !fixes.is_empty() {
+        let _ = change(root, who, if like is .Some(_) { "Matched the colours" } else { "Corrected the colour" }, { mut e => try e.apply_all(fixes) })?
+    }
+    out
+}
+
+/// Clips with a picture.
+pub fn pictures(e: Edit) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for t in e.tracks { if t.kind == .Video && !t.hidden { for c in t.clips { out.push(c.id) } } }
+    out
+}
+
+/// Steadies the picture of clip `id`. The steady picture is a new file beside the project; the
+/// person's own file is not touched.
+pub fn steady(root: str, who: Author, id: u64) needs { std.sys.Fs, std.sys.Process } fails { Refused } {
+    let e = load(root)?.edit
+    let c = seen_clip(e, id)?
+    let m = media_named(e, c.media)?
+    if m.kind != .Video { fail Refused { why: "\"${m.name}\" is a photo, so it cannot shake." } }
+    if m.steady { fail Refused { why: "Clip ${id} is steady already." } }
+    // A second more on each side, so the clip can still be made longer.
+    let from = std.num.max<i64>(c.src_in - FPS, 0)
+    let to = std.num.min<i64>(c.src_in + c.source_len(c.len) + FPS, m.frames)
+    let key = "${m.id}-${from}-${to}"
+    let dir = std.path.join(red_dir(root), "made")
+    let _ = try std.sys.Fs.make_dir_all(dir)
+    let out = std.path.join(dir, "steady-${key}.mp4")
+    let path = media_path(root, m)
+    if !there(out) {
+        defer clear(cache_dir(root), "shake-${key}")
+        let span: Vec<str> = ["-ss", decimal(seconds(from), 3), "-t", decimal(seconds(to - from), 3), "-i", path]
+        let look = span.clone()
+        for a in ["-vf", "vidstabdetect=shakiness=7:accuracy=15:result=shake-${key}.trf", "-an", "-f", "null", "-"] { look.push(a.clone()) }
+        try { let _ = run_tool(ffmpeg(root, look), 1_000_000)? } catch {
+            Refused { why } => fail Refused { why: if why.contains("vidstab") || why.contains("No such filter") { "This ffmpeg cannot steady a picture. `red doctor` says which one can." } else { why.clone() } }
+        }
+        let make = span.clone()
+        let half = "shake-${key}.mp4"
+        for a in [
+            "-vf", "vidstabtransform=input=shake-${key}.trf:smoothing=20:optzoom=1:interpol=bicubic,format=yuv420p"
+            "-c:v", "libx264", "-preset", "medium", "-crf", "16", "-c:a", "aac", "-b:a", "256k", half.clone()
+        ] { make.push(a.clone()) }
+        let _ = run_tool(ffmpeg(root, make), 1_000_000)?
+        try { std.sys.Fs.rename(std.path.join(cache_dir(root), half), out)? } catch { err => fail trouble("Could not save the steady picture", err) }
+    }
+    let own = ".red/made/steady-${key}.mp4"
+    let made = probe(root, own)?
+    let _ = change(root, who, "Steadied a clip", { mut e => e.swap_steady(id, made, m, own, from) })?
+}
+
+/// Puts the steady file in the place of the shaky one, showing the same moments.
+priv fn Edit.swap_steady(mut e: Edit, id: u64, made: Media, m: Media, own: str, from: i64) -> Result<(), Refused> {
+    let new = if e.media.find_index({ o => o.path == own }) is .Some(i) { e.media[i].id } else {
+        let id = e.new_id()
+        let copy = made.clone()
+        copy.id = id
+        copy.name = m.name.clone()
+        copy.path = own.clone()
+        copy.steady = true
+        copy.of = m.id
+        copy.of_from = from
+        e.media.push(move copy)
+        id
+    }
+    let .Some((ti, ci)) = e.find_clip(id) else { return .Err(Refused { why: "Clip ${id} was removed meanwhile." }) }
+    e.tracks[ti].clips[ci].media = new
+    e.tracks[ti].clips[ci].src_in = std.num.max<i64>(e.tracks[ti].clips[ci].src_in - from, 0)
+    for p in mut e.tracks[ti].clips[ci].follow { p.at -= from }
+    .Ok(())
+}

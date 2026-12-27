@@ -1,0 +1,193 @@
+/// Colour correction. The same sums are done here on a few sampled dots, to find good settings, and
+/// by ffmpeg on the whole picture, to show them.
+namespace red
+
+/// One dot of a picture, each part from 0 to 1.
+@derive(Copy, Eq, Show)
+pub struct Dot { pub r: f64, pub g: f64, pub b: f64 }
+
+/// The settings as numbers for the sums.
+@derive(Copy)
+priv struct Grade { r: f64, g: f64, b: f64, gamma: f64, contrast: f64, low: f64, high: f64, colour: f64 }
+
+priv fn grade_of(c: Clip) -> Grade {
+    let warm = c.warmth.to_f64() / 100.0
+    let pink = c.tint.to_f64() / 100.0
+    // Lifting shadows and easing highlights can go further than the other way before tones cross.
+    let low = c.shadows.to_f64() / 100.0
+    let high = c.highlights.to_f64() / 100.0
+    Grade {
+        r: 1.0 + warm * 0.25 + pink * 0.08, g: 1.0 - pink * 0.16, b: 1.0 - warm * 0.25 + pink * 0.08
+        gamma: std.f64.pow(2.0, (100 - c.brightness).to_f64() / 100.0)
+        contrast: c.contrast.to_f64() / 100.0
+        low: if low > 0.0 { low * 0.5 } else { low * 0.25 }
+        high: if high > 0.0 { high * 0.25 } else { high * 0.5 }
+        colour: c.saturation.to_f64() / 100.0
+    }
+}
+
+/// The ffmpeg filter for a clip's colour. Leaves the picture in BT.709.
+pub fn grade_filter(c: Clip) -> str {
+    let g = grade_of(c)
+    let out = "scale=in_color_matrix=bt709:in_range=tv,format=gbrp,lutrgb="
+    let parts = [("r", g.r), ("g", g.g), ("b", g.b)]
+    for i in 0..3u64 {
+        if i > 0 { out.push(":") }
+        let (name, gain) = parts[i]
+        out.push("${name}='st(0,pow(clip(val/255*${decimal(gain, 4)},0,1),${decimal(g.gamma, 4)}));")
+        out.push("st(0,clip((ld(0)-0.5)*${decimal(g.contrast, 4)}+0.5,0,1));")
+        out.push("255*clip(ld(0)+4*(${decimal(g.low, 4)})*ld(0)*pow(1-ld(0),3)+4*(${decimal(g.high, 4)})*pow(ld(0),3)*(1-ld(0)),0,1)'")
+    }
+    out.push(",scale=out_color_matrix=bt709:out_range=tv,format=yuv420p")
+    if c.saturation != 100 { out.push(",eq=saturation=${decimal(g.colour, 2)}") }
+    out
+}
+
+priv fn unit(x: f64) -> f64 { std.f64.clamp(x, 0.0, 1.0) }
+
+priv fn tone(x: f64, gain: f64, g: Grade) -> f64 {
+    let a = unit((std.f64.pow(unit(x * gain), g.gamma) - 0.5) * g.contrast + 0.5)
+    let n = 1.0 - a
+    unit(a + 4.0 * g.low * a * n * n * n + 4.0 * g.high * a * a * a * n)
+}
+
+/// `d` as it looks with the colour settings of `c`.
+pub fn graded_dot(d: Dot, c: Clip) -> Dot { shade(d, grade_of(c)) }
+
+priv fn shade(d: Dot, g: Grade) -> Dot {
+    let (r, gr, b) = (tone(d.r, g.r, g), tone(d.g, g.g, g), tone(d.b, g.b, g))
+    let y = dot_light(Dot { r, g: gr, b })
+    Dot { r: unit(y + (r - y) * g.colour), g: unit(y + (gr - y) * g.colour), b: unit(y + (b - y) * g.colour) }
+}
+
+priv fn dot_light(d: Dot) -> f64 { d.r * 0.2126 + d.g * 0.7152 + d.b * 0.0722 }
+
+/// What a picture is like as a whole.
+@derive(Copy, Eq, Show)
+pub struct Tones {
+    /// How light the darkest, middle and lightest parts are, from 0 to 1.
+    pub dark: f64
+    pub middle: f64
+    pub bright: f64
+    /// Red and blue against green in the parts that are nearly grey: 0 is neutral.
+    pub red: f64
+    pub blue: f64
+    pub colour: f64
+}
+
+pub fn tones(dots: Vec<Dot>) -> Tones {
+    let lights: Vec<f64> = []
+    let rs: f64 = 0.0
+    let gs: f64 = 0.0
+    let bs: f64 = 0.0
+    let weights: f64 = 0.0
+    let colour: f64 = 0.0
+    for d in dots {
+        let y = dot_light(d)
+        lights.push(y)
+        let top = std.f64.max(d.r, std.f64.max(d.g, d.b))
+        let spread = top - std.f64.min(d.r, std.f64.min(d.g, d.b))
+        colour += spread
+        // Greys show the colour of the light. Strong colours are the things themselves, and very dark
+        // or blown-out dots say nothing.
+        let grey = 1.0 - unit(spread / std.f64.max(top, 0.05) / 0.45)
+        let w = if y < 0.08 || top > 0.97 { 0.0 } else { grey * grey + 0.002 }
+        rs += d.r * w
+        gs += d.g * w
+        bs += d.b * w
+        weights += w
+    }
+    lights.sort_by({ a, b => if a < b { .Less } else if a > b { .Greater } else { .Equal } })
+    let n = lights.len()
+    if n == 0 { return Tones { dark: 0.0, middle: 0.5, bright: 1.0, red: 0.0, blue: 0.0, colour: 0.0 } }
+    let green = std.f64.max(gs, 0.0001)
+    Tones {
+        dark: lights[n * 2 / 100], middle: lights[n / 2], bright: lights[n * 98 / 100]
+        red: if weights > 0.0 { rs / green - 1.0 } else { 0.0 }, blue: if weights > 0.0 { bs / green - 1.0 } else { 0.0 }
+        colour: colour / n.to_f64()
+    }
+}
+
+/// Colour settings that bring `dots` close to `goal`. Without a goal, to a clean, natural picture:
+/// neutral greys, a full range from dark to light and a middle that is easy to see. Gentle on
+/// purpose: night should stay night.
+pub fn correct(dots: Vec<Dot>, goal: Option<Tones>) -> Style {
+    let now = tones(dots)
+    let matching = goal is .Some(_)
+    let want = if goal is .Some(g) { g } else {
+        Tones {
+            dark: 0.04, middle: std.f64.clamp(0.45 * 0.65 + now.middle * 0.35, 0.2, 0.62), bright: 0.93
+            red: now.red * 0.12, blue: now.blue * 0.12, colour: std.f64.clamp(now.colour, 0.16, 0.32)
+        }
+    }
+    let best = Clip { id: 0, start: 0, len: 1 }
+    let score = miss(dots, best, want, matching)
+    // Tries each setting a little up and down, with smaller and smaller steps.
+    for step in [16i64, 8, 4, 2, 2] {
+        for _ in 0..4 {
+            let better = false
+            for knob in 0..7i64 {
+                for way in [step, 0 - step] {
+                    let c = best.clone()
+                    turn(mut c, knob, way)
+                    let s = miss(dots, c, want, matching)
+                    if s < score - 0.000001 { best = move c; score = s; better = true }
+                }
+            }
+            if !better { break }
+        }
+    }
+    Style {
+        brightness: .Some(best.brightness), contrast: .Some(best.contrast), saturation: .Some(best.saturation)
+        warmth: .Some(best.warmth), tint: .Some(best.tint), shadows: .Some(best.shadows), highlights: .Some(best.highlights)
+    }
+}
+
+priv fn turn(mut c: Clip, knob: i64, by: i64) {
+    match knob {
+        0 => c.brightness = std.num.clamp<i64>(c.brightness + by, 30, 170)
+        1 => c.contrast = std.num.clamp<i64>(c.contrast + by, 70, 140)
+        2 => c.saturation = std.num.clamp<i64>(c.saturation + by, 70, 140)
+        3 => c.warmth = std.num.clamp<i64>(c.warmth + by, -100, 100)
+        4 => c.tint = std.num.clamp<i64>(c.tint + by, -90, 90)
+        5 => c.shadows = std.num.clamp<i64>(c.shadows + by, -50, 50)
+        _ => c.highlights = std.num.clamp<i64>(c.highlights + by, -40, 40)
+    }
+}
+
+/// How far `dots` with the settings of `c` are from `want`. Strong settings cost a little, so
+/// nothing is turned without a reason.
+priv fn miss(dots: Vec<Dot>, c: Clip, want: Tones, matching: bool) -> f64 {
+    let g = grade_of(c)
+    let after: Vec<Dot> = []
+    for d in dots { after.push(shade(d, g)) }
+    let t = tones(after)
+    let out = 0.0
+    for off in [t.dark - want.dark, t.middle - want.middle, t.bright - want.bright] { out += off * off * 1.5 }
+    for off in [t.red - want.red, t.blue - want.blue, t.colour - want.colour] { out += off * off }
+    let price = if matching { 0.000001 } else { 0.000003 }
+    for v in [c.brightness - 100, c.contrast - 100, c.saturation - 100, c.shadows, c.highlights] { out += (v * v).to_f64() * price }
+    // The colour of the light is measured on greys, so it can be trusted more.
+    for v in [c.warmth, c.tint] { out += (v * v).to_f64() * 0.000001 }
+    out
+}
+
+/// Every fourth or so dot of an RGBA picture, enough to judge it by.
+pub fn dots_of(rgba: Vec<u8>, step: u64) -> Vec<Dot> {
+    let out: Vec<Dot> = []
+    let i: u64 = 0
+    while i + 3 < rgba.len() {
+        out.push(Dot { r: rgba[i].to_f64() / 255.0, g: rgba[i + 1].to_f64() / 255.0, b: rgba[i + 2].to_f64() / 255.0 })
+        i += step * 4
+    }
+    out
+}
+
+priv fn percent(x: f64) -> str { decimal(x * 100.0, 0) }
+
+/// `t` in words an agent can use.
+pub fn Tones.words(t: Tones) -> str {
+    let cast = if t.red - t.blue > 0.08 { "warm" } else if t.blue - t.red > 0.08 { "cool" } else { "neutral" }
+    let green = if t.red + t.blue < -0.12 { ", greenish" } else if t.red + t.blue > 0.12 { ", pinkish" } else { "" }
+    "darkest ${percent(t.dark)}, middle ${percent(t.middle)}, lightest ${percent(t.bright)} of 100; light is ${cast}${green}; colour strength ${percent(t.colour)}"
+}

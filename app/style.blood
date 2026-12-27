@@ -1,0 +1,189 @@
+/// The Style tab: how every video of this person looks, in a few plain choices.
+namespace red
+
+/// A choice made in the tab.
+@derive(Eq)
+pub enum StyleDo {
+    Font { captions: bool, name: str }
+    Ink { part: u64, color: str }
+    Look { captions: bool, look: Look }
+    Place { corner: Corner }
+    Size { size: i64 }
+    Pick { what: str }
+    NoLogo
+    Use
+    Learn
+    Back
+}
+
+/// "" is Red's own choice.
+const INKS: [str; 8] = ["#FFFFFF", "#141414", "#FFD400", "#FF7A1A", "#E5392E", "#FF6FB5", "#3DA5FF", "#3CCB7F"]
+
+priv fn Model.restyle(mut s: Model, c: BrandChange) needs { std.sys.Fs } {
+    try { s.brand = change_brand(s.home, { mut b => try b.alter(c) })?; s.notice = "" } catch { Refused { why } => s.notice = why.clone() }
+}
+
+pub fn Model.house(mut s: Model, what: StyleDo) needs { std.sys.Fs } {
+    match what {
+        .Font { captions, name } => {
+            let l = LetterChange { font: .Some(name.clone()) }
+            s.restyle(if captions { BrandChange { caption: l } } else { BrandChange { title: l } })
+        }
+        .Ink { part, color } => {
+            let c: Option<str> = .Some(color.clone())
+            s.restyle(match part {
+                0 => BrandChange { title: LetterChange { ink: c } }
+                1 => BrandChange { caption: LetterChange { ink: c } }
+                // One colour for the boxes of titles and captions.
+                _ => BrandChange { title: LetterChange { paper: c.clone() }, caption: LetterChange { paper: c } }
+            })
+        }
+        .Look { captions, look } => {
+            let l = LetterChange { look: .Some(look) }
+            s.restyle(if captions { BrandChange { caption: l } } else { BrandChange { title: l } })
+        }
+        .Place { corner } => s.restyle(BrandChange { logo_corner: .Some(corner) })
+        .Size { size } => s.restyle(BrandChange { logo_size: .Some(size) })
+        .NoLogo => s.restyle(BrandChange { logo: .Some(false) })
+        .Pick { what } => { s.notice = ""; s.wants.push(.PickStyle { what: what.clone() }) }
+        .Use => {
+            s.playing = false
+            s.starting = false
+            try {
+                let was = s.project.revision
+                s.take(wear_brand(s.home, s.root, .You)?)
+                s.notice = if s.project.revision == was { "This video already follows your style." } else { "This video follows your style now. Undo takes it back." }
+            } catch { Refused { why } => s.notice = why.clone() }
+        }
+        .Learn => {
+            try {
+                let learned = learn_brand(s.home, s.root)?
+                s.brand = load_brand(s.home)?
+                s.notice = "Saved from this video: ${std.text.join(learned, ", ")}."
+            } catch { Refused { why } => s.notice = why.clone() }
+        }
+        .Back => try { s.brand = brand_back(s.home)?; s.notice = "Your style is back to how it was." } catch { Refused { why } => s.notice = why.clone() }
+    }
+}
+
+priv fn heading(mut v: ui.View<Msg>, name: str) {
+    let st = v.style(ui.Style { pad: ui.Insets { left: 0.0, right: 0.0, top: 8.0, bottom: 0.0 } })
+    v.row("h${name}", ui.Box { h: .Fixed(30.0), align: .Center, style: st }) { mut v => v.text("n", name, words(mut v, 13.0, ui.FACE_SEMIBOLD, c_ink())) }
+}
+
+/// One line of choices, the chosen one lit.
+priv fn choices(mut v: ui.View<Msg>, name: str, all: Vec<(str, bool, StyleDo)>) {
+    let row: u64 = 0
+    let i: u64 = 0
+    // As many as fit side by side, by a rough width for each letter.
+    while i < all.len() {
+        let end = i
+        let used = 66.0
+        while end < all.len() {
+            let w = all[end].0.len.to_f64() * 7.0 + 26.0
+            if end > i && used + w > SIDE - 28.0 { break }
+            used += w
+            end += 1
+        }
+        let start = i
+        v.row("c${name}${row}", ui.Box { h: .Fixed(30.0), align: .Center, gap: 2.0 }) { mut v =>
+            v.text_box("n", if start == 0 { name } else { "" }, .Fixed(62.0), .Hug, words(mut v, 12.0, ui.FACE_REGULAR, c_soft()))
+            for k in start..end { press(mut v, "o${k}", all[k].0, if all[k].1 { .Plain } else { .Quiet }, .House { what: all[k].2.clone() }) }
+        }
+        i = end
+        row += 1
+    }
+}
+
+/// Red's own colour, then a few to pick from. Any other colour can be asked for in Talk.
+priv fn swatches(mut v: ui.View<Msg>, name: str, part: u64, now: str) {
+    v.row("s${name}", ui.Box { h: .Fixed(30.0), align: .Center, gap: 5.0 }) { mut v =>
+        v.text_box("n", name, .Fixed(62.0), .Hug, words(mut v, 12.0, ui.FACE_REGULAR, c_soft()))
+        press(mut v, "own", "Usual", if now.is_empty() { .Plain } else { .Quiet }, .House { what: .Ink { part, color: "" } })
+        let all: Vec<str> = []
+        for c in INKS { all.push(c.clone()) }
+        // A colour that was asked for in words takes the last place.
+        if !now.is_empty() && !all.contains(now) { all[7] = now.clone() }
+        for c in all {
+            let (r, g, b) = brand_color(c) ?? (255, 255, 255)
+            let paint = ui.Color.from_rgb((r * 65536 + g * 256 + b).to_u32(), 1.0)
+            let on = c == now
+            let st = v.style(ui.Style { bg: .Some(paint), radius: 9.0, border_w: if on { 3.0 } else { 1.0 }, border: .Some(if on { c_ink() } else { c_lit() }) })
+            v.col("i${c}", ui.Box { w: .Fixed(18.0), h: .Fixed(18.0), style: st }) { mut v => v.spacer("x", .Fill, .Fill) }
+            v.on_click(.House { what: .Ink { part, color: c.clone() } })
+        }
+    }
+}
+
+priv fn font_row(s: Model, mut v: ui.View<Msg>, captions: bool, now: str) {
+    let all: Vec<(str, bool, StyleDo)> = [
+        ("Usual", now.is_empty(), .Font { captions, name: "" })
+        ("Clean", now == "clean", .Font { captions, name: "clean" })
+        ("Bold", now == "bold", .Font { captions, name: "bold" })
+    ]
+    for f in s.brand.fonts { all.push((short(f.name, 20), now == f.name, .Font { captions, name: f.name.clone() })) }
+    choices(mut v, "Font", all)
+}
+
+pub fn style_tab(s: Model, mut v: ui.View<Msg>) {
+    let b = s.brand.clone()
+    let list = v.style(ui.Style { pad: ui.Insets.xy(14.0, 8.0) })
+    v.scroll("house", ui.Box { w: .Fill, h: .Fill, gap: 2.0, style: list }) { mut v =>
+        v.text("w1", "Your style", words(mut v, 17.0, ui.FACE_SEMIBOLD, c_ink()))
+        v.text("w2", "Every new video starts like this. You can also just ask: \"Make my captions yellow from now on.\"", words(mut v, 13.0, ui.FACE_REGULAR, c_soft()))
+        v.spacer("air", .Fill, .Fixed(6.0))
+        v.row("do", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+            press(mut v, "use", "Use on this video", .Main, .House { what: .Use })
+            press(mut v, "learn", "Copy from this video", .Plain, .House { what: .Learn })
+        }
+
+        v.col("titles", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+            heading(mut v, "Titles")
+            choices(mut v, "Look", [
+                ("Plain", b.title.look == .Title, .Look { captions: false, look: .Title })
+                ("On a box", b.title.look == .Hook, .Look { captions: false, look: .Hook })
+            ])
+            font_row(s, mut v, false, b.title.font)
+            swatches(mut v, "Colour", 0, b.title.ink)
+        }
+        v.col("captions", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+            heading(mut v, "Captions")
+            choices(mut v, "Look", [
+                ("Outlined", b.caption.look == .Caption, .Look { captions: true, look: .Caption })
+                ("On a box", b.caption.look == .Hook, .Look { captions: true, look: .Hook })
+                ("Small", b.caption.look == .Label, .Look { captions: true, look: .Label })
+            ])
+            font_row(s, mut v, true, b.caption.font)
+            swatches(mut v, "Colour", 1, b.caption.ink)
+        }
+        if b.title.look == .Hook || b.caption.look == .Hook || b.caption.look == .Label {
+            v.col("boxes", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                heading(mut v, "Boxes behind words")
+                swatches(mut v, "Colour", 2, if b.title.paper.is_empty() { b.caption.paper } else { b.title.paper })
+            }
+        }
+        v.col("logo", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+            heading(mut v, "Logo")
+            if b.logo is .Some(l) {
+                choices(mut v, "Where", [
+                    ("Top left", l.corner == .TopLeft, .Place { corner: .TopLeft })
+                    ("Top right", l.corner == .TopRight, .Place { corner: .TopRight })
+                    ("Low left", l.corner == .BottomLeft, .Place { corner: .BottomLeft })
+                    ("Low right", l.corner == .BottomRight, .Place { corner: .BottomRight })
+                ])
+                choices(mut v, "Size", [
+                    ("Small", l.size == 6, .Size { size: 6 }), ("Medium", l.size == 9, .Size { size: 9 }), ("Large", l.size == 14, .Size { size: 14 })
+                ])
+            }
+            v.row("pick", ui.Box { h: .Fixed(32.0), align: .Center, gap: 6.0 }) { mut v =>
+                press(mut v, "choose", if b.logo is .Some(_) { "Change logo" } else { "Choose a logo" }, .Plain, .House { what: .Pick { what: "logo" } })
+                if b.logo is .Some(_) { press(mut v, "none", "Take away", .Quiet, .House { what: .NoLogo }) }
+            }
+        }
+        v.spacer("air2", .Fill, .Fixed(8.0))
+        v.row("more", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+            press(mut v, "font", "Add a font", .Plain, .House { what: .Pick { what: "font" } })
+            press(mut v, "back", "Undo last style change", .Quiet, .House { what: .Back })
+        }
+    }
+}

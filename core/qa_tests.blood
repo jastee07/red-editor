@@ -171,7 +171,7 @@ test "a phrase with one time, a mark, and a pause timed with its word are not cu
     let e = cut_of(60, 135, 100)
     let quiet = Map.new<u64, Vec<(i64, i64)>>()
     quiet.insert(10, [(72i64, 120i64)])
-    let (cuts, _) = e.tighten(quiet, 4)
+    let (cuts, _) = e.tighten(quiet, 4, [])
     assert cuts == 1 && e.tracks[0].clips[0].len == 16 && e.tracks[0].clips[1].src_in == 116
     assert listened(e, words) == []
     // Going on to something else there is still worth a look.

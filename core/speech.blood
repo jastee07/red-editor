@@ -54,10 +54,18 @@ priv fn validate_words(m: Media, t: Transcript) fails { Refused } {
 }
 
 @derive(std.Json)
-priv struct WhisperOut { transcription: Vec<WhisperPart> = [] }
+priv struct WhisperOut { transcription: Vec<WhisperPart> = [], result: WhisperTongue = WhisperTongue {} }
 
 @derive(std.Json)
-priv struct WhisperPart { offsets: WhisperSpan, text: str = "" }
+priv struct WhisperTongue { language: str = "" }
+
+@derive(std.Json)
+priv struct WhisperPart { offsets: WhisperSpan, text: str = "", tokens: Vec<WhisperToken> = [] }
+
+/// `t_dtw` is the moment the model paid attention to while it wrote this piece, in hundredths of a
+/// second, or -1.
+@derive(std.Json)
+priv struct WhisperToken { text: str = "", t_dtw: i64 = -1 }
 
 @derive(std.Json)
 priv struct WhisperSpan { from: i64, to: i64 }
@@ -78,6 +86,8 @@ pub fn transcribe(root: str, m: Media) -> Transcript needs { std.sys.Env, std.sy
     let target = generated_file(root, m)?
     if there(target) { return read_file<Transcript>(target)? }
     if !m.sound { fail Refused { why: "\"${m.name}\" has no sound." } }
+    // Skip silence. On steady audio retain the recognizer’s own timestamps.
+    if judge(levels(root, m)?).top < -62.0 { write_file(target, std.json.encode<Transcript>(Transcript {}))?; return Transcript {} }
     if std.sys.which("whisper-cli", .AllowScripts) is .None {
         fail Refused { why: "Red cannot listen to speech yet: `whisper-cli` is not installed. `red doctor` says how to add it." }
     }
@@ -94,9 +104,24 @@ pub fn transcribe(root: str, m: Media) -> Transcript needs { std.sys.Env, std.sy
     let cmd = std.sys.command("whisper-cli")
     cmd.cwd = dir.clone()
     // One word per part, split where words end.
-    cmd.args = ["-m", model, "-l", "auto", "-ml", "1", "-sow", "-oj", "-of", base.clone(), "-f", "${base}.wav"]
+    cmd.args = ["-m", model.clone(), "-l", "auto", "-ml", "1", "-sow", "-ojf", "-of", base.clone(), "-f", "${base}.wav"]
+    if attention_of(model) is .Some(name) { for a in ["-nfa", "-dtw", name] { cmd.args.push(a.clone()) } }
+    let plain = cmd.args.clone()
+    // Whisper leaves out most ums unless it is shown some first. The example is English, so speech in
+    // another language is heard again without it.
+    cmd.args.push("--prompt")
+    cmd.args.push("Um, so, uh, I was, um, thinking, uh, like, hmm, you know, um, yeah.")
     let _ = run_tool(cmd, 64_000_000)?
-    let heard = parse_whisper(read_file<WhisperOut>(std.path.join(dir, "${base}.json"))?)
+    let said = read_file<WhisperOut>(std.path.join(dir, "${base}.json"))?
+    if said.result.language != "en" && said.result.language != "" {
+        cmd.args = move plain
+        let _ = run_tool(cmd, 64_000_000)?
+        said = read_file<WhisperOut>(std.path.join(dir, "${base}.json"))?
+    }
+    let (words, marks) = parse_whisper(said)
+    let heard = Transcript { words: place_words(words, marks, levels(root, m)?) }
+    // It can also go on after the end of the file.
+    heard.words.retain({ w => frames(w.from) < m.frames })
     let turn = take_turn(root)?
     defer std.sys.Fs.close_quiet(move turn)
     if has_transcript(root, m.id) { return read_transcript(root, m.id)? }
@@ -106,15 +131,87 @@ pub fn transcribe(root: str, m: Media) -> Transcript needs { std.sys.Env, std.sy
     heard
 }
 
-priv fn parse_whisper(out: WhisperOut) -> Transcript {
-    let t = Transcript {}
+/// Whether a file is too quiet or too even to hold talking: words always stand out from the pauses
+/// between them.
+pub fn no_talking(l: Loudness) -> bool { l.top < -62.0 || l.speech - l.noise < 5.0 }
+
+/// What whisper.cpp calls the model in `file`, which it must know to time words well. `None` for a
+/// model of another kind.
+priv fn attention_of(file: str) -> Option<str> {
+    let name = std.path.file_name(file) ?? ""
+    for (part, called) in [
+        ("large-v3-turbo", "large.v3.turbo"), ("large-v3", "large.v3"), ("large-v2", "large.v2"), ("large-v1", "large.v1")
+        ("medium.en", "medium.en"), ("medium", "medium"), ("small.en", "small.en"), ("small", "small")
+        ("base.en", "base.en"), ("base", "base"), ("tiny.en", "tiny.en"), ("tiny", "tiny")
+    ] { if name.starts_with("ggml-${part}") { return .Some(called.clone()) } }
+    .None
+}
+
+/// The words, and for each a frame that is surely inside it.
+priv fn parse_whisper(out: WhisperOut) -> (Vec<Word>, Vec<i64>) {
+    let words: Vec<Word> = []
+    let marks: Vec<i64> = []
     for part in out.transcription {
         let text = part.text.trim()
         // Whisper marks music and noise as [MUSIC] or (laughs); those are not words.
         if text.is_empty() || text.starts_with("[") || text.starts_with("(") { continue }
-        t.words.push(Word { text, from: part.offsets.from.to_f64() / 1000.0, to: part.offsets.to.to_f64() / 1000.0 })
+        let (first, last) = (0 - 1i64, 0 - 1i64)
+        for t in part.tokens {
+            let bare = t.text.trim()
+            if t.t_dtw < 0 || bare.is_empty() || [",", ".", "!", "?", "...", "-"].find_index({ p => p == bare }) is .Some(_) { continue }
+            if first < 0 { first = t.t_dtw }
+            last = t.t_dtw
+        }
+        let (from, to) = (part.offsets.from, part.offsets.to)
+        marks.push(if first >= 0 { (first + last) * FPS / 200 } else { (from + to) * FPS / 2000 })
+        words.push(Word { text, from: from.to_f64() / 1000.0, to: to.to_f64() / 1000.0 })
     }
-    t
+    (words, marks)
+}
+
+/// Gives each word the stretch where it can be heard. The model's own ends run on into the silence
+/// after a word, and a cut there would lose or clip it. `marks` holds a frame inside each word.
+pub fn place_words(words: Vec<Word>, marks: Vec<i64>, levels: Vec<u8>) -> Vec<Word> {
+    if words.is_empty() || levels.is_empty() { return words.clone() }
+    let end = levels.len().to_i64()
+    // Two steps a decibel: a gap between words is 12 dB under the talking or more.
+    let sound = judge(levels)
+    // A constant level has no reliable landmarks for word boundaries.
+    if no_talking(sound) { return words.clone() }
+    let quiet = ((sound.speech + 84.0) * 2.0).to_i64()
+    let at: Vec<i64> = []
+    for m in marks {
+        let least = if at.is_empty() { 0 } else { at[at.len() - 1] + 1 }
+        at.push(std.num.clamp<i64>(m, std.num.min<i64>(least, end - 1), end - 1))
+    }
+    let out: Vec<Word> = []
+    let from = gap(levels, 0, at[0], quiet).1
+    for i in 0..words.len() {
+        let next = if i + 1 < at.len() { at[i + 1] } else { end }
+        let (stop, start) = gap(levels, at[i], next, quiet)
+        // The frame a word stops in belongs to it.
+        let to = std.num.max<i64>(if i + 1 < at.len() || stop < end { stop } else { end }, from + 1)
+        out.push(Word { text: words[i].text.clone(), from: seconds(from), to: seconds(to) })
+        from = std.num.max<i64>(start, to)
+    }
+    out
+}
+
+/// The quiet between two words, somewhere from frame `a` to `b`: where it starts and where it ends.
+/// Both are the quietest frame when one word runs into the next.
+priv fn gap(levels: Vec<u8>, a: i64, b: i64, quiet: i64) -> (i64, i64) {
+    if b <= a + 1 { return (b, b) }
+    let low = a + 1
+    for f in a + 1..b { if levels[f.to_u64()] < levels[low.to_u64()] { low = f } }
+    let floor = levels[low.to_u64()].to_i64()
+    if floor > quiet { return (low, low) }
+    // Up to 6 dB over the quietest frame is still the same quiet.
+    let limit = std.num.min<i64>(floor + 12, quiet)
+    if floor < 20 { limit = std.num.min<i64>(quiet - 24, 100) }
+    let (from, to) = (low, low + 1)
+    while from > a + 1 && levels[(from - 1).to_u64()].to_i64() <= limit { from -= 1 }
+    while to < b && levels[to.to_u64()].to_i64() <= limit { to += 1 }
+    (from, to)
 }
 
 /// A word where it is heard in the video.
@@ -129,26 +226,32 @@ pub struct Spoken {
     pub source_to: i64 = 0
 }
 
-/// The words heard on the timeline, in order. `t` gives each file's transcript.
+/// The words heard on the timeline, in order. `t` gives each file's transcript. Under a recorded
+/// voice the footage is turned down, so what is said in it there does not count: two people's words
+/// would be mixed into one sentence.
 pub fn spoken(e: Edit, t: Map<u64, Transcript>) -> Vec<Spoken> {
     let out: Vec<Spoken> = []
+    let over = voiced(e)
     for track in e.tracks {
         if track.muted || track.music || track.kind == .Text { continue }
         for c in track.clips {
             if !c.speed_keys.is_empty() || c.volume == 0 { continue }
-            let .Some(heard) = t.get_view(c.media) else { continue }
-            let last = c.src_in + c.source_len(c.len)
+            let (media, first) = e.origin(c.media, c.src_in)
+            let .Some(heard) = t.get_view(media) else { continue }
+            let last = first + c.source_len(c.len)
             for w in heard.words {
                 let from = frames(w.from)
                 let to = std.num.max<i64>(frames(w.to), from + 1)
                 // A word belongs to the clip that holds its middle.
                 let middle = (from + to) / 2
-                if middle < c.src_in || middle >= last { continue }
-                let a = std.num.max<i64>(c.start + (from - c.src_in) * 100 / c.speed, c.start)
-                let b = std.num.min<i64>(c.start + (to - c.src_in) * 100 / c.speed, c.end())
+                if middle < first || middle >= last { continue }
+                let a = std.num.max<i64>(c.start + (from - first) * 100 / c.speed, c.start)
+                let b = std.num.min<i64>(c.start + (to - first) * 100 / c.speed, c.end())
+                let half = (a + b) / 2
+                if !track.voice_over && over.find_index({ o => half >= o.0 && half < o.1 }) is .Some(_) { continue }
                 out.push(Spoken {
                     text: w.text.clone(), from: a, to: std.num.max<i64>(b, a + 1),
-                    media: c.media, clip: c.id, source_from: std.num.max<i64>(from, c.src_in),
+                    media, clip: c.id, source_from: std.num.max<i64>(from, first),
                     source_to: std.num.min<i64>(to, last)
                 })
             }
@@ -281,6 +384,9 @@ priv fn build_captions(mut e: Edit, words: Vec<Spoken>, per_line: i64, style: St
                 if style.y is .None { e.tracks[ti].clips[last].y = o.y }
                 if style.scale is .None { e.tracks[ti].clips[last].scale = o.scale }
                 e.tracks[ti].clips[last].look = o.look
+                if style.font is .None { e.tracks[ti].clips[last].font = o.font.clone() }
+                if style.ink is .None { e.tracks[ti].clips[last].ink = o.ink.clone() }
+                if style.paper is .None { e.tracks[ti].clips[last].paper = o.paper.clone() }
             }
             made += 1
         }
@@ -294,11 +400,33 @@ priv fn ends_phrase(word: str) -> bool {
     word.ends_with(".") || word.ends_with("?") || word.ends_with("!") || word.ends_with(",") || word.ends_with(":") || word.ends_with(";")
 }
 
+const FILLERS: [str; 10] = ["um", "umm", "uh", "uhh", "uhm", "erm", "er", "ah", "hmm", "mm"]
+
+/// The stretches where someone says "um" and the like, with nothing of the words beside them.
+pub fn filler_ranges(words: Vec<Spoken>) -> Vec<(i64, i64)> {
+    let out: Vec<(i64, i64)> = []
+    for i in 0..words.len() {
+        let bare = ""
+        for c in std.text.lower(words[i].text).chars() { if c >= 'a' && c <= 'z' { bare.push_char(c) } }
+        if FILLERS.find_index({ f => f == bare }) is .None { continue }
+        let from = if i > 0 { std.num.max<i64>(words[i].from - 2, words[i - 1].to) } else { words[i].from }
+        let to = if i + 1 < words.len() { std.num.min<i64>(words[i].to + 2, words[i + 1].from) } else { words[i].to }
+        if to > from { out.push((from, to)) }
+    }
+    out
+}
+
 /// Takes the quiet stretches out of the main track. `quiet` holds each file's silences in its own
-/// frames; `keep` frames of quiet stay on each side of a cut so speech can breathe. Returns the
-/// number of cuts and how much time they saved.
-pub fn Edit.tighten(mut e: Edit, quiet: Map<u64, Vec<(i64, i64)>>, keep: i64) -> (u64, i64) {
-    let holes: Vec<(i64, i64)> = []
+/// frames; `keep` frames of quiet stay on each side of a cut so speech can breathe. `also`
+/// holds other stretches to cut, such as ums. Returns the number of cuts and how much time they saved.
+pub fn Edit.tighten(mut e: Edit, quiet: Map<u64, Vec<(i64, i64)>>, keep: i64, also: Vec<(i64, i64)>) -> (u64, i64) {
+    e.tighten_in(quiet, keep, also, Span { from: 0, to: e.length() })
+}
+
+/// [[red.Edit.tighten]], in the stretch `only`.
+pub fn Edit.tighten_in(mut e: Edit, quiet: Map<u64, Vec<(i64, i64)>>, keep: i64, also: Vec<(i64, i64)>, only: Span) -> (u64, i64) {
+    let holes = also.clone()
+    let over = voiced(e)
     let .Some(ti) = e.tracks.find_index({ t => t.kind == .Video }) else { return (0, 0) }
     for c in e.tracks[ti].clips {
         if !c.speed_keys.is_empty() { continue }
@@ -308,14 +436,35 @@ pub fn Edit.tighten(mut e: Edit, quiet: Map<u64, Vec<(i64, i64)>>, keep: i64) ->
             let from = if a <= c.src_in { c.start } else { c.start + (a - c.src_in) * 100 / c.speed + keep }
             let to = if b >= c.src_in + c.source_len(c.len) { c.end() } else { c.start + (b - c.src_in) * 100 / c.speed - keep }
             if from >= c.end() || to <= c.start || to - from < 3 { continue }
-            holes.push((from, to))
+            // Quiet footage under a recorded voice is not a pause: someone is talking over it.
+            let at = from
+            for (start, end) in over {
+                if end <= at || start >= to { continue }
+                if start - at >= 3 { holes.push((at, start)) }
+                at = std.num.max<i64>(at, end)
+            }
+            if to - at >= 3 { holes.push((at, to)) }
         }
     }
-    let before = e.length()
-    // From the end, so earlier times stay right.
-    for i in 0..holes.len() {
-        let (from, to) = holes[holes.len() - 1 - i]
-        cut(mut e, from, to)
+    holes.sort_by({ a, b => a.0.cmp(b.0) })
+    // Cuts that nearly touch become one: what is left between them would only flash by.
+    let whole: Vec<(i64, i64)> = []
+    for (start, end) in holes {
+        let (from, to) = (std.num.max<i64>(start, only.from), std.num.min<i64>(end, only.to))
+        if to - from < 1 { continue }
+        let last = whole.try_pop()
+        if last is .Some((a, b)) {
+            if from - b < 6 { whole.push((a, std.num.max<i64>(b, to))); continue }
+            whole.push((a, b))
+        }
+        whole.push((from, to))
     }
-    (holes.len(), before - e.length())
+    // The same goes for a scrap at either end of the video.
+    let last = whole.len()
+    if last > 0 {
+        if whole[0].0 < 6 { whole[0] = (0, whole[0].1) }
+        if e.length() - whole[last - 1].1 < 6 { whole[last - 1] = (whole[last - 1].0, e.length()) }
+    }
+    let saved = e.cut_all(whole)
+    (whole.len(), saved)
 }

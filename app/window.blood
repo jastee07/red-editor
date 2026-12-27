@@ -5,7 +5,7 @@ namespace red
 /// Something for `main.blood` to do after the click has been handled.
 @derive(Eq)
 pub enum Want {
-    Agent { text: str, drawing: u64 }, StopAgent, PickFiles { media: u64 }, OpenFolder { path: str }, Export, StopExport
+    Agent { text: str, drawing: u64, over: Option<Pointed> }, StopAgent, PickFiles { media: u64 }, OpenFolder { path: str }, Export, StopExport
     /// Ask Ollama which models it has.
     ListModels
     /// Leave this video for the start screen.
@@ -13,6 +13,8 @@ pub enum Want {
     Open { path: str }
     Create { name: str }
     /// Choose a project folder that is not in the list.
+    Fix { what: str, clips: Vec<u64> }
+    PickStyle { what: str }
     Browse
 }
 
@@ -25,7 +27,6 @@ pub enum Msg {
     Stop
     Play
     Faster
-    Record
     Seek { at: i64 }
     PlayReview { revision: u64, at: i64 }
     Audition { range: SourceRange }
@@ -88,6 +89,22 @@ pub enum Msg {
     Settle { note: u64 }
     Older { by: i64 }
     Dismiss
+    Unselect
+    Slide { knob: Knob, value: i64 }
+    Slid
+    Reset { picture: bool }
+    Fix { what: str }
+    Wording { text: str }
+    Reword
+    Line { word: u64 }
+    Strike { word: u64 }
+    CutWords { whole: bool }
+    NewVersion
+    OpenVersion { id: u64 }
+    House { what: StyleDo }
+    Voice { what: VoiceMsg }
+    Learn { what: LearnDo }
+    Point { what: PointDo }
 }
 
 /// A drag on the timeline: what is held, and where the pointer went down.
@@ -121,9 +138,6 @@ pub struct Model {
     at: i64 = 0
     playing: bool = false
     rate: u64 = 1
-    recording: bool = false
-    saving_voice: bool = false
-    voice_frames: i64 = 0
     /// Play was pressed and the sound is still being mixed.
     starting: bool = false
     selected: u64 = 0
@@ -160,11 +174,34 @@ pub struct Model {
     doomed: str = ""
     picture: ui.ImageId
     posters: Vec<(u64, ui.ImageId)> = []
+    /// How loud each file is, frame by frame.
+    levels: Vec<(u64, Vec<u8>)> = []
+    /// A slider is held; `slid` is what letting go will save.
+    sliding: bool = false
+    slid: Option<(Knob, i64)> = .None
+    /// The words of the selected title, as they are being typed.
+    wording: str = ""
+    /// The repair that is running, in words, or "".
+    fixing: str = ""
+    /// What is said in the video, for the edit numbered `script_for`.
+    script: Vec<Spoken> = []
+    script_for: i64 = 0
+    /// The line that is open, by its first word, and the words struck out in it.
+    line: Option<u64> = .None
+    struck: Vec<u64> = []
+    versions: Vec<(u64, str)> = []
+    booth: Booth = Booth {}
     wants: Vec<Want> = []
+    /// The person's style, and the folder it is kept in.
+    brand: Brand = Brand {}
+    home: str = ""
+    /// The words of editing, and pointing at the timeline.
+    lesson: Lesson
+    point: Pointer = Pointer {}
 }
 
 pub fn Model.open(root: str, project: Project, talk: Talk, shelf_dir: str) -> Model {
-    Model { analysis: AnalysisQueue.new(), root: root.clone(), shelf_dir: shelf_dir.clone(), shown: project.edit.clone(), project: project.clone(), talk: talk.clone(), picture: ui.ImageId.none() }
+    Model { lesson: Lesson.new(), analysis: AnalysisQueue.new(), root: root.clone(), shelf_dir: shelf_dir.clone(), shown: project.edit.clone(), project: project.clone(), talk: talk.clone(), picture: ui.ImageId.none() }
 }
 
 /// Reads the settings saved at `path`, and keeps them there from now on.
@@ -206,7 +243,7 @@ pub fn Model.take(mut s: Model, move p: Project) needs { std.sys.Fs } {
         s.end_audition()
         s.notice = "The draft changed. Ask for updated takes."
     }
-    if p.edit != s.project.edit { s.version += 1 }
+    if p.edit != s.project.edit { s.version += 1; s.point.changed = [] }
     // Relink, Undo and Redo keep IDs. Revisit only files whose path changed.
     for i in 0..p.edit.media.len() {
         let m = p.edit.media[i]
@@ -215,16 +252,37 @@ pub fn Model.take(mut s: Model, move p: Project) needs { std.sys.Fs } {
         } else { s.project.edit.find_media(m.id) }
         if prior is .Some(j) && s.project.edit.media[j].path != m.path { s.refresh_file(m) }
     }
+    s.point.mark = if p.version != s.project.version { .None } else { still_there(s.point.mark, p.edit) }
     s.shown = p.edit.clone()
     s.project = move p
     if s.tab == 1 { let _ = s.check_files() }
     if s.tab == 3 { s.reload_words() }
     s.hold = .None
-    if s.shown.find_clip(s.selected) is .None { s.selected = 0 }
+    s.sliding = false
+    s.slid = .None
+    s.line = .None
+    s.struck = []
+    let kept = s.selected
+    s.choose(if s.shown.find_clip(kept) is .None { 0 } else { kept })
     s.at = std.num.clamp<i64>(s.at, 0, std.num.max<i64>(s.shown.length() - 1, 0))
 }
 
-priv fn Model.act(mut s: Model, what: str, actions: Vec<Action>) needs { std.sys.Fs } {
+/// Selects clip `id`, or nothing for 0.
+pub fn Model.choose(mut s: Model, id: u64) {
+    s.selected = id
+    s.wording = if s.shown.find_clip(id) is .Some((ti, ci)) { s.shown.tracks[ti].clips[ci].text.clone() } else { "" }
+}
+
+/// Stops, and shows a moment of the selected clip unless one is on show, so a change to it is seen.
+priv fn Model.look_at_clip(mut s: Model) {
+    s.playing = false
+    s.starting = false
+    let .Some((ti, ci)) = s.shown.find_clip(s.selected) else { return }
+    let (start, len) = (s.shown.tracks[ti].clips[ci].start, s.shown.tracks[ti].clips[ci].len)
+    if s.at < start || s.at >= start + len { s.at = start + len / 3 }
+}
+
+pub fn Model.act(mut s: Model, what: str, actions: Vec<Action>) needs { std.sys.Fs } {
     s.playing = false
     s.starting = false
     try {
@@ -291,6 +349,10 @@ pub fn Model.reload_shelf(mut s: Model) needs { std.sys.Fs } { s.shelf = templat
 priv fn Model.note(mut s: Model, text: str, pinned: bool) -> u64 needs { std.sys.Fs } {
     let n = Note { id: 0, who: .You, text: text.clone(), strokes: s.strokes.clone() }
     if pinned { n.at = .Some(s.at) }
+    if s.pointed() is .Some(p) && (!pinned || p.clip == 0) {
+        n.over = .Some(p.span)
+        if pinned && s.strokes.is_empty() { n.at = .Some(p.span.from) }
+    }
     try {
         let id = say(s.root, s.project.edit, move n)?
         s.draft = ""
@@ -313,16 +375,19 @@ pub fn Model.open_notes(s: Model) -> u64 {
     n
 }
 
-priv fn Model.ask(mut s: Model, text: str, context: str) needs { std.sys.Fs } {
+pub fn Model.ask(mut s: Model, text: str, context: str) needs { std.sys.Fs } {
     if !s.busy.is_empty() { return }
     let drawn = !s.strokes.is_empty()
     let id = s.note(text, drawn)
     if id == 0 { return }
+    let over = s.pointed()
+    s.remember(over)
+    s.point.armed = false
     s.busy = "Reading your message"
     s.notice = ""
     s.tab = 0
     let request = if context.is_empty() { text.clone() } else { "${text}\n\n${context}" }
-    s.wants.push(.Agent { text: move request, drawing: if drawn { id } else { 0 } })
+    s.wants.push(.Agent { text: move request, drawing: if drawn { id } else { 0 }, over: move over })
 }
 
 /// Undoes a step, or does it again.
@@ -337,24 +402,25 @@ priv fn Model.go(mut s: Model, back: bool) needs { std.sys.Fs } {
 }
 
 /// How far the pointer may be from an edge, in points, and still catch on it.
-const REACH: f64 = 6.0
+pub const REACH: f64 = 6.0
 
 const HEADER: f64 = 92.0
 
 /// Handles one message.
 pub fn update(mut s: Model, move m: Msg, mut c: ui.Cmds<Msg>) needs { std.sys.Fs } {
+    // While a voice is recorded nothing else may move the video. Space or a click on the picture stops.
+    if s.booth.live() {
+        match m {
+            .Voice { .. } | .Draft { .. } | .Tab { .. } | .Dismiss => ()
+            .Play => { s.booth.halt = true; return }
+            _ => return
+        }
+    }
     if s.footage_drag is .Some(_) {
         match m {
             .Tick | .DragFootage { .. } => ()
             _ => { s.footage_drag = .None }
         }
-    }
-    if s.recording {
-        match m {
-            .Record | .Play => s.saving_voice = true
-            _ => ()
-        }
-        return
     }
     if s.start is .Some(_) {
         match m {
@@ -380,8 +446,8 @@ pub fn update(mut s: Model, move m: Msg, mut c: ui.Cmds<Msg>) needs { std.sys.Fs
     // Return focus to the preview after a button click. Space and printable
     // letters still belong to a focused text field while typing.
     match m {
-        .Play | .Record | .Faster | .Use { .. } | .Split | .Remove | .Undo | .Redo | .Seek { .. } =>
-            c.focus(ui.key("root").child("work").child("stage").child("picture"))
+        .Play | .Faster | .Use { .. } | .Split | .Remove | .Undo | .Redo | .Seek { .. } =>
+            c.focus(ui.key("root").child("work").child("bench").child("field"))
         _ => ()
     }
     match move m {
@@ -399,6 +465,7 @@ pub fn update(mut s: Model, move m: Msg, mut c: ui.Cmds<Msg>) needs { std.sys.Fs
         .NewName { text } => { if s.start is .Some(page) { let next = StartPage { projects: page.projects.clone(), name: move text }; s.start = .Some(move next) } }
         .Create => { if s.start is .Some(page) { s.wants.push(.Create { name: page.name.clone() }) } }
         .Browse => s.wants.push(.Browse)
+        .Voice { what } => voice_update(mut s, what)
         .Draft { text } => s.draft = move text
         .Send => {
             if !s.busy.is_empty() { return }
@@ -425,24 +492,10 @@ pub fn update(mut s: Model, move m: Msg, mut c: ui.Cmds<Msg>) needs { std.sys.Fs
         .Comment => {
             let text = s.draft.trim()
             if text.is_empty() && s.strokes.is_empty() { s.notice = "Type a comment, or draw on the picture first."; return }
-            if s.note(text, true) != 0 { s.notice = "" }
+            if s.note(text, true) != 0 { s.notice = ""; s.point.mark = .None }
         }
         .Suggest { text } => s.ask(text, "")
         .Stop => s.wants.push(.StopAgent)
-        .Record => {
-            s.tab = 1
-            if !s.busy.is_empty() || s.adding || s.hold is .Some(_) {
-                s.notice = "Finish editing or importing before recording."
-                return
-            }
-            s.playing = false
-            s.starting = false
-            s.pen = false
-            s.notice = ""
-            s.recording = true
-            s.saving_voice = false
-            s.voice_frames = 0
-        }
         .Faster => {
             if s.shown.length() == 0 { return }
             s.rate = next_rate(s.playing || s.starting, s.rate)
@@ -503,10 +556,11 @@ pub fn update(mut s: Model, move m: Msg, mut c: ui.Cmds<Msg>) needs { std.sys.Fs
             s.starting = false
             match what {
                 .Time => {
-                    if y >= RULER { s.selected = 0 }
+                    if y >= RULER { s.choose(0) }
                     s.at = std.num.clamp<i64>(scale.frame(x), 0, std.num.max<i64>(s.shown.length() - 1, 0))
                 }
-                .Clip { id, .. } => s.selected = id
+                // The last thing pointed at is the one that counts.
+                .Clip { id, .. } => { s.point.mark = .None; s.choose(id); s.booth.open = false }
             }
         }
         .Drag { x } => {
@@ -661,7 +715,124 @@ pub fn update(mut s: Model, move m: Msg, mut c: ui.Cmds<Msg>) needs { std.sys.Fs
         }
         .Older { by } => s.back = std.num.clamp<i64>(s.back + by, 0, std.num.max<i64>(s.talk.notes.len().to_i64() - 1, 0))
         .Dismiss => s.notice = ""
+        .Unselect => s.choose(0)
+        .Slide { knob, value } => {
+            let next = s.project.edit.clone()
+            s.look_at_clip()
+            s.sliding = true
+            if s.slid == .Some((knob, value)) { return }
+            if (try next.apply(.Set { clip: s.selected, style: knob.style(value) })) is .Err(Refused { why }) { s.notice = why.clone(); return }
+            s.slid = .Some((knob, value))
+            // Shown as it moves, saved when it is let go.
+            s.shown = move next
+            s.version += 1
+        }
+        .Slid => {
+            s.sliding = false
+            let .Some((knob, value)) = s.slid else { return }
+            s.slid = .None
+            let id = s.selected
+            s.act("Changed ${std.text.lower(knob.about().0)}", [.Set { clip: id, style: knob.style(value) }])
+        }
+        .Reset { picture } => {
+            let id = s.selected
+            s.look_at_clip()
+            s.act(if picture { "Put the colours back" } else { "Put the sound back" }, [.Set { clip: id, style: as_shot(picture) }])
+        }
+        .Fix { what } => {
+            if !s.fixing.is_empty() { return }
+            // A file is corrected as a whole, so a cut in it does not show.
+            let same: Vec<u64> = []
+            let clip = what != "listen" && what != "pauses"
+            if clip {
+                let .Some((ti, ci)) = s.shown.find_clip(s.selected) else { return }
+                let media = s.shown.tracks[ti].clips[ci].media
+                for t in s.shown.tracks { for c in t.clips { if c.id == s.selected || (c.media == media && (what == "color" && t.kind == .Video || what == "sound" && !t.music)) { same.push(c.id) } } }
+            }
+            if clip { s.look_at_clip() } else { s.playing = false; s.starting = false; s.line = .None; s.struck = [] }
+            s.notice = ""
+            s.fixing = match what {
+                "color" => "Correcting the colour"
+                "sound" => "Fixing the sound"
+                "steady" => "Steadying the picture"
+                "pauses" => "Taking out ums and pauses"
+                _ => "Writing down what is said"
+            }
+            s.wants.push(.Fix { what: what.clone(), clips: move same })
+        }
+        .Wording { text } => s.wording = move text
+        .Reword => {
+            let id = s.selected
+            let text = s.wording.trim()
+            if text.is_empty() { s.notice = "A title needs words. To take it away, delete the clip."; return }
+            s.act("Changed the words of a title", [.Set { clip: id, text: .Some(text) }])
+        }
+        .Line { word } => {
+            s.struck = []
+            if word >= s.script.len() { return }
+            s.line = if s.line == .Some(word) { .None } else { .Some(word) }
+            s.playing = false
+            s.starting = false
+            s.at = s.script[word].from
+        }
+        .Strike { word } => {
+            if s.struck.find_index({ w => w == word }) is .Some(i) { let _ = s.struck.try_remove(i) } else { s.struck.push(word) }
+            if word < s.script.len() { s.at = s.script[word].from }
+        }
+        .CutWords { whole } => s.cut_words(whole)
+        .House { what } => s.house(what)
+        .Learn { what } => s.learn(what)
+        .Point { what } => s.point_do(what)
+        .NewVersion => {
+            try {
+                let name = "Version ${versions(s.root)?.len() + 1}"
+                let p = new_version(s.root, .You, name)?
+                s.version += 1
+                s.take(move p)
+                s.versions = versions(s.root)?
+                s.notice = "This is a copy to try things in. ${s.versions[0].1} stays as it was."
+            } catch { Refused { why } => s.notice = why.clone() }
+        }
+        .OpenVersion { id } => {
+            if !s.busy.is_empty() { s.notice = "Your editor is working on this version. Wait until it is done, or press Stop."; return }
+            try {
+                let p = open_version(s.root, id)?
+                s.playing = false
+                s.starting = false
+                s.version += 1
+                s.take(move p)
+            } catch { Refused { why } => s.notice = why.clone() }
+        }
     }
+}
+
+/// Cuts the words that are struck out, or the whole line, with the pauses that belong to them.
+priv fn Model.cut_words(mut s: Model, whole: bool) needs { std.sys.Fs } {
+    let .Some(first) = s.line else { return }
+    let marked = s.struck.clone()
+    if whole {
+        for (from, to) in script_lines(s.script) { if from == first { for k in from..to { marked.push(k) } } }
+    }
+    marked.sort()
+    let parts: Vec<(i64, i64)> = []
+    for k in marked {
+        if k >= s.script.len() { return }
+        let w = s.script[k].clone()
+        // Up to where the next word starts, so no gap is left, but not a whole silence.
+        let next = if k + 1 < s.script.len() { s.script[k + 1].from } else { w.to }
+        parts.push((w.from, std.num.min<i64>(std.num.max<i64>(next, w.to), w.to + FPS)))
+    }
+    if parts.is_empty() { return }
+    let at = parts[0].0
+    s.playing = false
+    s.starting = false
+    try {
+        let what = if whole { "Cut a line" } else if parts.len() == 1 { "Cut a word" } else { "Cut ${parts.len()} words" }
+        let p = change(s.root, .You, what, { mut e => { let _ = e.cut_all(parts); .Ok(()) } })?
+        s.notice = ""
+        s.take(move p)
+        s.at = std.num.clamp<i64>(at, 0, std.num.max<i64>(s.shown.length() - 1, 0))
+    } catch { Refused { why } => s.notice = why.clone() }
 }
 
 priv fn spot(x: f64, y: f64) -> Spot {
@@ -778,11 +949,11 @@ test "play cancels a pending fast start and recording locks the edit" {
         update(mut s, .Play, mut cmds)
         assert !s.starting && !s.playing && s.rate == 1
         update(mut s, .Seek { at: 25 }, mut cmds)
-        update(mut s, .Record, mut cmds)
+        s.booth.phase = .Rolling
         update(mut s, .Projects, mut cmds)
         update(mut s, .Seek { at: 70 }, mut cmds)
-        assert s.recording && s.wants.is_empty() && s.at == 25
+        assert s.booth.live() && s.wants.is_empty() && s.at == 25
         update(mut s, .Play, mut cmds)
-        assert s.saving_voice && !s.starting
+        assert s.booth.halt && !s.starting
     }
 }

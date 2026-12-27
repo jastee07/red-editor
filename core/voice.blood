@@ -1,0 +1,512 @@
+/// The person's own voice, recorded over the video: the lines they read, their takes, and putting a
+/// recording where it belongs. Recording itself is run by the window; an agent cannot start it.
+///
+/// A recording is a file in `recordings/`. Beside it, `.red/voice/<name>.json` says where it goes
+/// until it is on the timeline, so a recording that was cut short by a crash can still be placed.
+namespace red
+
+/// What is known about a recording. Takes with the same `spot` were made for the same place.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Take {
+    pub spot: u64
+    /// The part of the file to use, in frames: the countdown before it and the quiet after it are
+    /// in the file too.
+    pub from: i64
+    pub len: i64
+    /// The sound repair this take needs.
+    pub level: i64 = 0
+    pub clean: i64 = 0
+    pub voice: i64 = 0
+}
+
+/// A line to read aloud, and the time there is for it.
+@derive(Eq, Show, std.Json)
+pub struct Cue { pub start: i64, pub len: i64, pub text: str }
+
+pub fn Cue.end(q: Cue) -> i64 { q.start + q.len }
+
+/// A line as an agent writes it, in seconds of the video.
+@derive(Eq, Show, std.Json)
+@std.Json(deny_unknown_fields)
+pub struct ReadLine { pub text: str, pub start: f64, pub end: f64 }
+
+// ---- Lines to read ----
+
+/// Words a second that are comfortable to read aloud, and the most that can be asked for.
+pub const EASY_PACE: f64 = 2.5
+const TOP_PACE: f64 = 3.2
+
+pub fn word_count(text: str) -> i64 {
+    let n: i64 = 0
+    for w in text.replace("\n", " ").split(" ") { if !w.trim().is_empty() { n += 1 } }
+    n
+}
+
+pub fn Edit.set_cues(mut e: Edit, lines: Vec<ReadLine>, from: Option<f64>, to: Option<f64>) fails { Refused } {
+    let a = if from is .Some(s) { frames(s) } else { 0 }
+    let b = if to is .Some(s) { frames(s) } else { std.i64.MAX }
+    if b <= a { fail Refused { why: "\"to\" must come after \"from\"." } }
+    let out: Vec<Cue> = []
+    for q in e.cues { if q.end() <= a || q.start >= b { out.push(q.clone()) } }
+    for l in lines {
+        let text = l.text.replace("\n", " ").trim()
+        let start = frames(l.start)
+        let len = frames(l.end) - start
+        if text.is_empty() { fail Refused { why: "A line has no words." } }
+        if start < 0 || len < 1 { fail Refused { why: "The line \"${text}\" must end after it starts." } }
+        let n = word_count(text)
+        let long = seconds(len)
+        // Letters count too, for long words and for languages that do not put spaces between words.
+        let letters: i64 = 0
+        for _ in text.chars() { letters += 1 }
+        if n.to_f64() / long > TOP_PACE || letters.to_f64() / long > 21.0 {
+            fail Refused {
+                why: "\"${text}\" is too long to say in ${decimal(long, 1)} seconds. Use about ${std.num.max<i64>((long * EASY_PACE).to_i64(), 1)} words, or give it more time."
+            }
+        }
+        out.push(Cue { start, len, text })
+    }
+    out.sort_by({ x, y => x.start.cmp(y.start) })
+    if cue_fault(out) is .Some(why) { fail Refused { why: "Two lines overlap: ${why}." } }
+    e.cues = move out
+}
+
+pub fn cue_fault(all: Vec<Cue>) -> Option<str> {
+    let last: i64 = 0
+    for q in all {
+        if q.start < last || q.len < 1 { return .Some("the line \"${q.text}\" at ${decimal(seconds(q.start), 2)} starts before the one before it ends") }
+        last = q.end()
+    }
+    .None
+}
+
+/// Lines follow a cut: one that loses all its time goes, one that loses some gets shorter.
+pub fn Edit.cut_cues(mut e: Edit, from: i64, to: i64) {
+    let out: Vec<Cue> = []
+    for q in e.cues {
+        let own = q.clone()
+        let a = after_cut(q.start, from, to)
+        own.len = after_cut(q.end(), from, to) - a
+        own.start = a
+        if own.len > 0 { out.push(move own) }
+    }
+    e.cues = move out
+}
+
+priv fn after_cut(at: i64, from: i64, to: i64) -> i64 { if at <= from { at } else if at >= to { at - (to - from) } else { from } }
+
+/// The line to read at frame `at`: the one that is on, or the next one.
+pub fn cue_at(all: Vec<Cue>, at: i64) -> Option<u64> { all.find_index({ q => q.end() > at }) }
+
+// ---- Takes ----
+
+/// The recordings of one place, oldest first.
+pub fn Edit.takes(e: Edit, spot: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for m in e.media { if m.take is .Some(t) && t.spot == spot { out.push(m.id) } }
+    out
+}
+
+pub fn Edit.take_of(e: Edit, media: u64) -> Option<Take> {
+    if e.find_media(media) is .Some(mi) { e.media[mi].take } else { .None }
+}
+
+/// Where on the timeline the recordings of `spot` begin, from the first piece of the one in use.
+pub fn Edit.spot_start(e: Edit, spot: u64) -> Option<i64> {
+    let best: Option<i64> = .None
+    for t in e.tracks {
+        for c in t.clips {
+            let .Some(k) = e.take_of(c.media) else { continue }
+            if k.spot != spot { continue }
+            let at = std.num.max<i64>(c.start - (c.src_in - k.from) * 100 / c.speed, 0)
+            if best is .Some(b) && b <= at { continue }
+            best = .Some(at)
+        }
+    }
+    best
+}
+
+/// Starting this close to an earlier recording, in frames, is taken to be another try at it.
+const SAME: i64 = 15
+
+/// Puts a new recording on the voice track, with what it needs to sound clear. `at` is where it
+/// began and `spot` the place it is another try at, or 0. `lead` is how long it is quiet before the
+/// first word. Earlier takes stay in the project. Returns the new clip.
+pub fn Edit.add_take(mut e: Edit, m: Media, take: Take, at: i64, lead: i64) -> u64 fails { Refused } {
+    let own = m.clone()
+    let k = take
+    own.id = e.new_id()
+    if k.spot == 0 || e.takes(k.spot).is_empty() {
+        k.spot = own.id
+        for other in e.media {
+            if other.take is .Some(o) && e.spot_start(o.spot) is .Some(there) && (there - at).abs() <= SAME { k.spot = o.spot }
+        }
+    }
+    let start = e.spot_start(k.spot) ?? at
+    // Another try can begin a moment earlier or later than the first; the words stay where they were said.
+    let shift = std.num.min<i64>(at - start, k.from)
+    k.from -= shift
+    k.len += shift
+    if k.len < 1 { fail Refused { why: "The recording is too short to use." } }
+    own.take = .Some(k)
+    let id = own.id
+    e.media.push(move own)
+    e.put_take(id, start, lead + shift, false)?
+}
+
+/// Swaps in recording `media` for the take of the same place that is heard now.
+pub fn Edit.use_take(mut e: Edit, media: u64) fails { Refused } {
+    let .Some(k) = e.take_of(media) else { fail Refused { why: "File ${media} is not a recorded take." } }
+    let .Some(start) = e.spot_start(k.spot) else {
+        fail Refused { why: "No take of that place is on the timeline now. Use `place` with \"from\" ${decimal(seconds(k.from), 2)} and \"to\" ${decimal(seconds(k.from + k.len), 2)}." }
+    }
+    let _ = e.put_take(media, start, 0, true)?
+}
+
+priv fn Edit.put_take(mut e: Edit, media: u64, start: i64, lead: i64, polite: bool) -> u64 fails { Refused } {
+    let .Some(k) = e.take_of(media) else { fail Refused { why: "File ${media} is not a recorded take." } }
+    let c = Clip { id: e.new_id(), media, start, len: k.len, src_in: k.from, level: k.level, clean: k.clean, voice: k.voice }
+    let on: Option<u64> = .None
+    // What the person set by hand on the old take goes on to the new one.
+    for t in e.tracks {
+        for o in t.clips {
+            if on is .Some(_) { break }
+            if e.take_of(o.media) is .Some(old) && old.spot == k.spot {
+                on = .Some(t.id)
+                c.volume = o.volume
+                c.bass = o.bass
+                c.treble = o.treble
+            }
+        }
+    }
+    let gone: Vec<Action> = []
+    for t in e.tracks { for o in t.clips { if e.take_of(o.media) is .Some(old) && old.spot == k.spot { gone.push(.Remove { clip: o.id }) } } }
+    e.apply_all(gone)?
+    let ti = if on is .Some(id) { e.find_track(id) ?? 0 } else { e.voice_track()? }
+    for o in e.tracks[ti].clips {
+        // Quiet before the first word does not wipe out the end of the recording before it.
+        if o.start < c.start + lead && c.start < o.end() && o.start < c.start {
+            let skip = std.num.min<i64>(o.end() - c.start, lead)
+            c.start += skip
+            c.src_in += skip
+            c.len -= skip
+        }
+        // Going back to an earlier take never eats into the recording after it.
+        if polite && o.start > c.start && o.start < c.end() { c.len = o.start - c.start }
+    }
+    if c.len < 1 { fail Refused { why: "There is no room for that take." } }
+    let (track, id) = (e.tracks[ti].id, c.id)
+    e.wipe(track, c.start, c.end())?
+    let at = e.tracks[ti].clips.find_index({ o => o.start > c.start }) ?? e.tracks[ti].clips.len()
+    let _ = try e.tracks[ti].clips.insert(at, move c)
+    id
+}
+
+/// The track recordings go on, made if there is none.
+priv fn Edit.voice_track(mut e: Edit) -> u64 fails { Refused } {
+    if e.tracks.find_index({ t => t.voice_over && t.kind == .Audio }) is .Some(ti) { return ti }
+    e.apply(.AddTrack { name: "Voice", kind: .Audio })?
+    let ti = e.tracks.len() - 1
+    e.tracks[ti].voice_over = true
+    ti
+}
+
+/// Empties `from..to` of one track and leaves the rest of it where it is.
+priv fn Edit.wipe(mut e: Edit, track: u64, from: i64, to: i64) fails { Refused } {
+    for edge in [from, to] {
+        let .Some(ti) = e.find_track(track) else { return }
+        if e.tracks[ti].clip_at(edge) is .Some(ci) && e.tracks[ti].clips[ci].start < edge {
+            let id = e.tracks[ti].clips[ci].id
+            e.apply(.Split { clip: id, at: seconds(edge) })?
+        }
+    }
+    let .Some(ti) = e.find_track(track) else { return }
+    e.tracks[ti].clips.retain({ c => c.end() <= from || c.start >= to })
+}
+
+// ---- The footage's own sound under a voice ----
+
+/// The stretches where a recorded voice is heard. Short breaks between them count as voice.
+pub fn voiced(e: Edit) -> Vec<(i64, i64)> {
+    let all: Vec<(i64, i64)> = []
+    for t in e.tracks { if t.voice_over && !t.muted { for c in t.clips { if c.volume > 0 { all.push((c.start, c.end())) } } } }
+    all.sort_by({ a, b => a.0.cmp(b.0) })
+    let out: Vec<(i64, i64)> = []
+    for (from, to) in all {
+        if out.try_pop() is .Some((a, b)) {
+            if from - b <= FPS { out.push((a, std.num.max<i64>(b, to))); continue }
+            out.push((a, b))
+        }
+        out.push((from, to))
+    }
+    out
+}
+
+/// How much of the footage's own sound is left under a voice.
+const UNDER: str = "0.22"
+
+/// Turns clip `c` down while a voice is heard, moving over a third of a second. `first` is the clip's
+/// frame the stream starts with.
+pub fn dip(over: Vec<(i64, i64)>, c: Clip, first: i64) -> str {
+    let f = ""
+    for (from, to) in over {
+        if to + 10 <= c.start || from - 10 >= c.end() { continue }
+        let a = decimal(seconds(from - c.start - first), 4)
+        let b = decimal(seconds(to - c.start - first), 4)
+        let depth = "clip((t-(${a}))*3+1\\,0\\,1)*clip(((${b})-t)*3+1\\,0\\,1)"
+        f.push(",asetnsamples=n=480:p=0,volume=volume=1-(1-${UNDER})*${depth}:eval=frame")
+    }
+    f
+}
+
+// ---- What an agent reads ----
+
+/// Which take a clip is, such as `, take 2 of 3`.
+pub fn take_words(e: Edit, media: u64) -> str {
+    let .Some(k) = e.take_of(media) else { return "" }
+    let all = e.takes(k.spot)
+    ", take ${(all.find_index({ m => m == media }) ?? 0) + 1} of ${all.len()}"
+}
+
+/// Every place that has recordings, and the lines to read, or "".
+pub fn voice_words(e: Edit) -> str {
+    let out = ""
+    if !e.cues.is_empty() { out.push("Lines to read while recording\n") }
+    for q in e.cues { out.push("  ${decimal(seconds(q.start), 2)}-${decimal(seconds(q.end()), 2)} ${q.text}\n") }
+    let spots: Vec<u64> = []
+    for m in e.media { if m.take is .Some(k) && !spots.contains(k.spot) { spots.push(k.spot) } }
+    if !spots.is_empty() { out.push("Recorded voice\n") }
+    for spot in spots {
+        let names: Vec<str> = []
+        for id in e.takes(spot) {
+            let used = e.tracks.find_index({ t => t.clips.find_index({ c => c.media == id }) is .Some(_) }) is .Some(_)
+            names.push("media ${id}${if used { " (heard now)" } else { "" }}")
+        }
+        out.push("  ${if e.spot_start(spot) is .Some(at) { "at ${decimal(seconds(at), 2)}" } else { "not on the timeline" }}: takes ${std.text.join(names, ", ")}\n")
+    }
+    out
+}
+
+// ---- Putting a recording where it belongs ----
+
+/// Where a recording goes. `long` is 0 until recording has stopped.
+@derive(Eq, Show, std.Json)
+pub struct Slip {
+    pub file: str
+    /// Frame of the video it began at, and the frame of the file that belongs to that moment.
+    pub at: i64
+    pub from: i64
+    pub long: i64 = 0
+    pub spot: u64 = 0
+}
+
+pub fn recordings_dir(root: str) -> str { std.path.join(root, "recordings") }
+
+priv fn slips_dir(root: str) -> str { std.path.join(red_dir(root), "voice") }
+
+priv fn slip_file(root: str, name: str) -> str { std.path.join(slips_dir(root), "${name}.json") }
+
+/// A name for the next recording that nothing has used yet, such as `Voice 3`.
+pub fn next_recording(root: str) -> str needs { std.sys.Fs } fails { Refused } {
+    try {
+        std.sys.Fs.make_dir_all(recordings_dir(root))?
+        std.sys.Fs.make_dir_all(slips_dir(root))?
+    } catch { e => fail trouble("Could not make a folder for the recording", e) }
+    let n: u64 = 1
+    while there(std.path.join(recordings_dir(root), "Voice ${n}.wav")) || there(slip_file(root, "Voice ${n}")) { n += 1 }
+    "Voice ${n}"
+}
+
+pub fn write_slip(root: str, name: str, s: Slip) needs { std.sys.Fs } fails { Refused } { write_file(slip_file(root, name), std.json.encode<Slip>(s))? }
+
+/// Recordings that never reached the timeline, with the size of each file, so a caller can tell one
+/// that is still being made.
+pub fn left_over(root: str) -> Vec<(str, u64)> needs { std.sys.Fs } {
+    let out: Vec<(str, u64)> = []
+    let entries = try { std.sys.Fs.list(slips_dir(root))? } catch { _ => [] }
+    for f in entries {
+        if !f.name.ends_with(".json") { continue }
+        let name = f.name[0..f.name.len - 5].clone()
+        let size = try { std.sys.Fs.stat(std.path.join(recordings_dir(root), "${name}.wav"))?.len } catch { _ => 0 }
+        if size > 0 { out.push((name, size)) }
+    }
+    out
+}
+
+/// Under this nothing was said into the microphone, in decibels.
+const SILENT: f64 = -62.0
+
+/// The part of a recording that is worth keeping: frames of quiet before the first word, the length
+/// up to a breath after the last one, and the length up to the last word itself. `None` when nothing is heard.
+pub fn spoken_part(levels: Vec<u8>, from: i64, long: i64) -> Option<(i64, i64, i64)> {
+    let was = judge(levels)
+    if was.top < SILENT { return .None }
+    // Halfway between the room and the talking, and never more than 25 dB under the talking.
+    let line = std.f64.max(std.f64.max((was.speech + was.noise) / 2.0, was.speech - 25.0), SILENT)
+    let first: Option<i64> = .None
+    let last: i64 = 0
+    for i in 0..long {
+        let f = from + i
+        if f < 0 || f >= levels.len().to_i64() || decibels(levels[f.to_u64()]) < line { continue }
+        // The last fifth of a second holds the click on the Stop button.
+        if i >= long - 6 { continue }
+        if first is .None { first = .Some(i) }
+        last = i
+    }
+    let .Some(lead) = first else { return .None }
+    .Some((std.num.max<i64>(lead - 6, 0), std.num.min<i64>(last + 1 + FPS / 2, std.num.max<i64>(long - 4, last + 1)), last + 1))
+}
+
+/// Puts recording `name` on the timeline as one undo step, with its sound repaired. Returns the new
+/// clip and what the person should know, or "".
+pub fn land(root: str, name: str) -> (u64, str) needs { std.sys.Fs, std.sys.Process } fails { Refused } {
+    let s = read_file<Slip>(slip_file(root, name))?
+    let path = std.path.join(recordings_dir(root), s.file)
+    if !there(path) { fail Refused { why: "The recording is not at ${path}." } }
+    if s.long == 0 {
+        // Red stopped before the recording did, so the file may not say how long it is.
+        let half = std.path.join(cache_dir(root), "mend-${name}.wav")
+        let _ = run_tool(ffmpeg(root, ["-i", path.clone(), "-c", "copy", half.clone()]), 1_000_000)?
+        try { std.sys.Fs.copy_file(half, path)?; std.sys.Fs.remove(half)? } catch { e => fail trouble("Could not mend the recording", e) }
+    }
+    let own = "recordings/${s.file}"
+    let m = probe(root, own)?
+    let from = std.num.clamp<i64>(s.from, 0, m.frames)
+    let long = if s.long == 0 { m.frames - from } else { std.num.min<i64>(s.long, m.frames - from) }
+    let levels = levels_of(mono(root, m, 0, m.frames)?)
+    let .Some((lead, len, said)) = spoken_part(levels, from, long) else {
+        // Nothing to place, but the file stays.
+        let _ = try std.sys.Fs.remove(slip_file(root, name))
+        fail Refused { why: "I could not hear you in that recording, so I left it off the video. The file is still in the recordings folder. Check that the right microphone is chosen and switched on, then try again." }
+    }
+    let (level, clean, voice) = judge(levels).repair()
+    let take = Take { spot: s.spot, from, len, level, clean, voice }
+    let id: u64 = 0
+    let ends: i64 = 0
+    let p = change(root, .You, "Recorded your voice", { mut e =>
+        ends = e.length()
+        // Only words may make the video longer, not the breath after them.
+        let own = take
+        if ends > s.at { own.len = std.num.min<i64>(len, std.num.max<i64>(said, ends - s.at)) }
+        match try e.add_take(m, own, s.at, lead) {
+            .Ok(new) => { id = new; .Ok(()) }
+            .Err(bad) => .Err(bad)
+        }
+    })?
+    let _ = try std.sys.Fs.remove(slip_file(root, name))
+    let past = p.edit.length() - ends
+    let told = if ends > 0 && past > FPS / 2 { "Your voice goes on ${decimal(seconds(past), 1)} seconds after the video ends." } else { "" }
+    (id, told)
+}
+
+/// Frames of sound left out at the start of the guide: about as long as the program that plays it takes
+/// to begin, so it is heard with its picture.
+const LATE: i64 = 3
+
+/// The video's sound from frame `at` on, to listen to while recording: without the recorded voice,
+/// so nobody talks over themselves. Returns the file.
+pub fn guide_sound(root: str, at: i64) -> str needs { std.sys.Fs, std.sys.Process } fails { Refused } {
+    let e = load(root)?.edit
+    for t in mut e.tracks { if t.voice_over { t.muted = true } }
+    let out = std.path.join(cache_dir(root), "guide.wav")
+    if at >= e.length() { fail Refused { why: "Nothing is heard there." } }
+    let _ = run_tool(ffmpeg(root, ["-ss", decimal(seconds(at + LATE), 3), "-i", mix(root, e, false)?, "-c", "copy", out.clone()]), 100_000)?
+    out
+}
+
+// ---- Microphones ----
+
+/// A microphone: what ffmpeg calls it, and its name for a person.
+@derive(Eq, Show)
+pub struct Mic { pub id: str, pub name: str }
+
+/// The microphones of this computer, the usual one first.
+pub fn microphones() -> Vec<Mic> needs { std.sys.Process } {
+    let cmd = std.sys.command("ffmpeg")
+    if std.os.target() is .MacOs {
+        cmd.args = ["-hide_banner", "-nostdin", "-f", "avfoundation", "-list_devices", "true", "-i", ""]
+        return mac_mics(mic_output(cmd))
+    }
+    cmd.args = ["-hide_banner", "-nostdin", "-sources", "pulse"]
+    let found = pulse_mics(mic_output(cmd))
+    if !found.is_empty() { return found }
+    // Without a sound server, the sound card itself. `arecord` says whether there is one.
+    let cards = std.sys.command("arecord")
+    cards.args = ["-l"]
+    if mic_output(cards).contains("card ") { [Mic { id: "alsa default", name: "Microphone" }] } else { [] }
+}
+
+/// Everything a program prints, whether or not it works: listing devices always "fails" on a Mac.
+priv fn mic_output(own: std.sys.Command) -> str needs { std.sys.Process } {
+    let cmd = own.clone()
+    cmd.timeout_ns = 10_000_000_000
+    let out = try { std.sys.run_bytes(cmd, 1_000_000)? } catch { _ => return "" }
+    "${std.bytes.to_str(out.stdout) ?? ""}\n${std.bytes.to_str(out.stderr) ?? ""}"
+}
+
+/// Reads `[AVFoundation indev @ 0x1] [0] MacBook Pro Microphone` lines after the audio heading.
+pub fn mac_mics(said: str) -> Vec<Mic> {
+    let out: Vec<Mic> = []
+    let sound = false
+    for line in said.lines() {
+        if line.contains("AVFoundation video devices") { sound = false; continue }
+        if line.contains("AVFoundation audio devices") { sound = true; continue }
+        if !sound || !line.starts_with("[AVFoundation") { continue }
+        let at = line.find("] [") ?? continue
+        let rest = line[at + 3..].clone()
+        let end = rest.find("] ") ?? continue
+        out.push(Mic { id: "avfoundation :${rest[0..end]}", name: rest[end + 2..].trim() })
+    }
+    out
+}
+
+/// Reads `* alsa_input.pci [Built-in Audio] (none)` lines. What the speakers play is listed as a
+/// source too, and is no microphone.
+pub fn pulse_mics(said: str) -> Vec<Mic> {
+    let out: Vec<Mic> = []
+    for line in said.lines() {
+        let at = line.find(" [") ?? continue
+        let usual = line.starts_with("*")
+        let id = (if usual { line[1..at] } else { line[0..at] }).trim()
+        if id.is_empty() || id.contains(" ") || id.ends_with(".monitor") { continue }
+        let end = line.find("] (") ?? line.len
+        let mic = Mic { id: "pulse ${id}", name: line[at + 2..end].trim() }
+        if usual { let _ = try out.insert(0, move mic) } else { out.push(move mic) }
+    }
+    out
+}
+
+/// Listens to `mic` until it is told to stop. Its output is the sound at the rate [[red.levels_of]]
+/// measures, for the level and the clock. With `name`, the sound also goes in that file, a piece at a
+/// time, so what was said is safe whatever happens. Both are one output to ffmpeg, so when Red goes
+/// away and nobody reads the first, recording ends too.
+pub fn listen_command(root: str, mic: str, name: str) -> std.sys.Command {
+    let cmd = std.sys.command("ffmpeg")
+    let cut = mic.find(" ") ?? 0
+    cmd.args = ["-hide_banner", "-loglevel", "error", "-y", "-f", mic[0..cut].clone(), "-i", mic[cut + 1..].clone()]
+    let one = "aresample=48000:async=1,aformat=sample_fmts=s16:channel_layouts=mono"
+    let more: Vec<str> = if name.is_empty() {
+        ["-af", "${one},aresample=12000", "-c:a", "pcm_s16le", "-flush_packets", "1", "-f", "s16le", "pipe:1"]
+    } else {
+        cmd.cwd = recordings_dir(root)
+        [
+            "-filter_complex", "[0:a]${one},asplit[a][c];[c]aresample=12000[b]", "-map", "[a]", "-map", "[b]", "-c:a", "pcm_s16le"
+            "-flush_packets", "1", "-t", "7200", "-f", "tee", "[f=wav:select=0:fflags=+flush_packets]${name}.wav|[f=s16le:select=1:onfail=abort]pipe:1"
+        ]
+    }
+    for a in more { cmd.args.push(a.clone()) }
+    cmd
+}
+
+pub const MAC_PERMISSION: str = "Open System Settings, Privacy & Security, Microphone, and switch on the app you started Red from, such as Terminal. Then quit that app, open it again and start Red."
+
+/// Why a microphone could not be used, in words for the person. `said` is what ffmpeg printed.
+pub fn mic_trouble(said: str, mac: bool) -> str {
+    let low = std.text.lower(said)
+    let has = false
+    for w in ["not authorized", "permission", "denied", "not permitted", "cannot use"] { if low.contains(w) { has = true } }
+    if has { return if mac { "Red is not allowed to use the microphone. ${MAC_PERMISSION}" } else { "Red is not allowed to use the microphone. Allow it in your computer's sound or privacy settings, then press Look again." } }
+    if low.contains("unknown input format") { return "This ffmpeg cannot record. `red doctor` says which one can." }
+    if low.contains("busy") { return "Another program is using the microphone. Close it, then press Look again." }
+    "The microphone did not start. Check that it is plugged in, then press Look again."
+}

@@ -1,0 +1,106 @@
+/// A short spoken request: from the microphone to words the person can send. Everything happens on
+/// this computer. The window runs the recorder and keeps the sound; see `app/pointer.blood`.
+namespace red
+
+/// Sound is recorded as one channel of 16 bit samples at this rate, which is what whisper.cpp reads.
+pub const HEARING_RATE: i64 = 16_000
+
+/// A request is short. The recorder stops by itself after this many seconds.
+pub const LONGEST_REQUEST: i64 = 60
+
+/// Why speech cannot be turned into text on this computer, in words for the person, or `None`.
+pub fn cannot_hear() -> Option<str> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    if std.sys.which("whisper-cli", .AllowScripts) is .None {
+        return .Some("Red cannot listen yet: its speech recognition is not installed. Type what you want instead. `red doctor` in a terminal says how to add it.")
+    }
+    if whisper_model() is .Some(file) && there(file) { return .None }
+    .Some("Red cannot listen yet: the file it recognises speech with is missing. Type what you want instead. `red doctor` in a terminal says how to get it.")
+}
+
+/// The program that writes what a microphone hears to its output, as raw samples. `mic` is one of
+/// [[red.microphones]], or "" for the usual one.
+pub fn request_recorder(mic: str) -> std.sys.Command needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let rate = "${HEARING_RATE}"
+    let long = "${LONGEST_REQUEST}"
+    let mac = std.os.target() is .MacOs
+    if mic.is_empty() && !mac && std.sys.which("arecord", .AllowScripts) is .Some(_) {
+        let cmd = std.sys.command("arecord")
+        cmd.args = ["-q", "-t", "raw", "-f", "S16_LE", "-r", rate, "-c", "1", "-d", long]
+        return cmd
+    }
+    let cmd = std.sys.command("ffmpeg")
+    cmd.args = ["-hide_banner", "-nostdin", "-loglevel", "error"]
+    let cut = mic.find(" ") ?? 0
+    for a in if cut > 0 { ["-f", mic[0..cut].clone(), "-i", mic[cut + 1..].clone()] } else if mac { ["-f", "avfoundation", "-i", ":default"] } else { ["-f", "pulse", "-i", "default"] } { cmd.args.push(a.clone()) }
+    for a in ["-t", long, "-ar", rate, "-ac", "1", "-f", "s16le", "-flush_packets", "1", "pipe:1"] { cmd.args.push(a.clone()) }
+    cmd
+}
+
+/// Why nothing could be recorded, in words for the person.
+pub fn no_microphone() -> str {
+    if std.os.target() is .MacOs { return "Red heard nothing from the microphone. Open System Settings, Privacy & Security, Microphone, and switch on the app you started Red from, such as Terminal. Until then, type what you want." }
+    "Red found no microphone it can use. Plug one in or choose it in your sound settings, and press Speak again. Until then, type what you want."
+}
+
+/// How long `pcm` lasts, in seconds.
+pub fn heard_seconds(pcm: u64) -> i64 { pcm.to_i64() / (HEARING_RATE * 2) }
+
+/// The loudest sample from byte `from` on, out of 32768.
+pub fn loudest(pcm: [u8], from: u64) -> i64 {
+    let top: i64 = 0
+    let i = from / 2 * 2
+    while i + 1 < pcm.len {
+        let n = pcm[i].to_i64() + pcm[i + 1].to_i64() * 256
+        top = std.num.max<i64>(top, if n >= 32768 { 65536 - n } else { n })
+        i += 2
+    }
+    top
+}
+
+/// `pcm` as a sound file.
+pub fn wav_of(pcm: [u8]) -> Vec<u8> {
+    let b = std.bytes.Bytes.with_capacity(pcm.len + 44)
+    let size = (pcm.len / 2 * 2).to_u32()
+    b.push_str("RIFF")
+    b.push_u32_le(size + 36)
+    b.push_str("WAVEfmt ")
+    b.push_u32_le(16)
+    b.push_u16_le(1)
+    b.push_u16_le(1)
+    b.push_u32_le(HEARING_RATE.to_u32())
+    b.push_u32_le((HEARING_RATE * 2).to_u32())
+    b.push_u16_le(2)
+    b.push_u16_le(16)
+    b.push_str("data")
+    b.push_u32_le(size)
+    b.push_bytes(pcm[..size.to_u64()])
+    std.bytes.Bytes.into_vec(move b)
+}
+
+/// What was said, from the lines whisper.cpp prints: joined, without its marks for noise, and with
+/// the editing words put right.
+pub fn request_from(printed: str) -> str {
+    let out = ""
+    let depth: i64 = 0
+    // [BLANK_AUDIO], (wind blowing) and *sighs* are not words.
+    let star = false
+    for c in printed.replace("\n", " ").chars() {
+        if c == '[' || c == '(' { depth += 1; continue }
+        if c == ']' || c == ')' { depth = std.num.max<i64>(depth - 1, 0); continue }
+        if c == '*' { star = !star; continue }
+        if depth > 0 || star || c == ' ' && (out.is_empty() || out.ends_with(" ")) { continue }
+        out.push_char(c)
+    }
+    put_right(out.trim())
+}
+
+/// Turns the recording in `file` into a request.
+pub fn hear_request(file: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Refused } {
+    if cannot_hear() is .Some(why) { fail Refused { why } }
+    let cmd = std.sys.command("whisper-cli")
+    // The dictionary goes first, so that "J-cut" is not heard as "Jake cut".
+    cmd.args = ["-m", whisper_model() ?? "", "-l", "auto", "-nt", "-np", "--prompt", speech_prompt(), "-f", file.clone()]
+    let said = request_from(std.bytes.to_str(run_tool(cmd, 1_000_000)?.stdout) ?? "")
+    if said.is_empty() { fail Refused { why: "Red heard no words. Try again a little closer to the microphone, or type it." } }
+    said
+}

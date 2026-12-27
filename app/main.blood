@@ -6,12 +6,6 @@ namespace red
 
 /// Everything that is started here and must be stopped before the window closes.
 struct Crew {
-    mic: Kid
-    progress: std.bytes.Bytes
-    errors: std.bytes.Bytes
-    take_path: str = ""
-    take_at: i64 = 0
-    stop_at: u64 = 0
     player: Player
     agent: Kid
     heard: std.bytes.Bytes
@@ -47,14 +41,26 @@ struct Crew {
     drawn: Vec<u64>
     shelf_stamp: i64
     shelf_at: u64
+    /// What the files being picked are for: "" for footage, "font" or "logo".
+    pick_for: str
+    /// Repairs a clip or writes down speech.
+    fixer: Kid
+    fixer_said: std.bytes.Bytes
+    /// Measures how loud a file is.
+    ear: Kid
+    ear_said: std.bytes.Bytes
+    ear_for: u64
     /// Footage seen on the last look, with its size then. A file is added once it stops growing.
     seen: Vec<(str, u64)>
+    studio: Studio
     failed: Vec<str>
     stamp: (i64, i64)
     look_at: u64
     check_files_at: u64 = 0
     footage_at: u64
     me: str
+    listener: Listener
+    tutor: Tutor
     /// The edit last looked at, and when it will have been left alone long enough to mix.
     version: i64
     calm_at: u64
@@ -65,28 +71,33 @@ const POSTER_H: i64 = 81
 /// Templates are shown larger, so their words can be read.
 const FACE_W: i64 = 224
 const FACE_H: i64 = 126
+/// What a picture for the dictionary says it is of.
+const EXAMPLE: u64 = 18_446_744_073_709_551_615
 
 fn crew(me: str) -> Crew {
     Crew {
-        mic: Kid.empty(), progress: std.bytes.Bytes.new(), errors: std.bytes.Bytes.new()
         player: Player.new(), agent: Kid.empty(), heard: std.bytes.Bytes.new(), grumble: "", asked: "", export: Kid.empty(), export_said: std.bytes.Bytes.new()
         helper: Kid.empty(), helper_said: std.bytes.Bytes.new(), picking: false, poster: Kid.empty(), poster_bytes: std.bytes.Bytes.new(), poster_for: 0
         analysis: Kid.empty(), report: std.bytes.Bytes.new()
         poster_of: 0, poster_size: (0, 0), drawn: [], shelf_stamp: 0, shelf_at: 0
-        seen: [], failed: [], stamp: (0, 0), look_at: 0, footage_at: 0, me: me.clone(), version: 0, calm_at: 0
+        fixer: Kid.empty(), fixer_said: std.bytes.Bytes.new(), ear: Kid.empty(), ear_said: std.bytes.Bytes.new(), ear_for: 0
+        pick_for: "", studio: Studio.new(), seen: [], failed: [], stamp: (0, 0), look_at: 0, footage_at: 0, me: me.clone(), listener: Listener.new(), tutor: Tutor.new(), version: 0, calm_at: 0
     }
 }
 
 fn Crew.end(move c: Crew) needs { std.sys.Process } {
-    let Crew { mic, player, agent, export, helper, poster, analysis, .. } = move c
-    if mic.busy() { mic.tell("q"); mic.linger(1500) }
-    mic.end()
+    let Crew { player, agent, export, helper, poster, analysis, fixer, ear, studio, listener, tutor, .. } = move c
     player.end()
     agent.end()
     export.end()
     helper.end()
     poster.end()
     analysis.end()
+    fixer.end()
+    ear.end()
+    studio.end()
+    listener.end()
+    tutor.end()
 }
 
 /// Which folder to open: the one named, or the current one if it is a project. Otherwise the start
@@ -103,7 +114,7 @@ fn videos_dir() -> str needs { std.sys.Env } { std.path.join(std.sys.Env.var("HO
 /// The window's state for the video in `root`, which is made if it is new, and remembered as the
 /// last one opened.
 fn open_video(root: str) -> Model needs { std.sys.Env, std.sys.Fs } fails { Refused } {
-    open_project(root, .Youtube)?
+    open_styled(style_home(), root, .Youtube)?
     ready(root)?
     let s = Model.open(root, load(root)?, load_talk(root)?, shelf_dir())
     let path = settings_file()
@@ -111,6 +122,7 @@ fn open_video(root: str) -> Model needs { std.sys.Env, std.sys.Fs } fails { Refu
     settings.opened(root)
     // Not being able to remember it is no reason not to open it.
     let _ = try save_settings(path, settings)
+    s.home = style_home()
     s.use_settings(path)
     s.reload_shelf()
     s
@@ -136,7 +148,7 @@ pub fn main() -> u8 {
     }
 }
 
-fn run(move s: Model) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, ui.WindowHost } fails { Refused } {
+fn run(move s: Model) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, ui.WindowHost } fails { Refused } {
     let r = ui.app.Runner.open<Win, Msg>()
     defer r.close()
     let me = try { std.sys.Process.self_path()? } catch { e => fail trouble("Could not find Red itself", e) }
@@ -144,7 +156,7 @@ fn run(move s: Model) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.
     while r.next(mut s, { s, mut sh =>
         sh.window(.Main, if s.start is .Some(_) { "Red" } else { file_name(s.root) }, 1320.0, 860.0)
         // Look often while something is moving, and seldom while nothing is.
-        let soon = s.recording || s.playing || s.starting || s.hold is .Some(_) || s.drawing
+        let soon = s.playing || s.starting || s.hold is .Some(_) || s.drawing || s.sliding || s.booth.live() || s.point.drag is .Some(_)
         sh.every("tick", std.time.millis(if soon { 16 } else { 60 }), .Tick)
     }, { _, s, mut v => draw(s, mut v) }, { mut s, move m, mut cmds => update(mut s, move m, mut cmds) }) {
         let new = try tend(mut s, mut c, r.now_ns())
@@ -156,7 +168,7 @@ fn run(move s: Model) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.
                     let prior: Option<u64> = if of == 0 { .None } else { s.posters.find_index({ entry => entry.0 == of }) }
                     let id = if prior is .Some(i) { s.posters[i].1 } else { one.0 }
                     let _ = r.with_window(.Main) { mut w => id = w.replace_image(id, one.2.rgba.view_of(), one.2.w.to_u64(), one.2.h.to_u64()) }
-                    if of == 0 { s.picture = id } else if prior is .Some(i) { s.posters[i] = (of, id) } else { s.posters.push((of, id)) }
+                    if of == 0 { s.picture = id } else if of == EXAMPLE { s.lesson.picture = id } else if prior is .Some(i) { s.posters[i] = (of, id) } else { s.posters.push((of, id)) }
                 }
                 if found.changed || !found.pictures.is_empty() { r.invalidate_all() }
             }
@@ -170,7 +182,7 @@ fn run(move s: Model) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.
 struct Found { changed: bool = false, pictures: Vec<(ui.ImageId, u64, Picture)> = [] }
 
 /// Looks after everything beside the window, without waiting for any of it.
-fn tend(mut s: Model, mut c: Crew, now: u64) -> Found needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Refused } {
+fn tend(mut s: Model, mut c: Crew, now: u64) -> Found needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } fails { Refused } {
     let found = Found {}
     for w in std.mem.replace<Vec<Want>>(mut s.wants, []) {
         found.changed = true
@@ -181,22 +193,14 @@ fn tend(mut s: Model, mut c: Crew, now: u64) -> Found needs { std.sys.Env, std.s
         if c.helper.busy() && c.browsing && hear_browse(mut s, mut c) { found.changed = true }
         return found
     }
-    if s.recording {
-        try { record_voice(mut s, mut c, now, mut found)? } catch {
-            Refused { why } => {
-                c.mic.stop()
-                c.player.pause()
-                s.recording = false
-                s.at = c.take_at
-                s.notice = if s.saving_voice && there(std.path.join(s.root, c.take_path)) {
-                    "${why} The recording is in ${c.take_path}."
-                } else { why.clone() }
-            }
-        }
-        found.changed = true
-        return found
-    }
+    let (voice_changed, voice_picture) = c.studio.tend(mut s, mut c.player, c.me)?
+    if voice_changed { found.changed = true }
+    if move voice_picture is .Some(p) { found.pictures.push((s.picture, 0, move p)) }
     if c.agent.busy() && hear_agent(mut s, mut c)? { found.changed = true }
+    // The agent has finished, one way or another.
+    if s.point.asked is .Some(_) && s.busy.is_empty() { s.look_back()?; found.changed = true }
+    if c.listener.tend(mut s, c.me, now) { found.changed = true }
+    if move c.tutor.tend(mut s, now) is .Some(p) { found.pictures.push((s.lesson.picture, EXAMPLE, move p)) }
     if c.export.busy() && hear_export(mut s, mut c) { found.changed = true }
     if c.helper.busy() && hear_helper(mut s, mut c)? { found.changed = true }
 
@@ -216,12 +220,16 @@ fn tend(mut s: Model, mut c: Crew, now: u64) -> Found needs { std.sys.Env, std.s
     // The agent changes the project from its own program, so watch the files.
     if now >= c.look_at {
         c.look_at = now + 200_000_000
+        // The agent may have changed the style, or another window.
+        let brand = try { load_brand(s.home)? } catch { Refused { .. } => s.brand.clone() }
+        if brand != s.brand { s.brand = move brand; found.changed = true }
         let mark = stamp(s.root)
-        if mark != c.stamp && s.hold is .None {
+        if mark != c.stamp && s.hold is .None && !s.sliding && !s.booth.live() {
             c.stamp = mark
             let p = load(s.root)?
             if p.revision != s.project.revision { s.take(move p) }
             s.talk = load_talk(s.root)?
+            s.versions = versions(s.root)?
             found.changed = true
         }
     }
@@ -231,6 +239,21 @@ fn tend(mut s: Model, mut c: Crew, now: u64) -> Found needs { std.sys.Env, std.s
         let mark = try { std.sys.Fs.stat(s.shelf_dir)?.modified.ns } catch { _ => 0 }
         if mark != c.shelf_stamp { c.shelf_stamp = mark; s.reload_shelf(); found.changed = true }
     }
+    if c.fixer.busy() && c.fixer.hear(mut c.fixer_said, 1_000_000) is .Finished { code } {
+        c.fixer_said.push_bytes(std.bytes.of_str("\n"))
+        for line in take_lines(mut c.fixer_said) { if code != 0 && line.starts_with("red: ") { s.notice = line[5..].clone() } }
+        s.fixing = ""
+        s.script_for = 0
+        found.changed = true
+    }
+    // Each file's words are shown as soon as it has been listened to.
+    if c.fixer.busy() && s.tab == 5 && s.line is .None && now >= c.footage_at { s.script_for = 0 }
+    if s.tab == 5 && s.script_for != s.version && !s.sliding && s.hold is .None {
+        s.script_for = s.version
+        s.script = heard_words(s.root, s.shown)?
+        found.changed = true
+    }
+    if listen_to_files(mut s, mut c)? { found.changed = true }
     if now >= c.footage_at && !c.helper.busy() {
         c.footage_at = now + 1_000_000_000
         if s.tab == 1 && !s.playing && !s.starting && now >= c.check_files_at {
@@ -252,6 +275,17 @@ fn tend(mut s: Model, mut c: Crew, now: u64) -> Found needs { std.sys.Env, std.s
         }
     }
 
+    // The studio runs the player while it records.
+    if s.booth.live() { return found }
+    // What was just recorded is written down, for captions and for cutting by reading.
+    if s.booth.unheard && s.fixing.is_empty() && !c.fixer.busy() {
+        s.booth.unheard = false
+        if std.sys.which("whisper-cli", .AllowScripts) is .Some(_) && whisper_model() is .Some(_) {
+            s.fixing = "Writing down what you said"
+            s.wants.push(.Fix { what: "listen", clips: [] })
+        }
+    }
+
     let source: Option<SourceRange> = if s.source_preview is .Some(p) { .Some(p.range) } else { .None }
     let cut: Option<CutWordsArgs> = if s.cut_preview is .Some(p) { .Some(p.cut.clone()) } else { .None }
     if s.starting {
@@ -260,7 +294,6 @@ fn tend(mut s: Model, mut c: Crew, now: u64) -> Found needs { std.sys.Env, std.s
             s.starting = false
             s.playing = true
             c.player.rate = s.rate
-            c.player.voice_clock = .None
             c.player.play(s.root, s.shown, s.at)?
             found.changed = true
         }
@@ -284,7 +317,7 @@ fn tend(mut s: Model, mut c: Crew, now: u64) -> Found needs { std.sys.Env, std.s
     if move c.player.still_of(s.root, s.shown, s.version, s.at)? is .Some(p) { found.pictures.push((s.picture, 0, move p)) }
     // Once the edit has been left alone for a moment, get its sound ready, so Play starts at once.
     if c.version != s.version { c.version = s.version; c.calm_at = now + 1_500_000_000 }
-    if now >= c.calm_at && s.shown.length() > 0 && s.hold is .None { let _ = c.player.mixed(s.root, s.version, c.me, cut, source)? }
+    if now >= c.calm_at && s.shown.length() > 0 && s.hold is .None && !s.sliding { let _ = c.player.mixed(s.root, s.version, c.me, cut, source)? }
     if move next_poster(mut s, mut c)? is .Some(found_poster) { found.pictures.push(move found_poster) }
     found
 }
@@ -297,7 +330,7 @@ fn grant(mut s: Model, mut c: Crew, move w: Want) needs { std.sys.Env, std.sys.F
             if s.models.is_empty() { s.notice = "Ollama has no models, or is not running. Start it and run `ollama pull` with a model that can use tools." }
         }
         .Projects => {
-            if c.agent.busy() || c.export.busy() || s.adding {
+            if c.agent.busy() || c.export.busy() || c.fixer.busy() || s.adding {
                 s.notice = "Wait for the editor, the export and the file you are adding to finish, or stop them first."
                 return
             }
@@ -313,8 +346,8 @@ fn grant(mut s: Model, mut c: Crew, move w: Want) needs { std.sys.Env, std.sys.F
             } catch { Refused { why } => s.notice = why.clone() }
         }
         .Browse => browse(mut s, mut c)?
-        .Agent { text, drawing } => {
-            let said = agent_message(s.project.edit, text, s.at, s.selected, drawing)
+        .Agent { text, drawing, over } => {
+            let said = agent_message(s.project.edit, text, s.at, s.selected, drawing, over)
             c.asked = said.clone()
             let session = s.talk.session_for(s.settings.provider)
             start_agent(mut s, mut c, said, session)?
@@ -331,8 +364,33 @@ fn grant(mut s: Model, mut c: Crew, move w: Want) needs { std.sys.Env, std.sys.F
             c.export.start(cmd, "", true)?
             s.percent = .Some(0)
         }
+        .Fix { what, clips } => {
+            let cmd = std.sys.command(c.me)
+            cmd.args = ["fix", s.root.clone(), what.clone()]
+            for id in clips { cmd.args.push("${id}") }
+            c.fixer_said.clear()
+            c.fixer.start(cmd, "", true)?
+        }
         .StopExport => { c.export.stop(); s.percent = .None }
         .OpenFolder { path } => open_folder(mut c, path)?
+        .PickStyle { what } => {
+            if c.helper.busy() { return }
+            let prompt = if what == "font" { "Choose a font file" } else { "Choose your logo" }
+            let cmd = std.sys.command(if std.os.target() is .MacOs { "osascript" } else { "zenity" })
+            if std.os.target() is .MacOs {
+                cmd.args = ["-e", "POSIX path of (choose file with prompt \"${prompt}\")"]
+            } else {
+                if std.sys.which("zenity", .AllowScripts) is .None {
+                    s.notice = "Red cannot open a file chooser here. In Talk, tell your editor where the file is."
+                    return
+                }
+                cmd.args = ["--file-selection", "--title=${prompt}"]
+            }
+            c.helper_said.clear()
+            c.pick_for = what.clone()
+            c.picking = true
+            c.helper.start(cmd, "", false)?
+        }
         .PickFiles { media } => {
             if c.helper.busy() { return }
             let cmd = if std.os.target() is .MacOs {
@@ -361,6 +419,7 @@ fn grant(mut s: Model, mut c: Crew, move w: Want) needs { std.sys.Env, std.sys.F
             c.helper_said.clear()
             c.relinking = media
             c.picked_revision = s.project.revision
+            c.pick_for = ""
             c.picking = true
             c.helper.start(cmd, "", false)?
         }
@@ -547,10 +606,16 @@ fn hear_helper(mut s: Model, mut c: Crew) -> bool needs { std.sys.Process } fail
     let picked = c.picking
     c.picking = false
     // New footage is listed where its Analyze button is.
-    if s.adding && c.relinking == 0 { s.tab = 1 }
+    if s.adding && c.pick_for.is_empty() && c.relinking == 0 { s.tab = 1 }
     s.adding = false
     if picked && code == 0 && !paths.is_empty() {
-        if c.relinking == 0 { add_files(mut s, mut c, paths)? }
+        if !c.pick_for.is_empty() {
+            let cmd = std.sys.command(c.me)
+            cmd.args = ["style", s.root.clone(), c.pick_for.clone(), paths[0].clone()]
+            c.helper_said.clear()
+            s.adding = true
+            c.helper.start(cmd, "", true)?
+        } else if c.relinking == 0 { add_files(mut s, mut c, paths)? }
         else {
             if s.project.revision != c.picked_revision {
                 s.notice = "The edit changed while you were choosing a file. Locate the original again."
@@ -595,6 +660,33 @@ fn collect(mut s: Model, mut c: Crew) -> bool needs { std.sys.Fs, std.sys.Proces
     if steady.is_empty() { return false }
     add_files(mut s, mut c, steady)?
     true
+}
+
+/// The words of the video, from the files that have been listened to.
+fn heard_words(root: str, e: Edit) -> Vec<Spoken> needs { std.sys.Fs } fails { Refused } {
+    let all = Map.new<u64, Transcript>()
+    for m in e.media { if current_transcript(root, m) { all.insert(m.id, cached_words(root, m)?) } }
+    spoken(e, all)
+}
+
+/// Gets the levels of the files in the video, one at a time, to draw their sound.
+fn listen_to_files(mut s: Model, mut c: Crew) -> bool needs { std.sys.Fs, std.sys.Process } fails { Refused } {
+    if c.ear.busy() && c.ear.hear(mut c.ear_said, 1_000_000) is .Finished { .. } { c.ear_said.clear() }
+    if c.ear.busy() { return false }
+    for m in s.project.edit.media {
+        if !m.sound || s.levels.find_index({ l => l.0 == m.id }) is .Some(_) { continue }
+        if there(levels_file(s.root, m)) {
+            s.levels.push((m.id, levels(s.root, m)?))
+            return true
+        }
+        if m.id <= c.ear_for { continue }
+        c.ear_for = m.id
+        let cmd = std.sys.command(c.me)
+        cmd.args = ["levels", s.root.clone(), "${m.id}"]
+        c.ear.start(cmd, "", false)?
+        return false
+    }
+    false
 }
 
 /// Small pictures of the footage and the templates, made one at a time while nothing else is going on.
@@ -642,79 +734,4 @@ fn next_poster(mut s: Model, mut c: Crew) -> Option<(ui.ImageId, u64, Picture)> 
         return .None
     }
     .None
-}
-
-/// Keep unfinished WAVs outside footage so the folder watcher never imports
-/// a partial take. FFmpeg finalizes the header on q, before we probe the file.
-fn record_voice(mut s: Model, mut c: Crew, now: u64, mut found: Found)
-    needs { std.sys.Process, std.sys.Fs } fails { Refused } {
-    if !c.mic.busy() {
-        c.player.pause()
-        if s.saving_voice { s.recording = false; return }
-        c.take_at = s.at
-        if c.helper.busy() { fail Refused { why: "Finish choosing files before recording." } }
-        try { std.sys.Fs.make_dir_all(std.path.join(s.root, "recordings"))? }
-        catch { e => fail trouble("Could not create the recordings folder", e) }
-        c.take_path = "recordings/Voiceover-${now}.wav"
-        c.stop_at = 0
-        c.progress.clear()
-        c.errors.clear()
-        let mac = std.os.target() is .MacOs
-        let cmd = std.sys.command("ffmpeg")
-        cmd.args = ["-hide_banner", "-loglevel", "error", "-n", "-stdin", "-nostats", "-stats_period", "0.1",
-            "-progress", "pipe:1", "-f", if mac { "avfoundation" } else { "pulse" }, "-i",
-            if mac { ":default" } else { "default" }, "-ac", "1", "-ar", "48000", "-c:a", "pcm_s16le",
-            std.path.join(s.root, c.take_path)]
-        c.mic.start_open(cmd)?
-        return
-    }
-    if s.saving_voice && c.stop_at == 0 { c.mic.tell("q"); c.stop_at = now }
-    c.mic.grumbles(mut c.errors)
-    let state = c.mic.hear(mut c.progress, 64_000)
-    if state is .Finished { code } {
-        c.player.pause()
-        s.recording = false
-        s.at = c.take_at
-        if code != 0 || !s.saving_voice {
-            let detail = std.bytes.to_str(c.errors.view_of()) ?? ""
-            fail Refused { why: "Recording stopped. Check microphone access and the default input. ${detail}" }
-        }
-        let m = probe(s.root, c.take_path)?
-        let at = c.take_at
-        let p = change_at(s.root, .Some(s.project.revision), .You, "Recorded a voiceover", { mut e =>
-            try place_voice(mut e, m, at)
-        })?
-        s.take(move p)
-        s.notice = "Voiceover added at ${clock(at)}. Press Space to listen."
-        return
-    }
-    if s.saving_voice {
-        if now - c.stop_at > 5_000_000_000 { fail Refused { why: "The microphone did not stop. Check the recordings folder for the take." } }
-        return
-    }
-    let opening = s.voice_frames == 0
-    for line in take_lines(mut c.progress) {
-        if line.starts_with("out_time_us=") {
-            let us = std.num.parse_i64(line[12..].trim()) ?? 0
-            s.voice_frames = std.num.max<i64>(s.voice_frames, us * FPS / 1_000_000)
-        }
-    }
-    if opening && s.voice_frames > 0 && s.shown.length() > 0 {
-        c.player.rate = 1
-        try { c.player.play(s.root, s.shown, c.take_at)? } catch { _ => c.player.pause() }
-    }
-    if c.player.playing() {
-        // Follow the recorded samples even if the first frame was slow.
-        c.player.voice_clock = .Some(s.voice_frames)
-        // A missing picture must never interrupt a recording.
-        try {
-            match c.player.advance(s.root, s.shown, now)? {
-                .None => c.player.pause()
-                .Some((at, new)) => {
-                    s.at = at
-                    if move new is .Some(p) { found.pictures.push((s.picture, 0, move p)) }
-                }
-            }
-        } catch { _ => c.player.pause() }
-    }
 }

@@ -70,28 +70,58 @@ priv fn draw_layers(chip: bool, e: Edit, root: str, from: i64, to: i64, w: i64, 
     let n: i64 = 0
     for t in e.tracks {
         if t.hidden || t.kind == .Audio { continue }
-        for ci in t.first_after(from)..t.clips.len() {
-            let c = t.clips[ci]
-            if c.start >= to { break }
+        let first = t.first_after(from)
+        let begin = if first > 0 { first - 1 } else { first }
+        for ci in begin..t.clips.len() {
+            if t.clips[ci].start >= to { break }
+            // A clip stays on under the next one while they blend. Past the end of its file it
+            // holds the last frame.
+            let c = t.clips[ci].clone()
+            let tail = blend(t, ci)
+            c.len += tail
+            c.fade_in = std.num.max<i64>(c.fade_in, appears(t, ci))
+            // Fading out as well as blending would show what is under both.
+            if tail > 0 { c.fade_out = 0 }
+            if c.end() <= from || c.start >= to { continue }
             if !captions && t.kind == .Text && c.look == .Caption && c.graphic is .None { continue }
             let under = "[b${n}]"
             let over = "[b${n + 1}]"
             if c.graphic is .Some(g) { draw_graphic(mut j, c, g, n, from, to, w, h, under, over) }
-            else if t.kind == .Text { draw_words(mut j, c, n, from, w, h, under, over) }
+            else if t.kind == .Text { draw_words(mut j, e, c, n, from, w, h, under, over) }
             else {
                 let .Some(mi) = e.find_media(c.media) else { continue }
-                draw_picture(mut j, c, e.media[mi], root, n, from, to, w, h)
+                draw_picture(mut j, c, tail, e.media[mi], root, n, from, to, w, h)
                 j.filter.push(";${under}[c${n}]overlay=x=${w * c.x / 100}-w/2:y=${h * c.y / 100}-h/2:eof_action=pass${over}")
             }
             n += 1
         }
     }
-    j.filter.push(";[b${n}]null[v]")
+    if e.badge is .Some(b) && !b.hidden { draw_badge(mut j, b, e.format, root, n, to - from, w, h) } else { j.filter.push(";[b${n}]null[v]") }
     j
 }
 
-/// One clip's picture as `[c<n>]`, timed to the window.
-priv fn draw_picture(mut j: Job, c: Clip, m: Media, root: str, n: i64, from: i64, to: i64, w: i64, h: i64) {
+/// The logo, over everything else.
+priv fn draw_badge(mut j: Job, b: Badge, f: Format, root: str, n: i64, count: i64, w: i64, h: i64) {
+    let i = j.input(["-loop", "1", "-framerate", "${FPS}", "-t", at_seconds(count), "-i", std.path.join(std.path.join(red_dir(root), "style"), b.file)])
+    let (bw, bh, across, down) = badge_place(b, f, w, h)
+    let x = if b.corner == .TopLeft || b.corner == .BottomLeft { "${across}" } else { "W-w-${across}" }
+    let y = if b.corner == .TopLeft || b.corner == .TopRight { "${down}" } else { "H-h-${down}" }
+    j.filter.push(";[${i}:v]format=rgba,scale=${bw}:${bh}:force_original_aspect_ratio=decrease:flags=lanczos,colorchannelmixer=aa=${decimal(b.opacity.to_f64() / 100.0, 2)}")
+    j.filter.push(",scale=out_color_matrix=bt709:out_range=tv,format=yuva420p,setsar=1,setpts=PTS-STARTPTS[logo];[b${n}][logo]overlay=x=${x}:y=${y}:eof_action=repeat[v]")
+}
+
+/// Frames that clip `ci` runs on under the one after it.
+priv fn blend(t: Track, ci: u64) -> i64 {
+    if t.kind != .Video || ci + 1 >= t.clips.len() || !t.clips[ci].speed_keys.is_empty() || t.clips[ci + 1].start != t.clips[ci].end() { return 0 }
+    std.num.min<i64>(t.clips[ci + 1].dissolve, t.clips[ci + 1].len)
+}
+
+/// Frames clip `ci` takes to appear over the one before it.
+priv fn appears(t: Track, ci: u64) -> i64 { if ci == 0 { 0 } else { blend(t, ci - 1) } }
+
+/// One clip's picture as `[c<n>]`, timed to the window. The last `tail` frames of `c` are extra, to
+/// blend with the clip after it.
+priv fn draw_picture(mut j: Job, c: Clip, tail: i64, m: Media, root: str, n: i64, from: i64, to: i64, w: i64, h: i64) {
     // The part of the clip inside the window, in the clip's own frames.
     let first = std.num.max<i64>(from - c.start, 0)
     let count = std.num.min<i64>(to, c.end()) - c.start - first
@@ -157,7 +187,7 @@ priv fn draw_picture(mut j: Job, c: Clip, m: Media, root: str, n: i64, from: i64
     let cw = std.num.min<i64>(bw, w)
     let ch = std.num.min<i64>(bh, h)
     let bt = "out_color_matrix=bt709:out_range=tv"
-    let crop = ":(iw-ow)*${c.focus_x}/100:(ih-oh)*${c.focus_y}/100"
+    let crop = ":(iw-ow)*${aim(c, first, true)}:(ih-oh)*${aim(c, first, false)}"
     let inside = "scale=${bw}:${bh}:force_original_aspect_ratio=decrease:force_divisible_by=2:${bt},crop=min(iw\\,${w}):min(ih\\,${h})${crop}"
     match c.fit {
         .Cover => f.push(",scale=${bw}:${bh}:force_original_aspect_ratio=increase:force_divisible_by=2:${bt},crop=${cw}:${ch}${crop}")
@@ -172,14 +202,46 @@ priv fn draw_picture(mut j: Job, c: Clip, m: Media, root: str, n: i64, from: i64
     }
     f.push(c.zoom_filter(first, count, w, h))
     f.push(",setsar=1")
-    if c.brightness != 100 || c.contrast != 100 || c.saturation != 100 {
-        f.push(",eq=brightness=${decimal((c.brightness - 100).to_f64() / 200.0, 3)}")
-        f.push(":contrast=${decimal(c.contrast.to_f64() / 100.0, 2)}:saturation=${decimal(c.saturation.to_f64() / 100.0, 2)}")
-    }
+    if c.graded() { f.push(",${grade_filter(c)}") }
+    if c.zoom_from != 100 || c.zoom_to != 100 { f.push(",${closer(c, tail, first)}") }
     f.push(fades(c, first))
     // From the clip's own time to the window's.
     f.push(",setpts=PTS${signed(c.start - from)}[c${n}]")
     j.filter.push(f)
+}
+
+/// Where the crop looks, as part of the picture that is cropped away: a number, or a path through
+/// the points the clip follows. `first` is the clip's frame that reaches the crop first.
+priv fn aim(c: Clip, first: i64, across: bool) -> str {
+    if c.follow.is_empty() { return decimal((if across { c.focus_x } else { c.focus_y }).to_f64() / 100.0, 2) }
+    let last = c.follow[c.follow.len() - 1]
+    let out = decimal(part(last, across), 2)
+    for k in 1..c.follow.len() {
+        let i = c.follow.len() - 1 - k
+        let (a, b) = (c.follow[i], c.follow[i + 1])
+        let long = std.num.max<i64>(aim_at(c, b, first) - aim_at(c, a, first), 1)
+        // Speeds up and slows down between points, as a hand on a camera does.
+        let along = "clip((n${signed(0 - aim_at(c, a, first))})/${long}\\,0\\,1)"
+        out = "if(lt(n\\,${aim_at(c, b, first)})\\,${decimal(part(a, across), 2)}+(${decimal(part(b, across) - part(a, across), 2)})*(3-2*${along})*${along}*${along}\\,${out})"
+    }
+    "(${out})"
+}
+
+priv fn part(p: Aim, across: bool) -> f64 { (if across { p.x } else { p.y }).to_f64() / 100.0 }
+
+priv fn aim_at(c: Clip, p: Aim, first: i64) -> i64 { (p.at - c.src_in) * 100 / c.speed - first }
+
+/// Moves evenly from one closeness to another. The corners are placed in parts of a pixel, so a slow
+/// zoom does not tremble.
+priv fn closer(c: Clip, tail: i64, first: i64) -> str {
+    let long = std.num.max<i64>(c.len - tail - 1, 1)
+    let z = "(${c.zoom_from}+(${c.zoom_to - c.zoom_from})*min(in+${first}\\,${long})/${long})/100"
+    let (x, y) = (decimal(c.focus_x.to_f64() / 100.0, 2), decimal(c.focus_y.to_f64() / 100.0, 2))
+    let l = "(W-W/(${z}))*${x}"
+    let t = "(H-H/(${z}))*${y}"
+    let r = "${l}+W/(${z})"
+    let b = "${t}+H/(${z})"
+    "perspective=x0=${l}:y0=${t}:x1=${r}:y1=${t}:x2=${l}:y2=${b}:x3=${r}:y3=${b}:sense=source:eval=frame:interpolation=cubic"
 }
 
 priv fn signed(x: i64) -> str { if x < 0 { "${x}" } else { "+${x}" } }
@@ -196,8 +258,9 @@ priv fn fades(c: Clip, first: i64) -> str {
     f
 }
 
-priv fn draw_words(mut j: Job, c: Clip, n: i64, from: i64, w: i64, h: i64, under: str, over: str) {
-    let set = set_words(c, w, h)
+priv fn draw_words(mut j: Job, e: Edit, c: Clip, n: i64, from: i64, w: i64, h: i64, under: str, over: str) {
+    let (font, widths) = face_of(e, c)
+    let set = set_in(c, widths, w, h)
     let fading = c.fade_in > 0 || c.fade_out > 0
     let when = if fading { "" } else { ":enable='gte(n,${c.start - from})*lt(n,${c.end() - from})'" }
     let draw = ""
@@ -205,7 +268,8 @@ priv fn draw_words(mut j: Job, c: Clip, n: i64, from: i64, w: i64, h: i64, under
     // On a clear sheet the box has to replace what is there; blending would leave it clear.
     let solid = if fading { ":replace=1" } else { "" }
     if c.look == .Hook || c.look == .Label {
-        let ink = if c.look == .Hook { "white@0.96" } else { "black@0.66" }
+        // A chosen colour is nearly solid, so what is behind it cannot make the words hard to read.
+        let ink = if !c.paper.is_empty() { "${ffmpeg_color(c.paper)}@0.96" } else if c.look == .Hook { "white@0.96" } else if c.ink.is_empty() { "black@0.66" } else { "black@0.9" }
         let pad = s * 34 / 100
         for line in set.lines {
             if !draw.is_empty() { draw.push(",") }
@@ -218,11 +282,12 @@ priv fn draw_words(mut j: Job, c: Clip, n: i64, from: i64, w: i64, h: i64, under
         .Label => "fontcolor=white"
         .Hook => "fontcolor=0x141414"
     }
+    if !c.ink.is_empty() || !c.paper.is_empty() { ink = chosen_ink(c, s) }
     for line in set.lines {
         if !draw.is_empty() { draw.push(",") }
         let name = "words-${name_of(line.text)}.txt"
         // `ascent` is how far this line's tallest letter rises, so every line sits on its baseline.
-        draw.push("drawtext=fontfile=${c.look.font_file()}:textfile=${name}:expansion=none:fontsize=${s}:x=${line.x}-text_w/2:y=${line.base}-ascent:${ink}${when}")
+        draw.push("drawtext=fontfile=${font}:textfile=${name}:expansion=none:fontsize=${s}:x=${line.x}-text_w/2:y=${line.base}-ascent:${ink}${when}")
         j.texts.push(TextFile { name, text: line.text.clone() })
     }
     if draw.is_empty() { draw.push("null") }
@@ -265,6 +330,19 @@ priv fn draw_graphic(mut j: Job, c: Clip, g: Graphic, n: i64, from: i64, to: i64
     j.texts.push(TextFile { name: "${name}.ass", text: move words })
 }
 
+/// The person's own colours, kept readable: on a box the letters must stand out from it, and without
+/// one they get an edge that stands out from them, for pictures of any colour.
+priv fn chosen_ink(c: Clip, s: i64) -> str {
+    if c.look == .Hook || c.look == .Label {
+        let paper = if !c.paper.is_empty() { c.paper.clone() } else if c.look == .Hook { "#FFFFFF" } else { "#000000" }
+        let ink = if !c.ink.is_empty() { c.ink.clone() } else if c.look == .Hook { "#141414" } else { "#FFFFFF" }
+        return "fontcolor=${ffmpeg_color(readable(ink, paper))}"
+    }
+    let ink = if c.ink.is_empty() { "#FFFFFF" } else { c.ink.clone() }
+    let thick = std.num.max<i64>(if c.look == .Caption { s / 11 } else { s / 18 }, 1)
+    "fontcolor=${ffmpeg_color(ink)}:borderw=${thick}:bordercolor=${ffmpeg_color(against(ink))}"
+}
+
 /// A file name for `text`: the same words always get the same name.
 pub fn name_of(text: str) -> str { "${mark_of(text)}" }
 
@@ -289,7 +367,7 @@ pub fn sound_windows(e: Edit) -> Vec<(i64, i64)> {
             for t in e.tracks {
                 for ci in 0..t.clips.len() {
                     let c = t.clips[ci]
-                    if c.speed != 100 && c.start < to && to < c.end() { to = c.end(); moved = true }
+                    if (c.speed != 100 || c.treated()) && c.start < to && to < c.end() { to = c.end(); moved = true }
                     if ci + 1 >= t.clips.len() { continue }
                     let (pre, post) = join_crossfade(e, t, ci)
                     if pre + post == 0 { continue }
@@ -379,6 +457,7 @@ pub fn sound(e: Edit, root: str, from: i64, to: i64) -> Job {
     let total = e.length()
     let voice: Vec<str> = []
     let music: Vec<str> = []
+    let over = voiced(e)
     for t in e.tracks {
         if t.muted || t.kind == .Text { continue }
         // Crossfades extend at most into the immediate neighbour on
@@ -411,12 +490,14 @@ pub fn sound(e: Edit, root: str, from: i64, to: i64) -> Job {
                 "-i", media_path(root, m)
             ])
             let f = "[${i}:a:0]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,asetpts=PTS-STARTPTS"
+            f.push(treat(c))
             let skip = lead * SAMPLES + phase * SAMPLES / 100
             if skip > 0 { f.push(",atrim=start_sample=${skip},asetpts=PTS-STARTPTS") }
             if c.speed < 50 { f.push(",atempo=0.5,atempo=${decimal(c.speed.to_f64() / 50.0, 3)}") }
             else if c.speed != 100 { f.push(",atempo=${decimal(c.speed.to_f64() / 100.0, 3)}") }
             f.push(",apad,atrim=end_sample=${count * SAMPLES}")
             if c.volume != 100 { f.push(",volume=${decimal(c.volume.to_f64() / 100.0, 2)}") }
+            if !t.music && !t.voice_over { f.push(dip(over, c, hear_from - c.start)) }
             // A short fade hides the click a cut makes, except where the file simply plays on.
             let joined_in = ci > 0 && plays_on(t.clips[ci - 1], c)
             let joined_out = ci + 1 < t.clips.len() && plays_on(c, t.clips[ci + 1])
@@ -456,6 +537,25 @@ pub fn sound(e: Edit, root: str, from: i64, to: i64) -> Job {
 /// `b` starts exactly where `a` stops, both on the timeline and in the file.
 priv fn plays_on(a: Clip, b: Clip) -> bool {
     a.speed_keys.is_empty() && b.speed_keys.is_empty() && a.media == b.media && a.end() == b.start && a.speed == b.speed && a.src_in + a.source_len(a.len) == b.src_in && a.phase_at(a.len) == b.src_phase
+        && a.level == b.level && a.clean == b.clean && a.voice == b.voice && a.bass == b.bass && a.treble == b.treble && b.crossfade == 0
+}
+
+/// Cleans and shapes a clip's sound, before its volume.
+priv fn treat(c: Clip) -> str {
+    let f = ""
+    if c.level != 0 { f.push(",volume=${c.level}dB") }
+    // Rumble, and then steady noise such as hiss, fans and traffic. With the voice at its usual
+    // level, more cleaning means that louder noise counts as noise.
+    if c.clean > 0 { f.push(",highpass=f=70,afftdn=nr=${8 + c.clean * 20 / 100}:nf=${c.clean / 3 - 56}") }
+    if c.voice > 0 {
+        let v = c.voice.to_f64() / 100.0
+        f.push(",highpass=f=80,equalizer=f=280:t=q:w=1:g=${decimal(-4.0 * v, 2)},equalizer=f=3800:t=q:w=0.9:g=${decimal(5.0 * v, 2)}")
+        // Quiet words come up and loud ones down.
+        f.push(",acompressor=threshold=0.09:ratio=${decimal(1.0 + 2.5 * v, 2)}:attack=8:release=160:knee=4:makeup=${decimal(1.0 + 0.5 * v, 2)}")
+    }
+    if c.bass != 0 { f.push(",bass=g=${c.bass}:f=120") }
+    if c.treble != 0 { f.push(",treble=g=${c.treble}:f=5000") }
+    f
 }
 
 priv fn join_sound(parts: Vec<str>, name: str, frames: i64) -> str {
@@ -487,8 +587,7 @@ pub fn mix_filter(loud: bool, duck_ms: i64, speech: Vec<(i64, i64)>) -> str {
     }
     f.push("[k];[1:a][k]sidechaincompress=threshold=0.02:ratio=6:attack=15:release=350[m]")
     f.push(";[v][m]amix=inputs=2:normalize=0:dropout_transition=0")
-    // YouTube, Instagram and TikTok all play at about -14 LUFS.
-    f.push(if loud { ",loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000[a]" } else { ",alimiter=limit=0.95:level=disabled[a]" })
+    f.push(if loud { "[a]" } else { ",alimiter=limit=0.95:level=disabled[a]" })
     f
 }
 

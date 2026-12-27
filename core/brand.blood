@@ -1,0 +1,561 @@
+/// The person's style: how their videos look, kept outside any project in `~/.red/style.json` so that
+/// every new video starts from it. Everything has a default, so a file from an older Red, or none at
+/// all, still works, and an empty style changes nothing.
+namespace red
+
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum Corner { TopLeft, TopRight, BottomLeft, BottomRight }
+
+/// A logo over the whole video. `file` is in `.red/style` of the project, or in the style folder.
+@derive(Eq, Show, std.Json)
+pub struct Badge {
+    pub file: str
+    pub corner: Corner = .TopRight
+    /// Its height in percent of the frame's short side. A wide logo is limited by its width instead.
+    pub size: i64 = 9
+    pub opacity: i64 = 90
+    pub hidden: bool = false
+}
+
+/// How one kind of words looks. "" and 0 mean Red's own choice.
+@derive(Eq, Show, std.Json)
+pub struct Lettering {
+    pub look: Look
+    pub font: str = ""
+    pub ink: str = ""
+    pub paper: str = ""
+    pub scale: i64 = 100
+    pub y: i64 = 0
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Brand {
+    pub title: Lettering = Lettering { look: .Title }
+    pub caption: Lettering = Lettering { look: .Caption }
+    pub words_per_caption: i64 = 0
+    /// How long one shot usually lasts, in seconds. 0 when it is not known.
+    pub shot: f64 = 0.0
+    pub music: i64 = 40
+    /// Only the colour settings are used.
+    pub mood: Style = Style {}
+    pub fonts: Vec<Font> = []
+    pub logo: Option<Badge> = .None
+}
+
+/// Changes to a [[red.Lettering]]. A field left out keeps its value.
+@derive(Eq, Show, std.Json) @std.Json(deny_unknown_fields)
+pub struct LetterChange {
+    pub look: Option<Look> = .None
+    pub font: Option<str> = .None
+    pub ink: Option<str> = .None
+    pub paper: Option<str> = .None
+    pub scale: Option<i64> = .None
+    pub y: Option<i64> = .None
+}
+
+@derive(Eq, Show, std.Json) @std.Json(deny_unknown_fields)
+pub struct BrandChange {
+    pub title: LetterChange = LetterChange {}
+    pub caption: LetterChange = LetterChange {}
+    pub words_per_caption: Option<i64> = .None
+    pub seconds_per_shot: Option<f64> = .None
+    pub music: Option<i64> = .None
+    pub mood: Option<Mood> = .None
+    pub logo_corner: Option<Corner> = .None
+    pub logo_size: Option<i64> = .None
+    pub logo_opacity: Option<i64> = .None
+    /// False takes the logo out of the style.
+    pub logo: Option<bool> = .None
+}
+
+@derive(Copy, Eq, Show, std.Json) @std.Json(deny_unknown_fields)
+pub struct Mood {
+    pub brightness: i64 = 100
+    pub contrast: i64 = 100
+    pub saturation: i64 = 100
+    pub warmth: i64 = 0
+    pub tint: i64 = 0
+    pub shadows: i64 = 0
+    pub highlights: i64 = 0
+}
+
+// ---- Colours that can be read ----
+
+/// `#RRGGBB` as its three parts.
+pub fn brand_color(text: str) -> Option<(i64, i64, i64)> {
+    if text.len != 7 || text.byte(0) != 35u8 { return .None }
+    let v: Vec<i64> = []
+    for i in 1..7u64 {
+        let c = text.byte(i).to_i64()
+        if c >= 48 && c <= 57 { v.push(c - 48) } else if c >= 65 && c <= 70 { v.push(c - 55) } else if c >= 97 && c <= 102 { v.push(c - 87) } else { return .None }
+    }
+    .Some((v[0] * 16 + v[1], v[2] * 16 + v[3], v[4] * 16 + v[5]))
+}
+
+priv fn glow(c: str) -> f64 {
+    let (r, g, b) = brand_color(c) ?? (255, 255, 255)
+    let total = 0.0
+    let parts: Vec<(i64, f64)> = [(r, 0.2126), (g, 0.7152), (b, 0.0722)]
+    for (v, part) in parts {
+        let x = v.to_f64() / 255.0
+        total += part * (if x <= 0.04045 { x / 12.92 } else { std.f64.pow((x + 0.055) / 1.055, 2.4) })
+    }
+    total
+}
+
+/// How well two colours stand apart, from 1 to 21. Words need 4.5.
+pub fn contrast(a: str, b: str) -> f64 {
+    let (x, y) = (glow(a), glow(b))
+    (std.f64.max(x, y) + 0.05) / (std.f64.min(x, y) + 0.05)
+}
+
+/// Black or white, whichever stands out more against `c`. One of them always does by over 4.5.
+pub fn against(c: str) -> str { if contrast(c, "#000000") >= contrast(c, "#FFFFFF") { "#000000" } else { "#FFFFFF" } }
+
+/// `ink` where it can be read on `paper`, else black or white.
+pub fn readable(ink: str, paper: str) -> str { if contrast(ink, paper) >= 4.5 { ink.clone() } else { against(paper) } }
+
+/// ffmpeg's way of writing `#RRGGBB`.
+pub fn ffmpeg_color(c: str) -> str { "0x${c[1..]}" }
+
+// ---- The logo ----
+
+/// The box a logo fits in and the gap to the two edges it sits by, in pixels: width, height, across,
+/// down. Upright videos keep clear of the name and buttons that Reels, Shorts and TikTok draw on top.
+pub fn badge_place(b: Badge, f: Format, w: i64, h: i64) -> (i64, i64, i64, i64) {
+    let short = std.num.min<i64>(w, h)
+    let high = std.num.max<i64>(short * b.size / 100, 2)
+    let wide = std.num.min<i64>(high * 5 / 2, w * 40 / 100)
+    let right = b.corner == .TopRight || b.corner == .BottomRight
+    let low = b.corner == .BottomLeft || b.corner == .BottomRight
+    if f != .Vertical { return (wide, high, short * 4 / 100, short * 4 / 100) }
+    // The buttons run down the right side of the lower half, and captions sit at 76 percent of the
+    // height, so a logo in a low corner goes above them. At the top it fits between the app's own
+    // tabs and an opening title of two lines.
+    (wide, high, if low && right { w * 17 / 100 } else { w * 5 / 100 }, if low { h * 34 / 100 } else { h * 8 / 100 })
+}
+
+// ---- Using a style ----
+
+/// Whether `name` is a font clips of `e` can use.
+pub fn Edit.has_font(e: Edit, name: str) -> bool {
+    name.is_empty() || name == "clean" || name == "bold" || e.fonts.find_index({ f => f.name == name }) is .Some(_)
+}
+
+/// Adds the style's fonts to the project, so clips can name them.
+pub fn Edit.bring_fonts(mut e: Edit, b: Brand) {
+    for f in b.fonts { if !e.has_font(f.name) { e.fonts.push(f.clone()) } }
+}
+
+/// Words lower than this are covered by the app's own buttons.
+priv fn safe_y(f: Format, y: i64) -> i64 { if f == .Vertical { std.num.clamp<i64>(y, 12, 76) } else { y } }
+
+/// `own` with what it leaves open taken from `l`.
+priv fn dressed(own: Style, l: Lettering, f: Format) -> Style {
+    let s = own.clone()
+    if s.font is .None && !l.font.is_empty() { s.font = .Some(l.font.clone()) }
+    if s.ink is .None && !l.ink.is_empty() { s.ink = .Some(l.ink.clone()) }
+    if s.paper is .None && !l.paper.is_empty() { s.paper = .Some(l.paper.clone()) }
+    if s.scale is .None && l.scale != 100 { s.scale = .Some(l.scale) }
+    if s.y is .None && l.y != 0 { s.y = .Some(safe_y(f, l.y)) }
+    s
+}
+
+/// `own` with the colour mood, unless it has colours of its own.
+priv fn tinted(own: Style, m: Style) -> Style {
+    let set = own.brightness.is_some() || own.contrast.is_some() || own.saturation.is_some() || own.warmth.is_some()
+        || own.tint.is_some() || own.shadows.is_some() || own.highlights.is_some()
+    let s = own.clone()
+    if set { return s }
+    s.brightness = m.brightness
+    s.contrast = m.contrast
+    s.saturation = m.saturation
+    s.warmth = m.warmth
+    s.tint = m.tint
+    s.shadows = m.shadows
+    s.highlights = m.highlights
+    s
+}
+
+/// The style new captions get.
+pub fn Brand.captions(b: Brand, own: Style, f: Format) -> Style { dressed(own, b.caption, f) }
+
+/// `actions` with new words and new music in the person's style, wherever they do not say otherwise.
+pub fn Brand.dress(b: Brand, e: Edit, actions: Vec<Action>) -> Vec<Action> {
+    let out: Vec<Action> = []
+    for a in actions {
+        match a {
+            .Text { text, start, duration, track, look, style } => {
+                let l = if look == .Caption { b.caption.clone() } else { b.title.clone() }
+                if look == .Label {
+                    // A name on a small box keeps its size and place; only its font and colours are theirs.
+                    l.scale = 100
+                    l.y = 0
+                }
+                let own = if look == .Title { b.title.look } else { look }
+                out.push(.Text { text: text.clone(), start, duration, track, look: own, style: dressed(style, l, e.format) })
+            }
+            .Place { media, track, start, from, to, insert, style } => {
+                let s = style.clone()
+                let ti: Option<u64> = match track {
+                    .Some(id) => e.find_track(id)
+                    .None => if e.find_media(media) is .Some(mi) && e.media[mi].kind == .Audio { e.tracks.find_index({ t => t.kind == .Audio }) } else { Option.None }
+                }
+                if s.volume is .None && ti is .Some(i) && e.tracks[i].music { s.volume = .Some(b.music) }
+                let song = if e.find_media(media) is .Some(mi) { e.media[mi].kind == .Audio } else { true }
+                let sound = if ti is .Some(i) { e.tracks[i].kind == .Audio } else { false }
+                out.push(.Place { media, track, start, from, to, insert, style: if song || sound { s } else { tinted(s, b.mood) } })
+            }
+            _ => out.push(a.clone())
+        }
+    }
+    out
+}
+
+priv fn put_on(mut c: Clip, l: Lettering, f: Format) {
+    if c.y == look_y(c.look) { c.y = look_y(l.look) }
+    c.look = l.look
+    c.font = l.font.clone()
+    c.ink = l.ink.clone()
+    c.paper = l.paper.clone()
+    c.scale = l.scale
+    if l.y != 0 { c.y = safe_y(f, l.y) }
+}
+
+/// Makes a whole video follow the style. Pictures whose colours were already changed are left alone, so
+/// a correction is never lost and doing this twice changes nothing more.
+pub fn Edit.wear(mut e: Edit, b: Brand) {
+    e.bring_fonts(b)
+    let f = e.format
+    if b.logo is .Some(l) { e.badge = .Some(l.clone()) }
+    for t in mut e.tracks {
+        let captions = t.name == "Captions"
+        for c in mut t.clips {
+            if t.kind == .Text {
+                if captions || c.look == .Caption { put_on(mut c, b.caption, f) }
+                else if c.look == .Label {
+                    c.font = b.title.font.clone()
+                    c.ink = b.title.ink.clone()
+                    c.paper = b.title.paper.clone()
+                } else {
+                    // Where a title sits was chosen for its picture.
+                    let kept = c.y
+                    let moved = c.y != look_y(c.look)
+                    put_on(mut c, b.title, f)
+                    if moved && b.title.y == 0 { c.y = kept }
+                }
+            } else if t.music { c.volume = b.music }
+            else if t.kind == .Video && !c.graded() { mooded(mut c, b.mood) }
+        }
+    }
+}
+
+priv fn mooded(mut c: Clip, m: Style) {
+    c.brightness = m.brightness ?? 100
+    c.contrast = m.contrast ?? 100
+    c.saturation = m.saturation ?? 100
+    c.warmth = m.warmth ?? 0
+    c.tint = m.tint ?? 0
+    c.shadows = m.shadows ?? 0
+    c.highlights = m.highlights ?? 0
+}
+
+// ---- Learning a style ----
+
+priv fn alike(a: Clip, b: Clip) -> bool {
+    a.look == b.look && a.font == b.font && a.ink == b.ink && a.paper == b.paper && a.scale == b.scale && a.y == b.y
+}
+
+priv fn same_colours(a: Clip, b: Clip) -> bool {
+    a.brightness == b.brightness && a.contrast == b.contrast && a.saturation == b.saturation && a.warmth == b.warmth
+        && a.tint == b.tint && a.shadows == b.shadows && a.highlights == b.highlights
+}
+
+/// The look most of `all` have, by its first clip.
+priv fn usual(all: Vec<Clip>) -> Option<Clip> {
+    let best: Option<Clip> = .None
+    let most: u64 = 0
+    for c in all {
+        let n: u64 = 0
+        for o in all { if alike(c, o) { n += 1 } }
+        if n > most { most = n; best = .Some(c.clone()) }
+    }
+    best
+}
+
+priv fn brand_lettering(c: Clip, y: bool) -> Lettering {
+    Lettering { look: c.look, font: c.font.clone(), ink: c.ink.clone(), paper: c.paper.clone(), scale: c.scale, y: if y && c.y != look_y(c.look) { c.y } else { 0 } }
+}
+
+/// Takes the look of a finished video into the style. What the video says nothing about, such as
+/// captions when it has none, stays as it was.
+pub fn Brand.learn(mut b: Brand, e: Edit) -> Vec<str> {
+    let learned: Vec<str> = []
+    let captions: Vec<Clip> = []
+    let titles: Vec<Clip> = []
+    let shots: Vec<Clip> = []
+    for t in e.tracks {
+        if t.hidden { continue }
+        for c in t.clips {
+            if t.kind == .Video { shots.push(c.clone()) }
+            if t.kind != .Text { continue }
+            if t.name == "Captions" || c.look == .Caption { captions.push(c.clone()) } else if c.look != .Label { titles.push(c.clone()) }
+        }
+        if t.music && !t.muted && !t.clips.is_empty() && t.clips[0].volume > 0 {
+            b.music = t.clips[0].volume
+            learned.push("how loud the music is")
+        }
+    }
+    for f in e.fonts { if b.fonts.find_index({ o => o.name == f.name }) is .None { b.fonts.push(f.clone()) } }
+    if usual(titles) is .Some(c) { b.title = brand_lettering(c, false); learned.push("the titles") }
+    if usual(captions) is .Some(c) {
+        b.caption = brand_lettering(c, true)
+        let count: i64 = 0
+        for o in captions { for w in o.text.split(" ") { if !w.is_empty() { count += 1 } } }
+        // Lines end early at a full stop, so the average is a little under what was asked for.
+        b.words_per_caption = std.num.clamp<i64>((count + captions.len().to_i64() - 1) / captions.len().to_i64(), 1, 12)
+        learned.push("the captions")
+    }
+    if e.badge is .Some(l) && !l.hidden { b.logo = .Some(l.clone()); learned.push("the logo") }
+    // Only colours that most of the pictures share are a mood. The rest is correction.
+    for c in shots {
+        let n: u64 = 0
+        for o in shots { if same_colours(c, o) { n += 1 } }
+        if n * 2 <= shots.len() { continue }
+        b.mood = Style {
+            brightness: .Some(c.brightness), contrast: .Some(c.contrast), saturation: .Some(c.saturation), warmth: .Some(c.warmth)
+            tint: .Some(c.tint), shadows: .Some(c.shadows), highlights: .Some(c.highlights)
+        }
+        if c.graded() { learned.push("the colour mood") }
+        break
+    }
+    if e.tracks.find_index({ t => t.kind == .Video }) is .Some(ti) && e.tracks[ti].clips.len() >= 4 {
+        let n = e.tracks[ti].clips.len().to_i64()
+        b.shot = std.f64.round(seconds(e.tracks[ti].end()) * 10.0 / n.to_f64()) / 10.0
+        learned.push("the pace")
+    }
+    learned
+}
+
+// ---- Changing a style ----
+
+priv fn checked_color(what: str, c: str) -> str fails { Refused } {
+    if c.is_empty() || brand_color(c) is .Some(_) { c.clone() } else { fail Refused { why: "${what} must be a colour such as #FFD400, or \"\" for the usual one, not \"${c}\"." } }
+}
+
+priv fn between(what: str, v: i64, lo: i64, hi: i64) -> i64 fails { Refused } {
+    if v < lo || v > hi { fail Refused { why: "${what} must be between ${lo} and ${hi}, not ${v}." } }
+    v
+}
+
+priv fn relet(mut l: Lettering, c: LetterChange, fonts: Vec<Font>) fails { Refused } {
+    if c.look is .Some(v) { l.look = v }
+    if c.font is .Some(v) {
+        if !v.is_empty() && v != "clean" && v != "bold" && fonts.find_index({ f => f.name == v }) is .None {
+            let names = ""
+            for f in fonts { names.push(", ${f.name}") }
+            fail Refused { why: "There is no font \"${v}\". These are there: clean, bold${names}. `add_font` adds a font file." }
+        }
+        l.font = v.clone()
+    }
+    if c.ink is .Some(v) { l.ink = checked_color("ink", v)? }
+    if c.paper is .Some(v) { l.paper = checked_color("paper", v)? }
+    if c.scale is .Some(v) { l.scale = between("scale", v, 40, 200)? }
+    if c.y is .Some(v) { l.y = between("y", v, 0, 95)? }
+}
+
+pub fn Brand.alter(mut b: Brand, c: BrandChange) fails { Refused } {
+    let fonts = b.fonts.clone()
+    relet(mut b.title, c.title, fonts)?
+    relet(mut b.caption, c.caption, fonts)?
+    if c.words_per_caption is .Some(v) { b.words_per_caption = between("words_per_caption", v, 0, 12)? }
+    if c.seconds_per_shot is .Some(v) {
+        if !(v >= 0.0 && v <= 120.0) { fail Refused { why: "seconds_per_shot must be between 0 and 120." } }
+        b.shot = v
+    }
+    if c.music is .Some(v) { b.music = between("music", v, 0, 400)? }
+    if c.mood is .Some(m) {
+        b.mood = Style {
+            brightness: .Some(between("brightness", m.brightness, 0, 200)?), contrast: .Some(between("contrast", m.contrast, 0, 200)?)
+            saturation: .Some(between("saturation", m.saturation, 0, 300)?), warmth: .Some(between("warmth", m.warmth, -100, 100)?)
+            tint: .Some(between("tint", m.tint, -100, 100)?), shadows: .Some(between("shadows", m.shadows, -100, 100)?)
+            highlights: .Some(between("highlights", m.highlights, -100, 100)?)
+        }
+    }
+    if c.logo == .Some(false) { b.logo = .None }
+    if c.logo_corner is .None && c.logo_size is .None && c.logo_opacity is .None { return }
+    let .Some(l) = b.logo.clone() else { fail Refused { why: "There is no logo yet. `add_logo` takes a picture file." } }
+    if c.logo_corner is .Some(v) { l.corner = v }
+    if c.logo_size is .Some(v) { l.size = between("logo_size", v, 3, 25)? }
+    if c.logo_opacity is .Some(v) { l.opacity = between("logo_opacity", v, 10, 100)? }
+    b.logo = .Some(l)
+}
+
+priv fn letter_words(l: Lettering) -> str {
+    let look = match l.look { .Title => "title", .Caption => "caption", .Label => "label", .Hook => "hook" }
+    let out = "look ${look}, font ${if l.font.is_empty() { "usual" } else { l.font }}, ink ${if l.ink.is_empty() { "usual" } else { l.ink }}, paper ${if l.paper.is_empty() { "usual" } else { l.paper }}, scale ${l.scale}"
+    if l.y != 0 { out.push(", y ${l.y}") }
+    out
+}
+
+/// The style as an agent reads it.
+pub fn Brand.describe(b: Brand) -> str {
+    let out = "The person's style, for every video\n  titles: ${letter_words(b.title)}\n  captions: ${letter_words(b.caption)}"
+    if b.words_per_caption > 0 { out.push(", ${b.words_per_caption} words at a time") }
+    out.push("\n  music volume ${b.music}")
+    if b.shot > 0.0 { out.push("\n  pace: a new shot about every ${decimal(b.shot, 1)} seconds") }
+    let mood = ""
+    for (name, v, rest) in [
+        ("brightness", b.mood.brightness, 100i64), ("contrast", b.mood.contrast, 100), ("saturation", b.mood.saturation, 100), ("warmth", b.mood.warmth, 0)
+        ("tint", b.mood.tint, 0), ("shadows", b.mood.shadows, 0), ("highlights", b.mood.highlights, 0)
+    ] { if v is .Some(x) && x != rest { mood.push(" ${name} ${x}") } }
+    if !mood.is_empty() { out.push("\n  colour mood:${mood}") }
+    if b.logo is .Some(l) { out.push("\n  logo: ${corner_words(l.corner)}, size ${l.size}, opacity ${l.opacity}") } else { out.push("\n  no logo") }
+    out.push("\n  fonts to choose from: clean, bold")
+    for f in b.fonts { out.push(", ${f.name}") }
+    out.push("\n")
+    out
+}
+
+pub fn corner_words(c: Corner) -> str {
+    match c { .TopLeft => "top left", .TopRight => "top right", .BottomLeft => "bottom left", .BottomRight => "bottom right" }
+}
+
+// ---- On disk ----
+
+/// The folder the style is kept in. `RED_STYLE_DIR` can name another, for tests.
+pub fn style_home() -> str needs { std.sys.Env } {
+    if std.sys.Env.var("RED_STYLE_DIR") is .Some(d) { return d }
+    std.path.join(std.sys.Env.var("HOME") ?? "/tmp", ".red")
+}
+
+priv fn brand_file(dir: str) -> str { std.path.join(dir, "style.json") }
+
+pub fn load_brand(dir: str) -> Brand needs { std.sys.Fs } fails { Refused } {
+    if !there(brand_file(dir)) { return Brand {} }
+    read_file<Brand>(brand_file(dir))?
+}
+
+/// Changes the style. The one before it is kept, for [[red.brand_back]].
+pub fn change_brand(dir: str, f: |mut Brand| -> Result<(), Refused>) -> Brand needs { std.sys.Fs } fails { Refused } {
+    try { std.sys.Fs.make_dir_all(std.path.join(dir, "style"))? } catch { e => fail trouble("Could not keep your style", e) }
+    let turn = turn_in(dir)?
+    defer std.sys.Fs.close_quiet(move turn)
+    let b = load_brand(dir)?
+    let before = b.clone()
+    f(mut b)?
+    if b == before { return b }
+    write_file(std.path.join(dir, "style.before.json"), std.json.encode<Brand>(before))?
+    write_file(brand_file(dir), std.json.encode<Brand>(b))?
+    b
+}
+
+/// Goes back to the style before the last change. Doing it again brings the change back.
+pub fn brand_back(dir: str) -> Brand needs { std.sys.Fs } fails { Refused } {
+    let old = std.path.join(dir, "style.before.json")
+    if !there(old) { fail Refused { why: "Your style has not been changed yet." } }
+    let b = read_file<Brand>(old)?
+    change_brand(dir, { mut now => now = b.clone(); .Ok(()) })?
+}
+
+priv fn copy(from: str, to: str) needs { std.sys.Fs } fails { Refused } {
+    if there(to) { return }
+    try { std.sys.Fs.write_atomic(to, std.sys.Fs.read(from)?)? } catch { e => fail trouble("Could not copy the file", e) }
+}
+
+/// The files a style needs: its fonts and its logo.
+priv fn brand_files(b: Brand) -> Vec<str> {
+    let out: Vec<str> = []
+    for f in b.fonts { out.push(f.file.clone()) }
+    if b.logo is .Some(l) { out.push(l.file.clone()) }
+    out
+}
+
+/// Copies the style's files into the project, so the video does not depend on them staying put.
+pub fn pack(dir: str, root: str, b: Brand) needs { std.sys.Fs } fails { Refused } {
+    let files = brand_files(b)
+    if files.is_empty() { return }
+    let own = std.path.join(red_dir(root), "style")
+    try { std.sys.Fs.make_dir_all(own)? } catch { e => fail trouble("Could not use your style", e) }
+    for f in files { copy(std.path.join(std.path.join(dir, "style"), f), std.path.join(own, f))? }
+}
+
+/// Makes the video follow the style, as one undo step.
+pub fn wear_brand(dir: str, root: str, who: Author) -> Project needs { std.sys.Fs } fails { Refused } {
+    let b = load_brand(dir)?
+    pack(dir, root, b)?
+    change(root, who, "Used your style", { mut e => e.wear(b); .Ok(()) })?
+}
+
+/// Opens the project at `root`. A new one starts in the person's style.
+pub fn open_styled(dir: str, root: str, format: Format) needs { std.sys.Fs } fails { Refused } {
+    let new = !is_project(root)
+    open_project(root, format)?
+    if !new { return }
+    // A style that cannot be read must not keep anyone from making a video.
+    let _ = try wear_brand(dir, root, .You)
+}
+
+/// Learns the style from the video that is open. Returns what was learned.
+pub fn learn_brand(dir: str, root: str) -> Vec<str> needs { std.sys.Fs } fails { Refused } {
+    let e = load(root)?.edit
+    let trial = Brand {}
+    if trial.learn(e).is_empty() { fail Refused { why: "There is no look to learn yet: this video has no titles, captions, music, logo or cuts." } }
+    let own = std.path.join(red_dir(root), "style")
+    let keep = std.path.join(dir, "style")
+    try { std.sys.Fs.make_dir_all(keep)? } catch { err => fail trouble("Could not keep your style", err) }
+    for f in e.fonts { copy(std.path.join(own, f.file), std.path.join(keep, f.file))? }
+    if e.badge is .Some(l) { copy(std.path.join(own, l.file), std.path.join(keep, l.file))? }
+    let learned: Vec<str> = []
+    let _ = change_brand(dir, { mut b => learned = b.learn(e); .Ok(()) })?
+    learned
+}
+
+/// Adds `f`, in place of one with the same name.
+priv fn Brand.take_font(mut b: Brand, f: Font) {
+    b.fonts.retain({ o => o.name != f.name })
+    b.fonts.push(f.clone())
+}
+
+/// Adds a font file to the style and returns its name.
+pub fn add_font(dir: str, path: str) -> str needs { std.sys.Fs } fails { Refused } {
+    let whole = file_name(path)
+    let low = std.text.lower(whole)
+    if !low.ends_with(".ttf") && !low.ends_with(".otf") { fail Refused { why: "A font file ends in .ttf or .otf. \"${whole}\" does not." } }
+    let bytes = try { std.sys.Fs.read(path)? } catch { e => fail trouble("Could not read the font", e) }
+    let .Some(widths) = font_widths(bytes) else { fail Refused { why: "\"${whole}\" is not a font Red can use." } }
+    let name = whole[0..whole.len - 4].clone()
+    let file = "font-${name_of("${name} ${bytes.len()}")}${low[low.len - 4..]}"
+    try {
+        std.sys.Fs.make_dir_all(std.path.join(dir, "style"))?
+        std.sys.Fs.write_atomic(std.path.join(std.path.join(dir, "style"), file), bytes)?
+    } catch { e => fail trouble("Could not keep the font", e) }
+    let added = Font { name: name.clone(), file, widths }
+    let _ = change_brand(dir, { mut b =>
+        b.take_font(added)
+        .Ok(())
+    })?
+    name
+}
+
+/// Makes the picture at `path` the logo, where the old one was.
+pub fn add_logo(dir: str, root: str, path: str) needs { std.sys.Fs, std.sys.Process } fails { Refused } {
+    let whole = file_name(path)
+    if !there(path) { fail Refused { why: "There is no file at ${path}." } }
+    if probe(root, path)?.kind != .Image { fail Refused { why: "A logo is a picture, such as a PNG. \"${whole}\" is not one." } }
+    let bytes = try { std.sys.Fs.read(path)? } catch { e => fail trouble("Could not read the logo", e) }
+    // The size is in the name, so a new file with the same name is not taken for the old one.
+    let ending = if std.text.lower(whole).ends_with(".png") { ".png" } else { ".img" }
+    let file = "logo-${name_of("${path} ${bytes.len()}")}${ending}"
+    try {
+        std.sys.Fs.make_dir_all(std.path.join(dir, "style"))?
+        std.sys.Fs.write_atomic(std.path.join(std.path.join(dir, "style"), file), bytes)?
+    } catch { e => fail trouble("Could not keep the logo", e) }
+    let _ = change_brand(dir, { mut b =>
+        let l = b.logo.clone() ?? Badge { file: "" }
+        l.file = file.clone()
+        b.logo = .Some(l)
+        .Ok(())
+    })?
+}

@@ -1,0 +1,79 @@
+/// Reading a font file the person added: only the width of each letter, which is what wrapping lines
+/// needs. ffmpeg draws the letters themselves from the same file.
+namespace red
+
+/// A font that is not one of the two Red comes with. The project keeps the file in `.red/style`, so a
+/// video still looks the same after the person's own copy is gone.
+@derive(Eq, Show, std.Json)
+pub struct Font {
+    /// What the person calls it: the file's name without its ending.
+    pub name: str
+    pub file: str
+    /// Widths of the characters from space to `~`, in thousandths of the text size.
+    pub widths: Vec<i64> = []
+}
+
+/// Two bytes at `at`, or 0 past the end, so a damaged file cannot stop the program.
+priv fn font_u16(b: Vec<u8>, at: i64) -> i64 {
+    if at < 0 || at + 1 >= b.len().to_i64() { return 0 }
+    b[at.to_u64()].to_i64() * 256 + b[(at + 1).to_u64()].to_i64()
+}
+
+priv fn four(b: Vec<u8>, at: i64) -> i64 { font_u16(b, at) * 65536 + font_u16(b, at + 2) }
+
+/// Where the table called `name` starts, or 0.
+priv fn table(b: Vec<u8>, name: str) -> i64 {
+    for i in 0..font_u16(b, 4) {
+        let at = 12 + i * 16
+        let same = true
+        for k in 0..4i64 {
+            let p = (at + k).to_u64()
+            if p >= b.len() || b[p] != name.byte(k.to_u64()) { same = false }
+        }
+        if same { return four(b, at + 8) }
+    }
+    0
+}
+
+/// The number of the drawing for `ch`, by the kind of list (format 4) every common font has. 0 is none.
+priv fn drawing_of(b: Vec<u8>, list: i64, ch: i64) -> i64 {
+    let twice = font_u16(b, list + 6)
+    for i in 0..twice / 2 {
+        if ch > font_u16(b, list + 14 + i * 2) { continue }
+        let start = font_u16(b, list + 16 + twice + i * 2)
+        if ch < start { return 0 }
+        let delta = font_u16(b, list + 16 + twice * 2 + i * 2)
+        let here = list + 16 + twice * 3 + i * 2
+        let skip = font_u16(b, here)
+        if skip == 0 { return (ch + delta) % 65536 }
+        let g = font_u16(b, here + skip + (ch - start) * 2)
+        return if g == 0 { 0 } else { (g + delta) % 65536 }
+    }
+    0
+}
+
+/// The widths of the characters from space to `~`, or `None` when this is not a font Red can use.
+pub fn font_widths(b: Vec<u8>) -> Option<Vec<i64>> {
+    let kind = four(b, 0)
+    // TrueType, or OpenType ("OTTO").
+    if kind != 65536 && kind != 1330926671 { return .None }
+    let (head, hhea, hmtx, cmap) = (table(b, "head"), table(b, "hhea"), table(b, "hmtx"), table(b, "cmap"))
+    if head == 0 || hhea == 0 || hmtx == 0 || cmap == 0 { return .None }
+    let em = font_u16(b, head + 18)
+    let known = font_u16(b, hhea + 34)
+    if em == 0 || known == 0 { return .None }
+    let list: i64 = 0
+    for i in 0..font_u16(b, cmap + 2) {
+        let at = cmap + four(b, cmap + 4 + i * 8 + 4)
+        if font_u16(b, at) == 4 { list = at }
+    }
+    if list == 0 { return .None }
+    let out: Vec<i64> = []
+    for ch in 32..127i64 {
+        let g = std.num.min<i64>(drawing_of(b, list, ch), known - 1)
+        out.push((font_u16(b, hmtx + g * 4) * 1000 + em / 2) / em)
+    }
+    // A font without letters, such as one of only symbols, would show empty boxes.
+    if drawing_of(b, list, 97) == 0 || drawing_of(b, list, 65) == 0 { return .None }
+    .Some(out)
+}

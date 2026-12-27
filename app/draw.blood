@@ -15,12 +15,27 @@ pub fn draw(s: Model, mut v: ui.View<Msg>) {
     }
     v.key(.Char { ch: 'b' }, ui.Mods { cmd: true }, .Split)
     v.key(.Char { ch: 'b' }, ui.Mods { ctrl: true }, .Split)
-    if s.recording { v.key(.Space, ui.Mods {}, .Record) }
+    if s.booth.live() { v.key(.Space, ui.Mods {}, .Play) }
     v.row("root", ui.Box { w: .Fill, h: .Fill, style: root }) { mut v =>
         side(s, h, mut v)
         v.col("work", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             top(s, mut v)
-            stage(s, w - SIDE.to_f32(), h - 46.0 - 44.0 - bench_height(s), mut v)
+            let many = s.versions.len() > 1
+            if many { version_row(s, mut v) }
+            let reading = s.booth.open && !s.shown.cues.is_empty()
+            let high = h - 46.0 - 44.0 - bench_height(s) - (if many { 34.0 } else { 0.0 }) - (if reading { PROMPT.to_f32() } else { 0.0 })
+            if s.booth.open {
+                v.row("middle", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    stage(s, w - SIDE.to_f32() - PANEL.to_f32(), high, mut v)
+                    voice_panel(s, mut v)
+                }
+            } else if s.shown.find_clip(s.selected) is .Some((ti, ci)) {
+                v.row("middle", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    stage(s, w - SIDE.to_f32() - PANEL.to_f32(), high, mut v)
+                    clip_panel(s, s.shown.tracks[ti].clips[ci], s.shown.tracks[ti].kind, mut v)
+                }
+            } else { stage(s, w - SIDE.to_f32(), high, mut v) }
+            if reading { prompter(s, mut v) }
             transport(s, mut v)
             bench(s, w - SIDE.to_f32(), mut v)
         }
@@ -118,8 +133,13 @@ priv fn side(s: Model, h: f32, mut v: ui.View<Msg>) {
             v.space()
             if s.adding { v.text("adding", "Working…", words(mut v, 12.0, ui.FACE_REGULAR, c_soft())) } else if s.source_preview is .None { press(mut v, "add", "Import", if s.shown.media.is_empty() { .Main } else { .Plain }, .AddFiles) }
         }
-        if s.tab == 1 { footage(s, mut v) } else if s.tab == 2 { graphics(s, mut v) } else if s.tab == 3 { transcript_panel(s, mut v) } else {
-            feed(s, h - 46.0 - 184.0 - (if s.settings.provider == .Ollama { 62.0 } else { 0.0 }), mut v)
+        v.row("extras", ui.Box { h: .Fixed(34.0), gap: 4.0, align: .Center }) { mut v =>
+            press(mut v, "script", "Script", if s.tab == 5 { .Plain } else { .Quiet }, .Tab { choice: 5 })
+            press(mut v, "style", "Style", if s.tab == 6 { .Plain } else { .Quiet }, .Tab { choice: 6 })
+            press(mut v, "words", "Words", if s.tab == WORDS_TAB { .Plain } else { .Quiet }, .Tab { choice: WORDS_TAB })
+        }
+        if s.tab == WORDS_TAB { words_tab(s, mut v) } else if s.tab == 5 { script_tab(s, mut v); notice(s, mut v) } else if s.tab == 6 { style_tab(s, mut v); notice(s, mut v) } else if s.tab == 1 { footage(s, mut v) } else if s.tab == 2 { graphics(s, mut v) } else if s.tab == 3 { transcript_panel(s, mut v) } else {
+            feed(s, h - 80.0 - 184.0 - (if s.pointed() is .Some(_) { 76.0 } else { 0.0 }) - (if s.settings.provider == .Ollama { 62.0 } else { 0.0 }), mut v)
             if s.source_preview is .Some(_) {
                 v.text("preview-help", "Playing the recording. Choose another take or return to your draft.", words(mut v, 13.0, ui.FACE_REGULAR, c_soft()))
             } else { composer(s, mut v) }
@@ -153,6 +173,7 @@ priv fn feed(s: Model, h: f32, mut v: ui.View<Msg>) {
             let n = all[i.to_u64()]
             one_note(s, n, mut v)
         }
+        if s.back == 0 { changed_row(s, mut v) }
         if s.back > 0 { press(mut v, "newer", "Later messages", .Quiet, .Older { by: 0 - std.num.max<i64>(last - first, 1) }) }
         if !s.busy.is_empty() && s.back == 0 {
             v.row("busy", ui.Box { gap: 8.0, align: .Center }) { mut v =>
@@ -169,13 +190,18 @@ priv fn welcome(s: Model, mut v: ui.View<Msg>) {
     if s.shown.media.is_empty() {
         v.text("w1", "Start with your footage", big)
         v.text("w2", "Add clips, photos and music, or drop them in the footage folder. Then say what you want to make, and your editor builds it.", body)
-        press(mut v, "folder", "Open the footage folder", .Plain, .ShowFootage)
+        v.row("begin", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            files_button(s, .Main, mut v)
+            press(mut v, "folder", "Open the footage folder", .Plain, .ShowFootage)
+        }
         return
     }
     v.text("w1", "What are we making?", big)
-    v.text("w2", "Say it in your own words. To point at something, stop the video there and comment, or draw on the picture.", body)
-    let ideas: Vec<str> = ["Make a first cut from my footage", "Take out the pauses and add captions", "Make a 30 second reel from the best part"]
+    v.text("w2", "Say it in your own words. To point at something, highlight it on the timeline, or stop the video there and comment or draw.", body)
+    let ideas: Vec<str> = ["Make a first cut from my footage", "Take out the ums and pauses, and add captions", "Fix the sound and the colours", "Make a 30 second reel from the best part"]
     for i in 0..ideas.len() { press(mut v, "idea${i}", ideas[i], .Plain, .Suggest { text: ideas[i].clone() }) }
+    v.text("w3", "Editors have their own words for things. You can look them up, with examples.", body)
+    press(mut v, "learn", "See the words of editing", .Plain, .Tab { choice: WORDS_TAB })
 }
 
 priv fn one_note(s: Model, n: Note, mut v: ui.View<Msg>) {
@@ -192,7 +218,7 @@ priv fn one_note(s: Model, n: Note, mut v: ui.View<Msg>) {
                         color: .Some(ink), hover_color: .Some(c_ink()), bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), pressed_bg: .Some(ui.Color.clear())
                         pad: ui.Insets.zero(), font: ui.Font.sized(12.5, ui.FACE_SEMIBOLD)
                     })
-                    v.button_styled("jump", if n.strokes.is_empty() { "At ${clock(at)}" } else { "Drawing at ${clock(at)}" }, st, .Seek { at })
+                    v.button_styled("jump", if n.over is .Some(o) && n.strokes.is_empty() { "At ${clock(at)} to ${clock(at + o.to - o.from)}" } else if n.strokes.is_empty() { "At ${clock(at)}" } else { "Drawing at ${clock(at)}" }, st, .Seek { at })
                 } else { v.text("gone", "This moment was cut", words(mut v, 12.5, ui.FACE_MEDIUM, c_soft())) }
                 v.space()
                 if mine {
@@ -204,6 +230,7 @@ priv fn one_note(s: Model, n: Note, mut v: ui.View<Msg>) {
                 }
             }
         }
+        if n.at is .None && n.over is .Some(o) { v.text("over", "On ${o.words()}", words(mut v, 12.0, ui.FACE_MEDIUM, if n.done { c_soft() } else { c_grease() })) }
         let prose: Vec<str> = []
         let links: Vec<ReviewLink> = []
         let takes: Vec<SourceLink> = []
@@ -231,6 +258,7 @@ priv fn one_note(s: Model, n: Note, mut v: ui.View<Msg>) {
                 v.text("review${i}", "${link.label} (review point unavailable)", words(mut v, 12.5, ui.FACE_REGULAR, c_soft()))
             }
         }
+        if !mine { words_used(s, n.text, mut v) }
     }
 }
 
@@ -256,6 +284,7 @@ priv fn composer(s: Model, mut v: ui.View<Msg>) {
     v.col("composer", ui.Box { gap: 9.0, style: area }) { mut v =>
         notice(s, mut v)
         ai_picker(s, mut v)
+        pointing_card(s, mut v)
         if !s.strokes.is_empty() {
             v.text("drawn", "Your drawing at ${clock(s.at)} goes with this.", words(mut v, 12.0, ui.FACE_REGULAR, c_grease()))
         }
@@ -270,14 +299,43 @@ priv fn composer(s: Model, mut v: ui.View<Msg>) {
         v.field("say", "Tell your editor what you want", s.draft, ui.FieldSpec { w: .Fill, h: .Fixed(38.0), style: field }, |move text| .Draft { text: move text })
         v.on_key(.Enter, ui.Mods {}, .Send)
         v.row("send", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-            press(mut v, "pin", "Comment at ${clock(s.at)}", .Plain, .Comment)
-            v.space()
             let open = s.open_notes()
+            // The other buttons need the room when comments are waiting to be sent.
+            let tight = s.busy.is_empty() && open > 0 && s.draft.trim().is_empty() && s.strokes.is_empty()
+            press(mut v, "pin", if tight { "Comment" } else if s.point.mark is .Some(_) { "Comment here" } else { "Comment at ${clock(s.at)}" }, .Plain, .Comment)
+            v.space()
+            speak_button(s, mut v)
             if !s.busy.is_empty() { press(mut v, "stop", "Stop", .Plain, .Stop) } else if s.attached_words is .None && s.draft.trim().is_empty() && s.strokes.is_empty() && open > 0 {
                 press(mut v, "go", if open == 1 { "Send 1 comment" } else { "Send ${open} comments" }, .Main, .Send)
             } else { press(mut v, "go", "Send", .Main, .Send) }
         }
     }
+}
+
+/// What went wrong, or what just happened, until it is read.
+pub fn told_you(s: Model, mut v: ui.View<Msg>) {
+    let st = v.style(ui.Style { bg: .Some(c_raised()), radius: 6.0, pad: ui.Insets.xy(10.0, 7.0) })
+    v.row("notice", ui.Box { style: st, gap: 8.0, align: .Center }) { mut v =>
+        v.col("say", ui.Box { w: .Fill }) { mut v => v.text("t", s.notice, words(mut v, 12.5, ui.FACE_REGULAR, c_words())) }
+        press(mut v, "ok", "OK", .Quiet, .Dismiss)
+    }
+}
+
+/// The versions of the video, once there is more than one.
+priv fn version_row(s: Model, mut v: ui.View<Msg>) {
+    let st = v.style(ui.Style { pad: ui.Insets.xy(16.0, 0.0) })
+    v.row("versions", ui.Box { h: .Fixed(34.0), align: .Center, gap: 4.0, style: st }) { mut v =>
+        let shown: u64 = 0
+        for (id, name) in s.versions {
+            shown += 1
+            if shown > 7 { break }
+            press(mut v, "v${id}", short(name, 18), if id == s.project.version { .Plain } else { .Quiet }, .OpenVersion { id })
+        }
+    }
+}
+
+priv fn files_button(s: Model, weight: Weight, mut v: ui.View<Msg>) {
+    if s.adding { v.text("adding", "Adding your files", words(mut v, 13.0, ui.FACE_REGULAR, c_soft())) } else { press(mut v, "add", "Add files", weight, .AddFiles) }
 }
 
 priv fn footage(s: Model, mut v: ui.View<Msg>) {
@@ -303,6 +361,7 @@ priv fn footage(s: Model, mut v: ui.View<Msg>) {
         }
         for m in s.shown.media {
             let missing = s.missing.contains(m.id)
+            if m.of != 0 { continue }
             v.row("m${m.id}", ui.Box { gap: 10.0, align: .Center }) { mut v =>
                 let media = m.id
                 v.row("source", ui.Box { w: .Fill, gap: 10.0, align: .Center }) { mut v =>
@@ -429,7 +488,7 @@ priv fn picture_of(s: Model, of: u64, kind: TrackKind, w: f32, h: f32, mut v: ui
 }
 
 /// `name` cut in the middle to at most `n` characters, keeping its ending.
-priv fn short(name: str, n: u64) -> str {
+pub fn short(name: str, n: u64) -> str {
     let total: u64 = 0
     for _ in name.chars() { total += 1 }
     if total <= n { return name.clone() }
@@ -460,6 +519,7 @@ priv fn top(s: Model, mut v: ui.View<Msg>) {
             press(mut v, "shape${i}", shapes[i].1, if shapes[i].0 == s.shown.format { .Plain } else { .Quiet }, .Shape { choice: i })
         }
         v.space()
+        if s.shown.length() > 0 { press(mut v, "copy", "New version", .Quiet, .NewVersion) }
         if s.project.can_undo() { press(mut v, "undo", "Undo", .Quiet, .Undo) } else { faded(mut v, "undo-off", "Undo") }
         if s.project.can_redo() { press(mut v, "redo", "Redo", .Quiet, .Redo) } else { faded(mut v, "redo-off", "Redo") }
         if s.percent is .Some(p) {
@@ -509,6 +569,7 @@ priv fn stage(s: Model, w: f32, h: f32, mut v: ui.View<Msg>) {
                 }
             }
             if s.source_preview is .None { marks(mut v, s.strokes, pw, ph) }
+            countdown(s, mut v)
         }
         let pen = s.pen
         let drawing = s.drawing
@@ -582,6 +643,7 @@ priv fn keys(s: Model, key: ui.KeyIn, mods: ui.Mods) -> ui.Reply<Msg> {
         .Home => .Send(.Seek { at: 0 })
         .End => .Send(.Seek { at: s.shown.length() })
         .Delete | .Backspace => .Send(.Remove)
+        .Escape => .Send(.Point { what: .Clear })
         .Char { ch } => if command && ch == 'z' { .Send(if mods.shift { .Redo } else { .Undo }) } else { .Pass }
         _ => .Pass
     }
@@ -593,6 +655,7 @@ priv fn letter(text: str) -> ui.Reply<Msg> {
         "l" | "L" => .Send(.Faster)
         "s" => .Send(.Split)
         "d" => .Send(.Pen)
+        "h" => .Send(.Point { what: .Arm })
         _ => .Pass
     }
 }
@@ -610,21 +673,16 @@ priv fn transport(s: Model, mut v: ui.View<Msg>) {
             v.text("placement", hint, words(mut v, 13.0, ui.FACE_MEDIUM, c_ink()))
             return
         }
-        if s.recording {
-            let status = if s.saving_voice { "Saving voiceover…" } else if s.voice_frames == 0 { "Opening microphone…" } else { "Recording  ${clock(s.voice_frames)}" }
-            v.text("recording", status, words(mut v, 14.0, ui.FACE_SEMIBOLD, c_grease()))
-            if !s.saving_voice { press(mut v, "stop-voice", "Stop recording", .Main, .Record) }
-            return
-        }
         press(mut v, "play", if s.starting { "Getting ready" } else if s.playing { "Pause" } else { "Play" }, .Plain, .Play)
         let digits = words(mut v, 13.0, ui.FACE_MEDIUM, c_ink())
         if (s.playing || s.starting) && s.rate > 1 { v.text("rate", "${s.rate}×", digits) }
         v.text("time", "${clock(s.at)} of ${clock(s.shown.length())}", digits)
         v.space()
         if s.source_preview is .Some(_) { return }
-        if s.cut_preview is .None { press(mut v, "voice", "Record voiceover", .Plain, .Record) }
+        if s.cut_preview is .None { voice_button(s, mut v) }
         press(mut v, "pen", if s.pen { "Drawing" } else { "Draw" }, if s.pen { .On } else { .Plain }, .Pen)
         if !s.strokes.is_empty() { press(mut v, "wipe", "Clear drawing", .Quiet, .Wipe) }
+        press(mut v, "mark", if s.point.armed { "Drag on the timeline" } else { "Highlight" }, if s.point.armed { .On } else { .Plain }, .Point { what: .Arm })
         press(mut v, "split", "Split", .Plain, .Split)
         if s.graphic() is .Some(_) && s.tab != 2 { press(mut v, "words", "Change words", .Plain, .Tab { choice: 2 }) }
         if s.selected != 0 { press(mut v, "remove", "Delete clip", .Plain, .Remove) } else { faded(mut v, "remove-off", "Delete clip") }
@@ -656,12 +714,15 @@ priv fn bench(s: Model, w: f32, mut v: ui.View<Msg>) {
             }
         }
         let holding = s.hold is .Some(_)
+        let armed = s.point.armed
+        let marking = s.point.drag is .Some(_)
         let clip = v.style(ui.Style { clip_children: true })
         v.stack("field", ui.Box { w: .Fixed(width), h: .Fixed(tall), style: clip }) { mut v =>
             v.col("rows", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                 ruler(s, scale, mut v)
                 for l in all { lane(s, l, scale, mut v) }
             }
+            pointing_marks(s, all, scale, mut v)
             playhead(s, scale, tall, mut v)
             if s.footage_drag is .Some(d) && d.target is .Some(hit) {
                 let x = std.f64.min(scale.x(hit.at), scale.width - 1.0)
@@ -680,9 +741,9 @@ priv fn bench(s: Model, w: f32, mut v: ui.View<Msg>) {
         v.on_input { move e =>
             let (x, y) = (e.x.to_f64(), e.y.to_f64())
             match e.kind {
-                .Down { button: .Left, .. } => .Send(.Press { x, y, width: e.rect.w.to_f64() })
-                .Move => if holding { .Send(.Drag { x }) } else { .Pass }
-                .Up { .. } | .Cancel => if holding { .Send(.Release) } else { .Pass }
+                .Down { button: .Left, .. } => if armed || e.mods.shift { .Send(.Point { what: .Down { x, y, width: e.rect.w.to_f64() } }) } else { .Send(.Press { x, y, width: e.rect.w.to_f64() }) }
+                .Move => if marking { .Send(.Point { what: .Drag { x, y } }) } else if holding { .Send(.Drag { x }) } else { .Pass }
+                .Up { .. } | .Cancel => if marking { .Send(.Point { what: .Up }) } else if holding { .Send(.Release) } else { .Pass }
                 .Key { key, .. } => keys(s, key, e.mods)
                 .Text { text } => letter(text)
                 _ => .Pass
@@ -747,7 +808,16 @@ priv fn lane(s: Model, l: Lane, scale: Scale, mut v: ui.View<Msg>) {
                 bg: .Some(ink.with_alpha(if on { 0.62 } else { 0.38 })), radius: 4.0, clip_children: true
                 border_w: if on { 1.5 } else { 0.0 }, border: .Some(c_ink())
             })
-            v.row("c${c.id}", ui.Box { w: .Fixed(wide.to_f32()), h: .Fill, align: .Center, gap: 6.0, style: st }) { mut v => face(s, c, l, wide, mut v) }
+            v.stack("c${c.id}", ui.Box { w: .Fixed(wide.to_f32()), h: .Fill, style: st }) { mut v =>
+                if t.kind == .Audio { wave(s, c, scale, a, wide, l.h, false, mut v) } else if t.kind == .Video && l.h > 30.0 {
+                    let tall = std.f64.floor(l.h * 0.45)
+                    v.col("low", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                        v.spacer("over", .Fill, .Fixed((l.h - tall).to_f32()))
+                        wave(s, c, scale, a, wide, tall, true, mut v)
+                    }
+                }
+                v.row("face", ui.Box { w: .Fill, h: .Fill, align: .Center, gap: 6.0 }) { mut v => face(s, c, l, wide, mut v) }
+            }
             used = a + wide
         }
     }

@@ -19,6 +19,9 @@ pub const HELP: str = """
     red import-subtitles FOLDER FILE.srt|FILE.vtt   add editable captions
     red chapters FOLDER     print YouTube chapters from visible titles and hooks
     red subtitles FOLDER OUT.srt|OUT.vtt   export the visible timeline captions
+    red fix FOLDER sound|color|steady|pauses [CLIP...]   repair clips
+    red style FOLDER [use|learn|font FILE|logo FILE]   see or change your style
+    red mics                list the microphones Red can record with
     red mcp FOLDER          serve the editing tools to an agent
     red recover FOLDER      rebuild a project that is damaged and will not open
     red doctor              check that everything Red needs is installed
@@ -27,8 +30,13 @@ pub const HELP: str = """
 /// Runs one command and returns the exit status, or `None` when it is not one of these.
 pub fn run(args: Vec<str>) -> Option<u8> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     if args.is_empty() { return .None }
-    let known: Vec<str> = ["new", "add", "ingest", "relink", "analyze", "edit", "protect", "unprotect", "look", "thumbnails", "frame", "export", "package", "import-subtitles", "subtitles", "chapters", "mcp", "mix", "recover", "doctor", "help", "--help", "-h"]
-    if !known.contains(args[0]) { return .None }
+    let known: Vec<str> = ["levels", "fix", "style", "take", "mics", "hear", "guide", "new", "add", "ingest", "relink", "analyze", "edit", "protect", "unprotect", "look", "thumbnails", "frame", "export", "package", "import-subtitles", "subtitles", "chapters", "mcp", "mix", "recover", "doctor", "help", "--help", "-h"]
+    if !known.contains(args[0]) {
+        // One name is a video to open. More than that is a mistyped command.
+        if args.len() < 2 { return .None }
+        say("Red has no command \"${args[0]}\". `red help` lists them. A folder with spaces in its name needs quotes.")
+        return .Some(1)
+    }
     if args[0] == "doctor" { return .Some(doctor()) }
     if args[0] == "mcp" && args.len() > 1 && red.is_project(full_path(args[1])) { return .Some(red.mcp.serve(full_path(args[1]))) }
     try {
@@ -51,6 +59,10 @@ pub fn full_path(path: str) -> str needs { std.sys.Env } {
     if whole.len > 1 && whole.ends_with("/") { whole[0..whole.len - 1].clone() } else { whole }
 }
 
+priv fn number(text: str) -> u64 fails { red.Refused } {
+    try { std.num.parse_u64(text)? } catch { _ => fail red.Refused { why: "\"${text}\" is not a number." } }
+}
+
 priv fn need(args: Vec<str>, i: u64, what: str) -> str fails { red.Refused } {
     if i < args.len() { args[i].clone() } else { fail red.Refused { why: "Say ${what}. `red help` lists the commands." } }
 }
@@ -64,10 +76,16 @@ pub fn format_named(name: str) -> red.Format fails { red.Refused } {
 priv fn command(args: Vec<str>) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { red.Refused } {
     let verb = args[0].clone()
     if verb.contains("help") || verb == "-h" { say(HELP); return }
+    if verb == "mics" {
+        for m in red.microphones() { say("${m.id}\t${m.name}") }
+        return
+    }
+    // The window calls this with what the microphone recorded.
+    if verb == "hear" { say(red.hear_request(full_path(need(args, 1, "which sound file")?))?); return }
     let root = full_path(need(args, 1, "which folder")?)
     if verb == "new" {
         let format: red.Format = if args.len() > 2 { format_named(args[2])? } else { .Youtube }
-        red.open_project(root, format)?
+        red.open_styled(red.style_home(), root, format)?
         say("Made ${root}. Put your footage in ${red.footage_dir(root)}.")
         return
     }
@@ -184,6 +202,50 @@ priv fn command(args: Vec<str>) needs { std.sys.Env, std.sys.Fs, std.sys.Process
             try { std.sys.Fs.write_atomic(out, bytes)? } catch { err => fail red.trouble("Could not save the comparison", err) }
             say(text)
         }
+        "guide" => { red.ready(root)?; say(red.guide_sound(root, number(need(args, 2, "start")?)?.to_i64())?) }
+        // The window calls this once a recording has stopped, or finds one that was cut short.
+        "take" => {
+            red.ready(root)?
+            let (clip, told) = red.land(root, need(args, 2, "which recording")?)?
+            say("${clip}\t${told}")
+        }
+        // The window calls these: they take a while, and it must not wait.
+        "levels" => {
+            red.ready(root)?
+            let _ = red.levels(root, red.media_named(red.load(root)?.edit, number(need(args, 2, "which file")?)?)?)?
+        }
+        "fix" => {
+            red.ready(root)?
+            let what = need(args, 2, "what to fix: sound, color, steady or pauses")?
+            let ids: Vec<u64> = []
+            for i in 3..args.len() { ids.push(number(args[i])?) }
+            let e = red.load(root)?.edit
+            match what {
+                "sound" => say(red.fix_sound(root, .You, if ids.is_empty() { red.voices(e) } else { ids }, .None, .None)?.trim())
+                "color" => say(red.fix_color(root, .You, if ids.is_empty() { red.pictures(e) } else { ids }, .None)?.trim())
+                "pauses" => {
+                    let (cuts, _) = red.quicken(root, .You, 0.5, 0.12, -35, true)?
+                    if cuts == 0 { fail red.Refused { why: "There were no ums or long pauses to take out." } }
+                }
+                "listen" => { let _ = red.transcripts(root, e)? }
+                "steady" => for id in ids { red.steady(root, .You, id)? }
+                _ => fail red.Refused { why: "Red can fix sound, color, steady or pauses, not ${what}." }
+            }
+        }
+        // The window calls this for files that were picked.
+        "style" => {
+            let dir = red.style_home()
+            let what = if args.len() > 2 { args[2].clone() } else { "" }
+            match what {
+                "" => ()
+                "use" => { let _ = red.wear_brand(dir, root, .You)? }
+                "learn" => { let _ = red.learn_brand(dir, root)? }
+                "font" => { let _ = red.add_font(dir, full_path(need(args, 3, "which font file")?))? }
+                "logo" => red.add_logo(dir, root, full_path(need(args, 3, "which picture")?))?
+                _ => fail red.Refused { why: "Red cannot do \"${what}\" with your style. `red help` lists the commands." }
+            }
+            say(red.load_brand(dir)?.describe().trim())
+        }
         "frame" => {
             let at = try { std.num.parse_f64(need(args, 2, "which second")?)? } catch {
                 std.Malformed { .. } => fail red.Refused { why: "\"${args[2]}\" is not a number of seconds." }
@@ -231,6 +293,11 @@ priv fn doctor() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys
         }
         if !filters.contains(" zscale ") { say("Note     This ffmpeg cannot convert HDR phone video. Film in SDR, or install a full build.") }
     }
+    let lacks: Vec<str> = []
+    for (filter, what) in [("afftdn", "taking out noise"), ("perspective", "slow zooms"), ("vidstabdetect", "steadying shaky shots")] {
+        if !filters.is_empty() && !filters.contains(" ${filter} ") { lacks.push(what.clone()) }
+    }
+    if !lacks.is_empty() { say("Note     This ffmpeg cannot do these: ${std.text.join(lacks, ", ")}. A full build can.") }
     if std.sys.which("ffprobe", .AllowScripts) is .None { bad = 1; say("Missing  ffprobe. It comes with ffmpeg.") }
     let editors: i64 = 0
     for i in 0..red.PROVIDERS {
@@ -244,10 +311,18 @@ priv fn doctor() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys
         bad = 1
         say("Missing  an AI to chat with. Set up one of the above; Claude Code is at https://code.claude.com/docs/en/setup")
     }
+    let mics = red.microphones()
+    if mics.is_empty() {
+        say("Optional A microphone, to record your voice over the video. None was found.")
+        say("         Plug one in, or switch it on in your computer's sound settings")
+    } else {
+        say("OK       Microphone: ${mics[0].name}${if mics.len() > 1 { " and ${mics.len() - 1} more" } else { "" }}")
+        if mac { say("         If Red cannot hear you: ${red.MAC_PERMISSION}") }
+    }
     let ear = std.sys.which("whisper-cli", .AllowScripts) is .Some(_)
     let model = red.whisper_model() is .Some(_)
     if ear && model { say("OK       Speech recognition") } else {
-        say("Optional Speech recognition, for captions and cutting by what is said.")
+        say("Optional Speech recognition, for captions, cutting by what is said, and speaking your requests.")
         if !ear { say(if mac { "         brew install whisper-cpp" } else { "         build whisper.cpp and put whisper-cli on your PATH" }) }
         if !model {
             say("         mkdir -p ~/.red/models && curl -L -o ~/.red/models/ggml-base.en.bin \\")

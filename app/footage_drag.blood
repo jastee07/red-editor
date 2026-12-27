@@ -81,7 +81,8 @@ pub fn Model.drag_footage(mut s: Model, media: u64, kind: ui.DragKind, x: f64, y
         s.at = hit.at
         s.notice = ""
         if s.shown.find_track(track) is .Some(ti) && s.shown.tracks[ti].clip_at(hit.at) is .Some(ci) {
-            s.selected = s.shown.tracks[ti].clips[ci].id
+            let id = s.shown.tracks[ti].clips[ci].id
+            s.choose(id)
         }
     } catch { Refused { why } => s.notice = why.clone() }
 }

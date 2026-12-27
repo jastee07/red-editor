@@ -21,7 +21,7 @@
 	<key>LSMinimumSystemVersion</key>
 	<string>15.0</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Record voiceovers for your video when you press Record.</string>
+	<string>Check microphone levels, record voiceovers and dictate editing instructions.</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<!-- Opened from Finder, an app does not get the shell's PATH, so Homebrew's programs are named here. -->

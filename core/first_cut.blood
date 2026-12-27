@@ -2,7 +2,7 @@
 /// speech if the next breath group repeats the entire earlier group.
 namespace red
 
-priv struct Take {
+priv struct SpeechTake {
     start: i64
     end: i64
     text: str
@@ -64,10 +64,10 @@ pub fn plan_sources(p: Project, a: PlanArgs) -> Vec<Media> fails { Refused } {
 pub struct Recording {
     id: u64
     length: i64
-    takes: Vec<Take>
+    takes: Vec<SpeechTake>
 }
 
-priv fn repeats(a: Take, b: Take, gap: i64, across: bool) -> bool {
+priv fn repeats(a: SpeechTake, b: SpeechTake, gap: i64, across: bool) -> bool {
     let n = a.terms.len()
     if n < 4 || n > 30 || n > b.terms.len() || gap > 4 * FPS { return false }
     // Between files the context may have changed. Require a longer match and
@@ -78,7 +78,7 @@ priv fn repeats(a: Take, b: Take, gap: i64, across: bool) -> bool {
 }
 
 pub fn recording(m: Media, t: Transcript) -> Recording fails { Refused } {
-    let takes: Vec<Take> = []
+    let takes: Vec<SpeechTake> = []
     for w in t.words {
         let start = frames(w.from)
         let end = frames(w.to)
@@ -87,7 +87,7 @@ pub fn recording(m: Media, t: Transcript) -> Recording fails { Refused } {
             fail Refused { why: "Check the transcript timings before making a first cut." }
         }
         if n == 0 || start - takes[n - 1].end >= FPS / 2 {
-            takes.push(Take { start, end, text: "", terms: [] })
+            takes.push(SpeechTake { start, end, text: "", terms: [] })
         }
         let i = takes.len() - 1
         takes[i].end = std.num.max<i64>(takes[i].end, end)
