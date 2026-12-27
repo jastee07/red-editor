@@ -11,7 +11,7 @@ A video editor for people who don't edit. You talk to an agent, it does the cutt
 - **Layers.** Text, graphics, b-roll, main footage and music each have their own tracks.
 - **Shapes.** YouTube (16:9), Reel (9:16, also for Shorts and TikTok), Square (1:1) and Portrait (4:5). Switch at any time. Text wraps to fit; ask the agent to check the framing.
 
-Red is a native app written in [Blood](https://github.com/anomalyco/blood), with its own window and no web browser inside. ffmpeg makes the pictures and the sound. The agent is [Claude Code](https://code.claude.com/docs), using your own sign-in.
+Red is a native app written in [Blood](https://github.com/anomalyco/blood), with its own window and no web browser inside. ffmpeg makes the pictures and the sound. The agent is your choice of [Claude Code](https://code.claude.com/docs), [Codex](https://github.com/openai/codex), [Gemini CLI](https://github.com/google-gemini/gemini-cli) or a local model through [Ollama](https://ollama.com), using your own sign-in.
 
 > Blood is an early pre-alpha language, so expect rough edges. Red never changes your original files.
 
@@ -40,28 +40,52 @@ You need Clang 16 or newer, ffmpeg, Claude Code, a Vulkan driver, and [wgpu-nati
 ## Make a video
 
 ```sh
-./red                          # opens ~/Red/My first video
+./red                          # start screen: resume, new or older video
 ./red "$HOME/Red/Bread reel"   # opens or starts another one
 ```
 
-1. Press **Add files**, or put files in the project's `footage` folder.
+1. Choose **Projects** to create a video, resume a recent one or open a project folder. Choose **Import media…** or put files in the project's `footage` folder. In **Footage**, press **Add to timeline** or **Add to end** for each clip in order. **Analyze footage** is optional.
 2. Say what you are making, who it is for and how long it should be.
 3. Watch it. Comment and draw where you want changes, then send.
 4. Press **Export**. The finished video goes in the project's `exports` folder.
 
-Click the picture or timeline to use keyboard shortcuts. Press **Space** to play or pause.
+### Record a voiceover
+
+Position the playhead and press **Record voiceover**. Allow microphone access and wait for the recording timer. The picture plays silently as you speak. Press **Stop recording** or **Space** to add the take at the original playhead position. Press **Space** again to listen. Undo removes the edit and keeps the WAV in the project's `recordings` folder.
+
+Recording uses the default audio input with FFmpeg's AVFoundation support on macOS or PulseAudio on Linux. Overlapping takes play together on separate tracks.
+
+### Keyboard shortcuts
+
+Click the timeline or preview to focus the editor. While typing, spaces and letters stay in the text field.
 
 | To do this | Press |
 | --- | --- |
+| Play or pause, returning to normal speed on resume | Space |
+| Speed up the preview without changing the export | L for 2×, 4×, then 8× |
+| Split the selected clip or main video at the playhead | Cmd+B (Ctrl+B on Linux) or S |
 | Jump to the previous or next video cut | Up or Down |
 | Move one frame | Left or Right |
 | Move one second | Shift + Left or Right |
 | Jump to the first or last frame | Home or End |
-| Split a clip or draw a note | S to split, D to draw |
+| Draw a note | D |
 | Remove the selected clip | Delete |
 | Undo or redo | Cmd+Z or Cmd+Shift+Z (Ctrl on Linux) |
 
 Up and Down stop at both edges of gaps and B-roll clips. They skip hidden video tracks, captions and music.
+
+## Choosing the AI
+
+Pick **Claude**, **Codex**, **Gemini** or **Local** on the start screen or under the chat. Red remembers the choice. Each needs its program installed and signed in:
+
+| Choice | Install | Sign in |
+| --- | --- | --- |
+| Claude | [Claude Code](https://code.claude.com/docs/en/setup) | run `claude` once |
+| Codex | `brew install codex` | run `codex` once |
+| Gemini | `brew install gemini-cli` | run `gemini` once |
+| Local | `brew install ollama codex` | `ollama pull` a model that can use tools |
+
+The editor can change your video only through Red's tools. Claude has no other tools. Codex and Gemini run with their shell turned off and file changes refused. A local model needs a large context window (set `OLLAMA_CONTEXT_LENGTH=32000` before starting Ollama), must see images to check its own work, and is slow on an Intel Mac. Switching the AI starts a new conversation.
 
 ## Motion graphics
 
@@ -127,7 +151,7 @@ To lower music slightly ahead of speech, include `{"do":"duck","lookahead_ms":10
 
 ## Good to know
 
-- Your message goes to Claude, and so do the frames and transcripts it asks to see. The footage files stay on your computer.
+- Your message goes to the AI you chose (it stays on your computer with a local model), and so do the frames and transcripts it asks to see. The footage files stay on your computer.
 - Files you add stay where they are. If you move one, open **Footage** and choose **Locate file** beside the missing item.
 - Speech is recognised on your computer.
 
@@ -139,9 +163,9 @@ On Linux the chooser uses Zenity. From the terminal, find the file’s media ID 
 
 ## Editing recordings
 
-Add your recordings and open **Footage**. Red checks one file at a time in the background. Video files get likely scene boundaries from FFmpeg. Recordings with audio get word timings from local whisper.cpp. You can edit while Red works.
+Add your recordings, open **Footage** and press **Analyze footage**. Red checks one file at a time in the background. Video files get likely scene boundaries from FFmpeg. Recordings with audio get word timings from local whisper.cpp. You can edit while Red works.
 
-Press **Pause** in **Footage** to finish the current file and hold the rest of the queue. **Resume** continues it. For an incomplete recording, fix the problem shown under the file and press **Retry**. If analysis is paused, the retry waits until you resume. Red reuses completed transcripts and scene markers. Reopening the project resumes background analysis. The pause control affects this window's queue only.
+Press **Pause** in **Footage** to finish the current file and hold the rest of the queue. **Resume** continues it. For an incomplete recording, fix the problem shown under the file and press **Retry**. If analysis is paused, the retry waits until you resume. Red reuses completed transcripts and scene markers. After reopening a project, press **Analyze footage** again for anything unfinished. The pause control affects this window's queue only.
 
 Missing speech recognition still lets you find scenes and edit manually. Run `red doctor` for setup help or `red analyze FOLDER` to retry from the command line.
 

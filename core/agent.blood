@@ -1,4 +1,4 @@
-/// The agent in the chat: how Claude Code is started, and what its output means.
+/// The agent in the chat: how each provider's program is started, and what its output means.
 namespace red
 
 /// What the agent said on one line of its output.
@@ -6,7 +6,11 @@ namespace red
 pub enum Said {
     /// It is busy with something, in words for the person.
     Doing { what: str }
-    /// It finished. `session` continues the same conversation next time.
+    /// The conversation it is in, to continue it next time.
+    Session { id: str }
+    /// Words for the person, before it has finished. `more` adds to the ones before.
+    Words { text: str, more: bool }
+    /// It finished. An empty `text` or `session` means the ones said before.
     Done { text: str, session: str, failed: bool }
 }
 
@@ -25,10 +29,47 @@ priv struct Message { content: Vec<Block> = [] }
 @derive(std.Json)
 priv struct Block { @std.Json(rename: "type") kind: str = "", name: str = "" }
 
+/// A line of `codex exec --json`.
+@derive(std.Json)
+priv struct CodexLine {
+    @std.Json(rename: "type") kind: str = ""
+    thread_id: str = ""
+    item: CodexItem = CodexItem {}
+    error: Problem = Problem {}
+}
+
+@derive(std.Json)
+priv struct CodexItem { @std.Json(rename: "type") kind: str = "", tool: str = "", text: str = "" }
+
+@derive(std.Json)
+priv struct Problem { message: str = "" }
+
+/// A line of `gemini --output-format stream-json`.
+@derive(std.Json)
+priv struct GeminiLine {
+    @std.Json(rename: "type") kind: str = ""
+    session_id: str = ""
+    role: str = ""
+    content: str = ""
+    tool_name: str = ""
+    status: str = ""
+    error: Problem = Problem {}
+}
+
 /// The command that answers one message in the project at `root`. `red` is this program, which gives
-/// the agent its tools. The message itself goes to its standard input. Its own file and shell tools
-/// are off: it can only do what `tools.blood` offers.
-pub fn agent_command(root: str, red: str, session: str) -> std.sys.Command {
+/// the agent its tools. The message itself goes to its standard input. The agent's own file and shell
+/// tools are off or read-only: it changes the video only through what `tools.blood` offers.
+/// Call `agent_setup` first.
+pub fn agent_command(settings: Settings, root: str, red: str, session: str) -> std.sys.Command {
+    match settings.provider {
+        .Claude => claude_command(root, red, session)
+        .Codex => codex_command(root, red, session, "")
+        .Ollama => codex_command(root, red, session, settings.model)
+        .Gemini => gemini_command(root, session)
+    }
+}
+
+priv fn claude_command(root: str, red: str, session: str) -> std.sys.Command {
     let cmd = std.sys.command("claude")
     cmd.cwd = root.clone()
     let servers = "{\"mcpServers\":{\"red\":{\"command\":${std.json.encode<str>(red)},\"args\":[\"mcp\",${std.json.encode<str>(root)}]}}}"
@@ -42,6 +83,80 @@ pub fn agent_command(root: str, red: str, session: str) -> std.sys.Command {
         cmd.args.push(session.clone())
     }
     cmd
+}
+
+/// Codex, with a model on this computer when `local` names one. A JSON string is also a TOML one.
+priv fn codex_command(root: str, red: str, session: str, local: str) -> std.sys.Command {
+    let cmd = std.sys.command("codex")
+    cmd.cwd = root.clone()
+    cmd.args = [
+        "exec", "--json", "--skip-git-repo-check", "--ignore-user-config"
+        "--web-search", "disabled", "--disable", "shell_tool", "--disable", "goals", "--disable", "multi_agent"
+        "-c", "approval_policy=\"never\"", "-c", "sandbox_mode=\"read-only\""
+        "-c", "developer_instructions=${std.json.encode<str>(GUIDE.clone())}"
+        "-c", "mcp_servers.red.command=${std.json.encode<str>(red)}"
+        "-c", "mcp_servers.red.args=[\"mcp\",${std.json.encode<str>(root)}]"
+        "-c", "mcp_servers.red.default_tools_approval_mode=\"approve\""
+    ]
+    if !local.is_empty() {
+        for a in ["--oss", "--local-provider", "ollama", "--model", local.clone()] { cmd.args.push(a.clone()) }
+    }
+    // These options belong to `exec`, so they come before `resume`.
+    if !session.is_empty() {
+        cmd.args.push("resume")
+        cmd.args.push(session.clone())
+    }
+    cmd.args.push("-")
+    cmd
+}
+
+/// Gemini takes its tool server from the project folder. `env` sets one variable for it alone.
+priv fn gemini_command(root: str, session: str) -> std.sys.Command {
+    let cmd = std.sys.command("env")
+    cmd.cwd = root.clone()
+    cmd.args = [
+        "GEMINI_CLI_TRUST_WORKSPACE=true", "gemini", "--output-format", "stream-json"
+        "--policy", gemini_policy(root), "--allowed-mcp-server-names", "red", "-e", "none"
+    ]
+    if !session.is_empty() {
+        cmd.args.push("--resume")
+        cmd.args.push(session.clone())
+    }
+    cmd
+}
+
+priv fn gemini_policy(root: str) -> str { std.path.join(red_dir(root), "gemini-policy.toml") }
+
+/// Every tool is refused except Red's.
+const POLICY: str = "[[rule]]\ntoolName = \"*\"\ndecision = \"deny\"\npriority = 100\n\n[[rule]]\nmcpName = \"red\"\ntoolName = \"*\"\ndecision = \"allow\"\npriority = 200\n"
+
+/// Writes the files the provider reads from the project folder.
+pub fn agent_setup(provider: Provider, root: str, red: str) needs { std.sys.Fs } fails { Refused } {
+    if provider != .Gemini { return }
+    let dir = std.path.join(root, ".gemini")
+    try { std.sys.Fs.make_dir_all(dir)? } catch { e => fail trouble("Could not set up Gemini", e) }
+    let servers = "{\"mcpServers\":{\"red\":{\"command\":${std.json.encode<str>(red)},\"args\":[\"mcp\",${std.json.encode<str>(root)}],\"trust\":true}}}"
+    write_file(std.path.join(dir, "settings.json"), servers)?
+    write_file(gemini_policy(root), POLICY.clone())?
+}
+
+/// What goes to the program's standard input. Gemini has no option for instructions, so a new
+/// conversation starts with them.
+pub fn agent_input(provider: Provider, session: str, said: str) -> str {
+    if provider == .Gemini && session.is_empty() { "${GUIDE}\n\nThe person says:\n${said}" } else { said.clone() }
+}
+
+/// Whether a failure means the old conversation is gone, so the message can be sent afresh.
+pub fn lost_session(text: str) -> bool {
+    text.contains("No conversation found") || text.contains("no rollout found") || text.contains("Error resuming session")
+}
+
+/// What to tell the person when the program is not signed in, or `None` for another failure.
+pub fn sign_in_trouble(provider: Provider, text: str) -> Option<str> {
+    let signed_out = text.contains("/login") || text.contains("401 Unauthorized") || text.contains("Please set an Auth method") || text.contains("Please set an Auth Method")
+    if !signed_out { return .None }
+    let name = match provider { .Claude => "claude", .Gemini => "gemini", _ => "codex" }
+    .Some("I am not signed in. Open a terminal, run `${name}`, sign in, then send your message again.")
 }
 
 /// The message with what the person was looking at when they sent it.
@@ -58,50 +173,86 @@ pub fn agent_message(e: Edit, text: str, at: i64, selected: u64, drawing: u64) -
 }
 
 /// What one line of output means, or `None` for lines the person need not know about.
-pub fn agent_said(line: str) -> Option<Said> {
+pub fn agent_said(provider: Provider, line: str) -> Option<Said> {
     if !line.starts_with("{") { return .None }
+    match provider {
+        .Claude => claude_said(line)
+        .Codex | .Ollama => codex_said(line)
+        .Gemini => gemini_said(line)
+    }
+}
+
+priv fn claude_said(line: str) -> Option<Said> {
     let l = try { std.json.decode<AgentLine>(line)? } catch { std.json.Bad { .. } => return .None }
     if l.kind == "result" { return .Some(.Done { text: l.result.trim(), session: l.session_id.clone(), failed: l.is_error }) }
     if l.kind != "assistant" { return .None }
     for b in l.message.content {
         if b.kind != "tool_use" { continue }
-        return .Some(.Doing { what: match b.name {
-            "mcp__red__look" => "Reading the timeline"
-            "mcp__red__thumbnails" => "Comparing thumbnail frames"
-            "mcp__red__see" | "mcp__red__filmstrip" => "Watching the video"
-            "mcp__red__transcript" => "Listening to what is said"
-            "mcp__red__save_transcript" => "Saving a transcript"
-            "mcp__red__analyze_media" => "Finding speech and scene changes"
-            "mcp__red__cut_words" => "Removing the selected passage"
-            "mcp__red__find_moments" => "Finding matching words"
-            "mcp__red__plan_first_cut" => "Looking for repeated takes"
-            "mcp__red__plan_story" => "Comparing openings and building the story"
-            "mcp__red__save_version" => "Saving this cut"
-            "mcp__red__chapters" => "Drafting chapters"
-            "mcp__red__list_versions" => "Finding saved cuts"
-            "mcp__red__branch_version" => "Saving this cut and switching versions"
-            "mcp__red__restore_version" => "Restoring a saved cut"
-            "mcp__red__compare_versions" => "Comparing cuts"
-            "mcp__red__find_fillers" => "Looking for fillers and repeats"
-            "mcp__red__zoom_point" => "Framing the selected detail"
-            "mcp__red__track_point" => "Following the selected detail"
-            "mcp__red__check_audio" => "Checking speech and music levels"
-            "mcp__red__check_export" => "Checking the finished video"
-            "mcp__red__validate_edit" => "Checking the timeline"
-            "mcp__red__plan_edit" => "Previewing the edit"
-            "mcp__red__edit" => "Making the edit"
-            "mcp__red__templates" | "mcp__red__graphic" => "Looking through your graphics"
-            "mcp__red__save_template" => "Saving the graphic"
-            "mcp__red__delete_template" => "Deleting a graphic"
-            "mcp__red__captions" => "Writing captions"
-            "mcp__red__tighten" => "Taking out pauses"
-            "mcp__red__import_media" => "Adding a file"
-            "mcp__red__undo" => "Undoing a change"
-            "mcp__red__answer_comment" => "Answering a comment"
-            "mcp__red__export_package" => "Exporting video, captions and transcript"
-            "mcp__red__export" => "Exporting"
-            _ => "Working"
-        } })
+        return .Some(.Doing { what: doing(b.name.replace("mcp__red__", "")) })
     }
     .None
+}
+
+priv fn codex_said(line: str) -> Option<Said> {
+    let l = try { std.json.decode<CodexLine>(line)? } catch { std.json.Bad { .. } => return .None }
+    match l.kind {
+        "thread.started" => .Some(.Session { id: l.thread_id.clone() })
+        "item.started" => if l.item.kind == "mcp_tool_call" { .Some(.Doing { what: doing(l.item.tool) }) } else { .None }
+        "item.completed" => if l.item.kind == "agent_message" { .Some(.Words { text: l.item.text.clone(), more: false }) } else { .None }
+        "turn.completed" => .Some(.Done { text: "", session: "", failed: false })
+        "turn.failed" => .Some(.Done { text: l.error.message.clone(), session: "", failed: true })
+        _ => .None
+    }
+}
+
+priv fn gemini_said(line: str) -> Option<Said> {
+    let l = try { std.json.decode<GeminiLine>(line)? } catch { std.json.Bad { .. } => return .None }
+    match l.kind {
+        "init" => .Some(.Session { id: l.session_id.clone() })
+        "tool_use" => .Some(.Doing { what: doing(l.tool_name.replace("mcp_red_", "")) })
+        "message" => if l.role == "assistant" { .Some(.Words { text: l.content.clone(), more: true }) } else { .None }
+        "result" => .Some(.Done { text: l.error.message.clone(), session: "", failed: l.status != "success" })
+        _ => .None
+    }
+}
+
+/// A tool's name in words for the person.
+priv fn doing(tool: str) -> str {
+    match tool {
+        "look" => "Reading the timeline"
+        "thumbnails" => "Comparing thumbnail frames"
+        "see" | "filmstrip" => "Watching the video"
+        "transcript" => "Listening to what is said"
+        "save_transcript" => "Saving a transcript"
+        "analyze_media" => "Finding speech and scene changes"
+        "cut_words" => "Removing the selected passage"
+        "find_moments" => "Finding matching words"
+        "plan_first_cut" => "Looking for repeated takes"
+        "plan_story" => "Comparing openings and building the story"
+        "save_version" => "Saving this cut"
+        "chapters" => "Drafting chapters"
+        "list_versions" => "Finding saved cuts"
+        "branch_version" => "Saving this cut and switching versions"
+        "restore_version" => "Restoring a saved cut"
+        "compare_versions" => "Comparing cuts"
+        "find_fillers" => "Looking for fillers and repeats"
+        "zoom_point" => "Framing the selected detail"
+        "track_point" => "Following the selected detail"
+        "check_audio" => "Checking speech and music levels"
+        "check_export" => "Checking the finished video"
+        "validate_edit" => "Checking the timeline"
+        "plan_edit" => "Previewing the edit"
+        "edit" => "Making the edit"
+        "templates" | "graphic" => "Looking through your graphics"
+        "save_template" => "Saving the graphic"
+        "delete_template" => "Deleting a graphic"
+        "captions" => "Writing captions"
+        "tighten" => "Taking out pauses"
+        "import_media" => "Adding a file"
+        "undo" => "Undoing a change"
+        "answer_comment" => "Answering a comment"
+        "export_package" => "Exporting video, captions and transcript"
+        "export" => "Exporting"
+        _ => "Working"
+    }
 }

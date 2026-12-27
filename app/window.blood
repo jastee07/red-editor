@@ -4,7 +4,17 @@ namespace red
 
 /// Something for `main.blood` to do after the click has been handled.
 @derive(Eq)
-pub enum Want { Agent { text: str, drawing: u64 }, StopAgent, PickFiles { media: u64 }, OpenFolder { path: str }, Export, StopExport }
+pub enum Want {
+    Agent { text: str, drawing: u64 }, StopAgent, PickFiles { media: u64 }, OpenFolder { path: str }, Export, StopExport
+    /// Ask Ollama which models it has.
+    ListModels
+    /// Leave this video for the start screen.
+    Projects
+    Open { path: str }
+    Create { name: str }
+    /// Choose a project folder that is not in the list.
+    Browse
+}
 
 pub enum Msg {
     Tick
@@ -14,6 +24,8 @@ pub enum Msg {
     Suggest { text: str }
     Stop
     Play
+    Faster
+    Record
     Seek { at: i64 }
     PlayReview { revision: u64, at: i64 }
     Audition { range: SourceRange }
@@ -48,6 +60,15 @@ pub enum Msg {
     CancelCutPreview
     RemoveWords { revision: u64 }
     AddFiles
+    /// Analyze the footage that has not been analyzed.
+    Analyze
+    PickProvider { choice: u64 }
+    PickModel { name: str }
+    Projects
+    OpenProject { path: str }
+    NewName { text: str }
+    Create
+    Browse
     Relink { media: u64 }
     ToggleAnalysis
     RetryAnalysis { media: u64 }
@@ -72,7 +93,22 @@ pub enum Msg {
 @derive(Copy)
 pub struct Hold { what: Grab, x: f64, width: f64 }
 
+/// What the start screen offers.
+pub struct StartPage {
+    /// Videos that can be opened, the last one opened first.
+    projects: Vec<str> = []
+    /// What is typed for a new video.
+    name: str = ""
+}
+
 pub struct Model {
+    /// Set while no video is open.
+    start: Option<StartPage> = .None
+    settings: Settings = Settings {}
+    /// Where `settings` is saved. Empty in tests, which save nothing.
+    settings_path: str = ""
+    /// The models Ollama has here.
+    models: Vec<str> = []
     root: str
     project: Project
     talk: Talk = Talk {}
@@ -83,6 +119,10 @@ pub struct Model {
     draft: str = ""
     at: i64 = 0
     playing: bool = false
+    rate: u64 = 1
+    recording: bool = false
+    saving_voice: bool = false
+    voice_frames: i64 = 0
     /// Play was pressed and the sound is still being mixed.
     starting: bool = false
     selected: u64 = 0
@@ -123,6 +163,35 @@ pub struct Model {
 
 pub fn Model.open(root: str, project: Project, talk: Talk, shelf_dir: str) -> Model {
     Model { analysis: AnalysisQueue.new(), root: root.clone(), shelf_dir: shelf_dir.clone(), shown: project.edit.clone(), project: project.clone(), talk: talk.clone(), picture: ui.ImageId.none() }
+}
+
+/// Reads the settings saved at `path`, and keeps them there from now on.
+pub fn Model.use_settings(mut s: Model, path: str) needs { std.sys.Fs } {
+    s.settings_path = path.clone()
+    s.settings = load_settings(path)
+    if s.settings.provider == .Ollama { s.wants.push(.ListModels) }
+}
+
+/// No video yet: the screen that offers the last one, a new one and the older ones. `home` is where
+/// new videos are made.
+pub fn Model.starting_out(settings_path: str, home: str, shelf_dir: str) -> Model needs { std.sys.Fs } {
+    let s = Model.open("", Project { edit: Edit.start(.Youtube) }, Talk {}, shelf_dir)
+    s.use_settings(settings_path)
+    s.start = .Some(StartPage { projects: known_projects(s.settings, home) })
+    s
+}
+
+priv fn Model.choose_ai(mut s: Model, provider: Provider, model: str) needs { std.sys.Fs } {
+    if !s.busy.is_empty() { s.notice = "Stop the editor before changing the AI."; return }
+    s.settings.provider = provider
+    s.settings.model = model.clone()
+    s.notice = ""
+    if s.settings_path.is_empty() { return }
+    // Another window may have opened videos since.
+    let saved = load_settings(s.settings_path)
+    saved.provider = provider
+    saved.model = model.clone()
+    try { save_settings(s.settings_path, saved)? } catch { Refused { why } => s.notice = why.clone() }
 }
 
 /// Takes in what is on disk now, after a change by either side.
@@ -272,9 +341,22 @@ const HEADER: f64 = 92.0
 
 /// Handles one message.
 pub fn update(mut s: Model, move m: Msg, mut c: ui.Cmds<Msg>) needs { std.sys.Fs } {
+    if s.recording {
+        match m {
+            .Record | .Play => s.saving_voice = true
+            _ => ()
+        }
+        return
+    }
+    if s.start is .Some(_) {
+        match m {
+            .Tick | .Dismiss | .NewName { .. } | .Create | .Browse | .OpenProject { .. } | .PickProvider { .. } | .PickModel { .. } => ()
+            _ => return
+        }
+    }
     if s.source_preview is .Some(_) {
         match m {
-            .Tick | .Play | .Seek { .. } | .Dismiss | .Audition { .. } | .EndAudition | .Older { .. } | .Stop => ()
+            .Tick | .Play | .Faster | .Seek { .. } | .Dismiss | .Audition { .. } | .EndAudition | .Older { .. } | .Stop => ()
             .Tab { .. } | .PlayReview { .. } => s.end_audition()
             _ => return
         }
@@ -282,13 +364,33 @@ pub fn update(mut s: Model, move m: Msg, mut c: ui.Cmds<Msg>) needs { std.sys.Fs
     // Only playback and explicit acceptance can use the unsaved timeline.
     if s.cut_preview is .Some(_) {
         match m {
-            .Tick | .Play | .Seek { .. } | .Dismiss => ()
+            .Tick | .Play | .Faster | .Seek { .. } | .Dismiss => ()
             .CancelCutPreview | .RemoveWords { .. } | .Tab { .. } => s.cancel_cut_preview()
             _ => return
         }
     }
+    // Return focus to the preview after a button click. Space and printable
+    // letters still belong to a focused text field while typing.
+    match m {
+        .Play | .Record | .Faster | .Use { .. } | .Split | .Remove | .Undo | .Redo | .Seek { .. } =>
+            c.focus(ui.key("root").child("work").child("stage").child("picture"))
+        _ => ()
+    }
     match move m {
         .Tick => ()
+        .Analyze => s.analysis.start(s.project.edit)
+        .PickProvider { choice } => {
+            let provider = provider_at(choice)
+            let model = if provider == s.settings.provider { s.settings.model.clone() } else { "" }
+            s.choose_ai(provider, model)
+            if provider == .Ollama { s.wants.push(.ListModels) }
+        }
+        .PickModel { name } => s.choose_ai(.Ollama, name)
+        .Projects => { s.playing = false; s.starting = false; s.wants.push(.Projects) }
+        .OpenProject { path } => s.wants.push(.Open { path: move path })
+        .NewName { text } => { if s.start is .Some(page) { let next = StartPage { projects: page.projects.clone(), name: move text }; s.start = .Some(move next) } }
+        .Create => { if s.start is .Some(page) { s.wants.push(.Create { name: page.name.clone() }) } }
+        .Browse => s.wants.push(.Browse)
         .Draft { text } => s.draft = move text
         .Send => {
             if !s.busy.is_empty() { return }
@@ -319,7 +421,30 @@ pub fn update(mut s: Model, move m: Msg, mut c: ui.Cmds<Msg>) needs { std.sys.Fs
         }
         .Suggest { text } => s.ask(text, "")
         .Stop => s.wants.push(.StopAgent)
+        .Record => {
+            s.tab = 1
+            if !s.busy.is_empty() || s.adding || s.hold is .Some(_) {
+                s.notice = "Finish editing or importing before recording."
+                return
+            }
+            s.playing = false
+            s.starting = false
+            s.pen = false
+            s.notice = ""
+            s.recording = true
+            s.saving_voice = false
+            s.voice_frames = 0
+        }
+        .Faster => {
+            if s.shown.length() == 0 { return }
+            s.rate = next_rate(s.playing || s.starting, s.rate)
+            if s.at >= s.shown.length() - 1 { s.at = 0 }
+            s.playing = false
+            s.starting = true
+            s.pen = false
+        }
         .Play => {
+            s.rate = 1
             if s.playing || s.starting { s.playing = false; s.starting = false; return }
             if s.shown.length() == 0 { return }
             if s.at >= s.shown.length() - 1 { s.at = 0 }
@@ -340,6 +465,7 @@ pub fn update(mut s: Model, move m: Msg, mut c: ui.Cmds<Msg>) needs { std.sys.Fs
             }
             s.at = at
             s.playing = false
+            s.rate = 1
             s.starting = true
             s.pen = false
         }
@@ -463,7 +589,7 @@ pub fn update(mut s: Model, move m: Msg, mut c: ui.Cmds<Msg>) needs { std.sys.Fs
         }
         .ToggleAnalysis => s.analysis.paused = !s.analysis.paused
         .RetryAnalysis { media } => s.analysis.retry(media)
-        .AddFiles => s.wants.push(.PickFiles { media: 0 })
+        .AddFiles => { s.tab = 1; let _ = s.check_files(); s.wants.push(.PickFiles { media: 0 }) }
         .Relink { media } => s.wants.push(.PickFiles { media })
         .Use { media } => s.act("Added a clip to the end", [.Place { media }])
         .UseGraphic { choice } => {
@@ -571,8 +697,7 @@ pub fn Model.check_files(mut s: Model) -> bool needs { std.sys.Fs } {
 }
 
 priv fn Model.refresh_file(mut s: Model, m: Media) {
-    let _ = s.analysis.attempted.remove(m.id)
-    let _ = s.analysis.failures.remove(m.id)
+    s.analysis.forget(m.id)
     if m.kind != .Audio && !s.refresh_posters.contains(m.id) { s.refresh_posters.push(m.id) }
 }
 
@@ -587,16 +712,64 @@ test "relinking refreshes a missing photo and clears its old analysis failure" {
             s.tab = 1
             assert s.check_files() && s.missing == [5u64]
             assert !s.check_files()
-            let _ = s.analysis.attempted.insert(5)
+            let _ = s.analysis.done.insert(5)
             s.analysis.failures.insert(5, "old failure")
             write_file("/v/new.png", "photo")?
             e.media[0].path = "new.png"
             s.take(Project { edit: e.clone(), revision: 1 })
             assert s.missing.is_empty() && s.refresh_posters == [5u64]
-            assert !s.analysis.attempted.contains(5) && !s.analysis.failures.contains(5)
+            assert !s.analysis.done.contains(5) && !s.analysis.failures.contains(5)
             e.media[0].path = "old.png"
             s.take(Project { edit: e.clone(), revision: 2 })
             assert s.missing == [5u64]
         } catch { Refused { why } => { assert why == "" } }
+    }
+}
+
+test "the start screen only opens, makes and configures" {
+    provide { std.sys.MemFs } {
+        try {
+            open_project("/red/a", .Youtube)?
+            let s = Model.starting_out("/h/.red/settings.json", "/red", "/templates")
+            assert s.start is .Some(page) && page.projects == ["/red/a"]
+            s.choose_ai(.Codex, "")
+            assert load_settings("/h/.red/settings.json").provider == .Codex
+            s.busy = "Reading"
+            s.choose_ai(.Gemini, "")
+            assert s.settings.provider == .Codex && !s.notice.is_empty()
+        } catch { Refused { why } => { assert why == "" } }
+    }
+}
+
+priv fn next_rate(active: bool, rate: u64) -> u64 {
+    if !active { 2 } else { std.num.min<u64>(8, rate * 2) }
+}
+
+test "shuttle starts at double speed and caps at eight" {
+    assert next_rate(false, 8) == 2
+    assert next_rate(true, 1) == 2
+    assert next_rate(true, 2) == 4
+    assert next_rate(true, 4) == 8
+    assert next_rate(true, 8) == 8
+}
+
+test "play cancels a pending fast start and recording locks the edit" {
+    provide { std.sys.MemFs } {
+        let e = Edit.start(.Youtube)
+        e.tracks[0].clips.push(Clip { id: 5, start: 0, len: 90 })
+        let s = Model.open("/video", Project { edit: e.clone() }, Talk {}, "/templates")
+        let cmds = ui.Cmds.new<Msg>()
+        update(mut s, .Faster, mut cmds)
+        update(mut s, .Faster, mut cmds)
+        assert s.starting && s.rate == 4
+        update(mut s, .Play, mut cmds)
+        assert !s.starting && !s.playing && s.rate == 1
+        update(mut s, .Seek { at: 25 }, mut cmds)
+        update(mut s, .Record, mut cmds)
+        update(mut s, .Projects, mut cmds)
+        update(mut s, .Seek { at: 70 }, mut cmds)
+        assert s.recording && s.wants.is_empty() && s.at == 25
+        update(mut s, .Play, mut cmds)
+        assert s.saving_voice && !s.starting
     }
 }

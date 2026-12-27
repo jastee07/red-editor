@@ -232,10 +232,17 @@ priv fn doctor() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys
         if !filters.contains(" zscale ") { say("Note     This ffmpeg cannot convert HDR phone video. Film in SDR, or install a full build.") }
     }
     if std.sys.which("ffprobe", .AllowScripts) is .None { bad = 1; say("Missing  ffprobe. It comes with ffmpeg.") }
-    if std.sys.which("claude", .AllowScripts) is .Some(_) { say("OK       Claude Code") } else {
+    let editors: i64 = 0
+    for i in 0..red.PROVIDERS {
+        let p = red.provider_at(i)
+        if p.programs().find_index({ program => std.sys.which(program, .AllowScripts) is .None }) is .None {
+            say("OK       AI: ${p.label()}")
+            editors += 1
+        } else { say("Optional AI: ${p.label()}. ${p.setup()}") }
+    }
+    if editors == 0 {
         bad = 1
-        say("Missing  Claude Code, the agent you chat with.")
-        say("         https://code.claude.com/docs/en/setup, then run `claude` once to sign in")
+        say("Missing  an AI to chat with. Set up one of the above; Claude Code is at https://code.claude.com/docs/en/setup")
     }
     let ear = std.sys.which("whisper-cli", .AllowScripts) is .Some(_)
     let model = red.whisper_model() is .Some(_)

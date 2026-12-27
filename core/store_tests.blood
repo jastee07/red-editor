@@ -178,7 +178,7 @@ test "saved project fields match the schema number" {
                     assert media_keys == ["id", "name", "path", "kind", "frames", "w", "h", "sound", "hdr"]
                     assert edit_keys == ["format", "media", "tracks", "next_id", "protected_ranges"]
                     assert note_keys == ["id", "who", "text", "at", "media", "src", "strokes", "done", "about"]
-                    assert talk_keys == ["schema", "revision", "notes", "next_id", "session"]
+                    assert talk_keys == ["schema", "revision", "notes", "next_id", "session", "provider"]
                 }
                 3 => {
                     assert clip_keys == ["id", "media", "start", "len", "src_in", "src_phase", "speed", "volume", "fade_in", "fade_out", "fit", "x", "y", "scale", "focus_x", "focus_y", "brightness", "contrast", "saturation", "text", "look", "graphic", "run"]
@@ -186,7 +186,7 @@ test "saved project fields match the schema number" {
                     assert media_keys == ["id", "name", "path", "kind", "frames", "w", "h", "sound", "hdr"]
                     assert edit_keys == ["format", "media", "tracks", "next_id", "protected_ranges"]
                     assert note_keys == ["id", "who", "text", "at", "media", "src", "strokes", "done", "about"]
-                    assert talk_keys == ["schema", "revision", "notes", "next_id", "session"]
+                    assert talk_keys == ["schema", "revision", "notes", "next_id", "session", "provider"]
                 }
                 4 => {
                     assert clip_keys == ["id", "media", "start", "len", "src_in", "src_phase", "speed", "speed_keys", "speed_offset", "volume", "fade_in", "fade_out", "fit", "x", "y", "scale", "focus_x", "focus_y", "brightness", "contrast", "saturation", "text", "look", "graphic", "run"]
@@ -195,7 +195,7 @@ test "saved project fields match the schema number" {
                     assert media_keys == ["id", "name", "path", "kind", "frames", "w", "h", "sound", "hdr"]
                     assert edit_keys == ["format", "media", "tracks", "next_id", "protected_ranges"]
                     assert note_keys == ["id", "who", "text", "at", "media", "src", "strokes", "done", "about"]
-                    assert talk_keys == ["schema", "revision", "notes", "next_id", "session"]
+                    assert talk_keys == ["schema", "revision", "notes", "next_id", "session", "provider"]
                 }
                 5 => {
                     assert clip_keys == ["id", "media", "start", "len", "src_in", "src_phase", "speed", "speed_keys", "speed_offset", "volume", "fade_in", "fade_out", "fit", "x", "y", "scale", "focus_x", "focus_y", "brightness", "contrast", "saturation", "text", "look", "graphic", "run"]
@@ -204,7 +204,7 @@ test "saved project fields match the schema number" {
                     assert media_keys == ["id", "name", "path", "kind", "frames", "w", "h", "sound", "hdr"]
                     assert edit_keys == ["format", "media", "tracks", "next_id", "protected_ranges", "duck_ms"]
                     assert note_keys == ["id", "who", "text", "at", "media", "src", "strokes", "done", "about"]
-                    assert talk_keys == ["schema", "revision", "notes", "next_id", "session"]
+                    assert talk_keys == ["schema", "revision", "notes", "next_id", "session", "provider"]
                 }
                 7 => {
                     assert object_keys(std.json.encode<red.Key>(red.Key { at: 0.0, confidence: 80 })) == ["at", "x", "y", "scale", "turn", "opacity", "mask", "ease", "confidence"]
@@ -214,7 +214,7 @@ test "saved project fields match the schema number" {
                     assert media_keys == ["id", "name", "path", "kind", "frames", "w", "h", "sound", "hdr"]
                     assert edit_keys == ["format", "media", "tracks", "next_id", "protected_ranges", "duck_ms"]
                     assert note_keys == ["id", "who", "text", "at", "media", "src", "strokes", "done", "about"]
-                    assert talk_keys == ["schema", "revision", "notes", "next_id", "session"]
+                    assert talk_keys == ["schema", "revision", "notes", "next_id", "session", "provider"]
                 }
                 8 => {
                     assert object_keys(std.json.encode<red.Zoom>(red.Zoom { start: 0, len: 30, ramp: 6, percent: 150, x: 2500, y: 5000 })) == ["start", "len", "ramp", "percent", "x", "y"]
@@ -225,7 +225,7 @@ test "saved project fields match the schema number" {
                     assert media_keys == ["id", "name", "path", "kind", "frames", "w", "h", "sound", "hdr"]
                     assert edit_keys == ["format", "media", "tracks", "next_id", "protected_ranges", "duck_ms"]
                     assert note_keys == ["id", "who", "text", "at", "media", "src", "strokes", "done", "about"]
-                    assert talk_keys == ["schema", "revision", "notes", "next_id", "session"]
+                    assert talk_keys == ["schema", "revision", "notes", "next_id", "session", "provider"]
                 }
                 9 => {
                     assert object_keys(std.json.encode<red.Zoom>(red.Zoom { start: 0, len: 30, ramp: 6, percent: 150, x: 2500, y: 5000 })) == ["start", "len", "ramp", "percent", "x", "y"]
@@ -236,7 +236,7 @@ test "saved project fields match the schema number" {
                     assert media_keys == ["id", "name", "path", "kind", "frames", "w", "h", "sound", "hdr"]
                     assert edit_keys == ["format", "media", "tracks", "next_id", "protected_ranges", "duck_ms"]
                     assert note_keys == ["id", "who", "text", "at", "media", "src", "strokes", "done", "about"]
-                    assert talk_keys == ["schema", "revision", "notes", "next_id", "session"]
+                    assert talk_keys == ["schema", "revision", "notes", "next_id", "session", "provider"]
                 }
                 _ => { assert schema == 9 }
             }

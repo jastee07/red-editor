@@ -18,13 +18,13 @@ if [ ! -d "$src/pkg/ui" ]; then
     git clone --quiet --depth 1 --branch "$tag" https://github.com/anomalyco/blood "$src"
 fi
 mkdir -p "$work/pkg"
-[ -d "$work/pkg/ui" ] || cp -R "$src/pkg/ui" "$src/pkg/abi" "$src/pkg/image" "$work/pkg/"
+for p in ui abi image verify; do [ -d "$work/pkg/$p" ] || cp -R "$src/pkg/$p" "$work/pkg/"; done
 rm -rf "$work/core" "$work/app"
 cp -R "$here/core" "$here/app" "$work/"
 sed -i 's/, source: \.Blood//; s/, allow_callbacks: \[[^]]*\]//' "$work/core/package.blood" "$work/app/package.blood"
 cat > "$work/workspace.blood" <<'W'
 Workspace {
-    members: ["core", "app", "pkg/abi", "pkg/image", "pkg/ui", "pkg/ui/app", "pkg/ui/authority", "pkg/ui/doc", "pkg/ui/handoff", "pkg/ui/render_plan", "pkg/ui/tokens"]
+    members: ["core", "app", "pkg/abi", "pkg/image", "pkg/verify", "pkg/ui", "pkg/ui/app", "pkg/ui/authority", "pkg/ui/doc", "pkg/ui/handoff", "pkg/ui/render_plan", "pkg/ui/tokens"]
     toolchain: "0.0.22"
 }
 W

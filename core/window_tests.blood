@@ -48,27 +48,56 @@ test "drags snap, close gaps on the main track, and ignore small slips" {
 }
 
 test "the agent's output becomes words for the person" {
-    assert red.agent_said("warning: something") == .None
-    assert red.agent_said(r#"{"type":"user","message":{"role":"user","content":"hi"}}"#) == .None
-    assert red.agent_said(r#"{"type":"system","subtype":"init","session_id":"a","tools":[]}"#) == .None
-    assert red.agent_said(r#"{"type":"assistant","message":{"content":[{"type":"text","text":"ok"},{"type":"tool_use","id":"1","name":"mcp__red__edit","input":{}}]}}"#) == .Some(red.Said.Doing { what: "Making the edit" })
-    assert red.agent_said(r#"{"type":"result","subtype":"success","is_error":false,"result":"Cut the slow start.\n","session_id":"s1","usage":{}}"#)
+    assert red.agent_said(.Claude, "warning: something") == .None
+    assert red.agent_said(.Claude, r#"{"type":"user","message":{"role":"user","content":"hi"}}"#) == .None
+    assert red.agent_said(.Claude, r#"{"type":"system","subtype":"init","session_id":"a","tools":[]}"#) == .None
+    assert red.agent_said(.Claude, r#"{"type":"assistant","message":{"content":[{"type":"text","text":"ok"},{"type":"tool_use","id":"1","name":"mcp__red__edit","input":{}}]}}"#) == .Some(red.Said.Doing { what: "Making the edit" })
+    assert red.agent_said(.Claude, r#"{"type":"result","subtype":"success","is_error":false,"result":"Cut the slow start.\n","session_id":"s1","usage":{}}"#)
         == .Some(red.Said.Done { text: "Cut the slow start.", session: "s1", failed: false })
+}
+
+test "Codex and Gemini output is understood" {
+    assert red.agent_said(.Codex, r#"{"type":"thread.started","thread_id":"t1"}"#) == .Some(red.Said.Session { id: "t1" })
+    assert red.agent_said(.Codex, r#"{"type":"item.started","item":{"id":"i","type":"mcp_tool_call","server":"red","tool":"look","arguments":{},"result":null,"error":null,"status":"in_progress"}}"#) == .Some(red.Said.Doing { what: "Reading the timeline" })
+    assert red.agent_said(.Ollama, r#"{"type":"item.completed","item":{"id":"i","type":"agent_message","text":"All done."}}"#) == .Some(red.Said.Words { text: "All done.", more: false })
+    assert red.agent_said(.Codex, r#"{"type":"turn.completed","usage":{"input_tokens":2}}"#) == .Some(red.Said.Done { text: "", session: "", failed: false })
+    assert red.agent_said(.Codex, r#"{"type":"turn.failed","error":{"message":"no"}}"#) == .Some(red.Said.Done { text: "no", session: "", failed: true })
+    assert red.agent_said(.Gemini, r#"{"type":"init","session_id":"g1","model":"auto"}"#) == .Some(red.Said.Session { id: "g1" })
+    assert red.agent_said(.Gemini, r#"{"type":"tool_use","tool_name":"mcp_red_edit","tool_id":"x","parameters":{}}"#) == .Some(red.Said.Doing { what: "Making the edit" })
+    assert red.agent_said(.Gemini, r#"{"type":"message","role":"user","content":"hi"}"#) == .None
+    assert red.agent_said(.Gemini, r#"{"type":"message","role":"assistant","content":"All ","delta":true}"#) == .Some(red.Said.Words { text: "All ", more: true })
+    assert red.agent_said(.Gemini, r#"{"type":"result","status":"success","stats":{}}"#) == .Some(red.Said.Done { text: "", session: "", failed: false })
 }
 
 test "every editing tool has a window label" {
     for (name, _, _) in red.tool_list() {
         let line = "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"name\":\"mcp__red__${name}\"}]}}"
-        let said = red.agent_said(line)
+        let said = red.agent_said(.Claude, line)
         assert said is .Some(red.Said.Doing { what }) && what != "Working"
     }
 }
 
 test "the agent is started with only the editing tools" {
-    let cmd = red.agent_command("/My \"video\"", "/bin/red", "s1")
+    let cmd = red.agent_command(red.Settings {}, "/My \"video\"", "/bin/red", "s1")
     let i = cmd.args.find_index({ a => a == "--tools" }) ?? 0
     assert cmd.args[i + 1] == ""
     assert cmd.args.contains("--strict-mcp-config") && cmd.args.contains("--resume")
     let j = cmd.args.find_index({ a => a == "--mcp-config" }) ?? 0
     assert cmd.args[j + 1].contains("/My \\\"video\\\"")
+
+    let codex = red.agent_command(red.Settings { provider: .Codex }, "/v", "/bin/red", "t1")
+    assert codex.args.contains("shell_tool") && codex.args.contains("sandbox_mode=\"read-only\"")
+    assert codex.args[codex.args.len() - 3] == "resume" && codex.args[codex.args.len() - 1] == "-"
+    assert !codex.args.contains("--oss")
+    let local = red.agent_command(red.Settings { provider: .Ollama, model: "llama3" }, "/v", "/bin/red", "")
+    assert local.args.contains("--oss") && local.args.contains("llama3") && !local.args.contains("resume")
+    let gemini = red.agent_command(red.Settings { provider: .Gemini }, "/v", "/bin/red", "")
+    assert gemini.args.contains("--policy") && gemini.args.contains("red") && !gemini.args.contains("--resume")
+}
+
+test "a conversation is only continued by the provider that had it" {
+    let old = red.Talk { session: "s" }
+    assert old.session_for(.Claude) == "s" && old.session_for(.Codex) == ""
+    let newer = red.Talk { session: "t", provider: "codex" }
+    assert newer.session_for(.Codex) == "t" && newer.session_for(.Claude) == ""
 }

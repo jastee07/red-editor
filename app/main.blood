@@ -6,6 +6,12 @@ namespace red
 
 /// Everything that is started here and must be stopped before the window closes.
 struct Crew {
+    mic: Kid
+    progress: std.bytes.Bytes
+    errors: std.bytes.Bytes
+    take_path: str = ""
+    take_at: i64 = 0
+    stop_at: u64 = 0
     player: Player
     agent: Kid
     heard: std.bytes.Bytes
@@ -13,6 +19,14 @@ struct Crew {
     grumble: str
     /// What it was asked, to ask again when its old conversation is gone.
     asked: str
+    /// Whose output is being heard, and whether it continues a conversation.
+    provider: Provider = .Claude
+    resumed: bool = false
+    /// The words and the conversation it has named so far.
+    words: str = ""
+    session: str = ""
+    /// The helper is asking for a project folder.
+    browsing: bool = false
     export: Kid
     export_said: std.bytes.Bytes
     /// Adds files, or asks which ones.
@@ -54,6 +68,7 @@ const FACE_H: i64 = 126
 
 fn crew(me: str) -> Crew {
     Crew {
+        mic: Kid.empty(), progress: std.bytes.Bytes.new(), errors: std.bytes.Bytes.new()
         player: Player.new(), agent: Kid.empty(), heard: std.bytes.Bytes.new(), grumble: "", asked: "", export: Kid.empty(), export_said: std.bytes.Bytes.new()
         helper: Kid.empty(), helper_said: std.bytes.Bytes.new(), picking: false, poster: Kid.empty(), poster_bytes: std.bytes.Bytes.new(), poster_for: 0
         analysis: Kid.empty(), report: std.bytes.Bytes.new()
@@ -63,7 +78,9 @@ fn crew(me: str) -> Crew {
 }
 
 fn Crew.end(move c: Crew) needs { std.sys.Process } {
-    let Crew { player, agent, export, helper, poster, analysis, .. } = move c
+    let Crew { mic, player, agent, export, helper, poster, analysis, .. } = move c
+    if mic.busy() { mic.tell("q"); mic.linger(1500) }
+    mic.end()
     player.end()
     agent.end()
     export.end()
@@ -72,23 +89,43 @@ fn Crew.end(move c: Crew) needs { std.sys.Process } {
     analysis.end()
 }
 
-/// Which folder to open: the one named, the current one if it is a project, or the first video.
-fn folder(args: Vec<str>) -> str needs { std.sys.Env, std.sys.Fs } {
-    if !args.is_empty() { return red.cli.full_path(args[0]) }
+/// Which folder to open: the one named, or the current one if it is a project. Otherwise the start
+/// screen asks.
+fn folder(args: Vec<str>) -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+    if !args.is_empty() { return .Some(red.cli.full_path(args[0])) }
     let here = red.cli.full_path(".")
-    if is_project(here) { return here }
-    std.path.join(std.sys.Env.var("HOME") ?? "/tmp", "Red/My first video")
+    if is_project(here) { .Some(here) } else { .None }
+}
+
+/// Where new videos are made.
+fn videos_dir() -> str needs { std.sys.Env } { std.path.join(std.sys.Env.var("HOME") ?? "/tmp", "Red") }
+
+/// The window's state for the video in `root`, which is made if it is new, and remembered as the
+/// last one opened.
+fn open_video(root: str) -> Model needs { std.sys.Env, std.sys.Fs } fails { Refused } {
+    open_project(root, .Youtube)?
+    ready(root)?
+    let s = Model.open(root, load(root)?, load_talk(root)?, shelf_dir())
+    let path = settings_file()
+    let settings = load_settings(path)
+    settings.opened(root)
+    // Not being able to remember it is no reason not to open it.
+    let _ = try save_settings(path, settings)
+    s.use_settings(path)
+    s.reload_shelf()
+    s
 }
 
 pub fn main() -> u8 {
     provide { std.sys.Host, ui.WindowHost } {
         let args = std.os.args()
         if red.cli.run(args) is .Some(code) { return code }
-        let root = folder(args)
         try {
-            open_project(root, .Youtube)?
-            ready(root)?
-            run(root, load(root)?, load_talk(root)?)?
+            let s = match folder(args) {
+                .Some(root) => open_video(root)?
+                .None => Model.starting_out(settings_file(), videos_dir(), shelf_dir())
+            }
+            run(move s)?
             0u8
         } catch {
             Refused { why } => {
@@ -99,18 +136,15 @@ pub fn main() -> u8 {
     }
 }
 
-fn run(root: str, project: Project, talk: Talk) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, ui.WindowHost } fails { Refused } {
+fn run(move s: Model) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, ui.WindowHost } fails { Refused } {
     let r = ui.app.Runner.open<Win, Msg>()
     defer r.close()
-    let s = Model.open(root, project, talk, shelf_dir())
-    s.reload_shelf()
     let me = try { std.sys.Process.self_path()? } catch { e => fail trouble("Could not find Red itself", e) }
     let c = crew(me)
-    let title = "${file_name(root)}"
     while r.next(mut s, { s, mut sh =>
-        sh.window(.Main, title, 1320.0, 860.0)
+        sh.window(.Main, if s.start is .Some(_) { "Red" } else { file_name(s.root) }, 1320.0, 860.0)
         // Look often while something is moving, and seldom while nothing is.
-        let soon = s.playing || s.starting || s.hold is .Some(_) || s.drawing
+        let soon = s.recording || s.playing || s.starting || s.hold is .Some(_) || s.drawing
         sh.every("tick", std.time.millis(if soon { 16 } else { 60 }), .Tick)
     }, { _, s, mut v => draw(s, mut v) }, { mut s, move m, mut cmds => update(mut s, move m, mut cmds) }) {
         let new = try tend(mut s, mut c, r.now_ns())
@@ -141,6 +175,26 @@ fn tend(mut s: Model, mut c: Crew, now: u64) -> Found needs { std.sys.Env, std.s
     for w in std.mem.replace<Vec<Want>>(mut s.wants, []) {
         found.changed = true
         grant(mut s, mut c, w.clone())?
+    }
+    // With no video open there is nothing else to look after.
+    if s.start is .Some(_) {
+        if c.helper.busy() && c.browsing && hear_browse(mut s, mut c) { found.changed = true }
+        return found
+    }
+    if s.recording {
+        try { record_voice(mut s, mut c, now, mut found)? } catch {
+            Refused { why } => {
+                c.mic.stop()
+                c.player.pause()
+                s.recording = false
+                s.at = c.take_at
+                s.notice = if s.saving_voice && there(std.path.join(s.root, c.take_path)) {
+                    "${why} The recording is in ${c.take_path}."
+                } else { why.clone() }
+            }
+        }
+        found.changed = true
+        return found
     }
     if c.agent.busy() && hear_agent(mut s, mut c)? { found.changed = true }
     if c.export.busy() && hear_export(mut s, mut c) { found.changed = true }
@@ -184,17 +238,17 @@ fn tend(mut s: Model, mut c: Crew, now: u64) -> Found needs { std.sys.Env, std.s
             if s.check_files() { found.changed = true }
         }
         if collect(mut s, mut c)? { found.changed = true }
-        // One recording at a time. Reopening retries interrupted or unavailable jobs.
+        if s.analysis.scan(s.root, s.project.edit) { found.changed = true }
+        // One recording at a time, once the Analyze button has asked.
         if !c.analysis.busy() && !c.export.busy() && !s.playing && !s.starting {
-            let checked = s.analysis.attempted.len()
             if s.analysis.next(s.root, s.project.edit) is .Some(id) {
                 let cmd = std.sys.command(c.me)
                 cmd.args = ["analyze", s.root.clone(), "${id}"]
                 try { c.analysis.start(cmd, "", false)? } catch {
                     Refused { why } => s.analysis.finish(why)
                 }
+                found.changed = true
             }
-            if s.analysis.attempted.len() != checked { found.changed = true }
         }
     }
 
@@ -205,6 +259,8 @@ fn tend(mut s: Model, mut c: Crew, now: u64) -> Found needs { std.sys.Env, std.s
         if c.player.mixed(s.root, s.version, c.me, cut, source)? {
             s.starting = false
             s.playing = true
+            c.player.rate = s.rate
+            c.player.voice_clock = .None
             c.player.play(s.root, s.shown, s.at)?
             found.changed = true
         }
@@ -236,10 +292,31 @@ fn tend(mut s: Model, mut c: Crew, now: u64) -> Found needs { std.sys.Env, std.s
 /// Does what a click asked for.
 fn grant(mut s: Model, mut c: Crew, move w: Want) needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Refused } {
     match move w {
+        .ListModels => {
+            s.models = local_models()
+            if s.models.is_empty() { s.notice = "Ollama has no models, or is not running. Start it and run `ollama pull` with a model that can use tools." }
+        }
+        .Projects => {
+            if c.agent.busy() || c.export.busy() || s.adding {
+                s.notice = "Wait for the editor, the export and the file you are adding to finish, or stop them first."
+                return
+            }
+            let me = c.me.clone()
+            std.mem.replace<Crew>(mut c, crew(me)).end()
+            s = Model.starting_out(settings_file(), videos_dir(), shelf_dir())
+        }
+        .Open { path } => switch_to(mut s, path)
+        .Create { name } => {
+            try {
+                let root = new_project_path(videos_dir(), name)?
+                switch_to(mut s, root)
+            } catch { Refused { why } => s.notice = why.clone() }
+        }
+        .Browse => browse(mut s, mut c)?
         .Agent { text, drawing } => {
             let said = agent_message(s.project.edit, text, s.at, s.selected, drawing)
             c.asked = said.clone()
-            let session = s.talk.session.clone()
+            let session = s.talk.session_for(s.settings.provider)
             start_agent(mut s, mut c, said, session)?
         }
         .StopAgent => {
@@ -290,6 +367,57 @@ fn grant(mut s: Model, mut c: Crew, move w: Want) needs { std.sys.Env, std.sys.F
     }
 }
 
+/// Opens the video in `root` in place of what is on show. A failure is said on screen.
+fn switch_to(mut s: Model, root: str) needs { std.sys.Env, std.sys.Fs } {
+    try { s = open_video(root)? } catch { Refused { why } => s.notice = why.clone() }
+}
+
+fn browse(mut s: Model, mut c: Crew) needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Refused } {
+    if c.helper.busy() { return }
+    let cmd = if std.os.target() is .MacOs {
+        let osa = std.sys.command("osascript")
+        osa.args = ["-e", "POSIX path of (choose folder with prompt \"Choose a Red video folder\")"]
+        osa
+    } else {
+        if std.sys.which("zenity", .AllowScripts) is .None { s.notice = "Install Zenity to choose a folder, or run red with the folder's path."; return }
+        let zen = std.sys.command("zenity")
+        zen.args = ["--file-selection", "--directory", "--title=Choose a Red video folder"]
+        zen
+    }
+    c.helper_said.clear()
+    c.browsing = true
+    c.helper.start(cmd, "", false)?
+}
+
+fn hear_browse(mut s: Model, mut c: Crew) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let .Finished { code } = c.helper.hear(mut c.helper_said, 100_000) else { return false }
+    c.browsing = false
+    c.helper_said.push_bytes(std.bytes.of_str("\n"))
+    let lines = take_lines(mut c.helper_said)
+    if code != 0 || lines.is_empty() || !lines[0].starts_with("/") { return true }
+    let root = red.cli.full_path(lines[0].trim())
+    if is_project(root) { switch_to(mut s, root) } else { s.notice = "That folder is not a Red video. To start one, type a name under New video." }
+    true
+}
+
+/// The names `ollama list` prints, after its heading.
+fn local_models() -> Vec<str> needs { std.sys.Process } {
+    let cmd = std.sys.command("ollama")
+    cmd.args = ["list"]
+    let said = try { std.bytes.to_str(run_tool(cmd, 1_000_000)?.stdout)? } catch { _ => "" }
+    let out: Vec<str> = []
+    let heading = true
+    for line in said.split("\n") {
+        if heading { heading = false; continue }
+        let words = line.replace("\t", " ")
+        for word in words.split(" ") {
+            if !word.trim().is_empty() { out.push(word.trim()) }
+            break
+        }
+    }
+    out
+}
+
 fn open_folder(mut c: Crew, path: str) needs { std.sys.Fs, std.sys.Process } fails { Refused } {
     let _ = try std.sys.Fs.make_dir_all(path)
     if c.helper.busy() { return }
@@ -300,10 +428,32 @@ fn open_folder(mut c: Crew, path: str) needs { std.sys.Fs, std.sys.Process } fai
     c.helper.start(cmd, "", false)?
 }
 
-fn start_agent(mut s: Model, mut c: Crew, said: str, session: str) needs { std.sys.Process, std.sys.Fs } fails { Refused } {
+/// Why the chosen AI cannot be started, or `None` when it can.
+fn not_ready(s: Model) -> Option<str> needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    let provider = s.settings.provider
+    for program in provider.programs() {
+        if std.sys.which(program, .AllowScripts) is .None { return .Some("`${program}` is not installed. ${provider.setup()}") }
+    }
+    if provider != .Ollama { return .None }
+    if s.settings.model.is_empty() { return .Some("Choose a local model below first.") }
+    // Codex would download a model that is missing, which can be many gigabytes.
+    if !local_models().contains(s.settings.model) { return .Some("Ollama does not have ${s.settings.model}, or is not running.") }
+    .None
+}
+
+fn start_agent(mut s: Model, mut c: Crew, said: str, session: str) needs { std.sys.Process, std.sys.Fs, std.sys.Env } fails { Refused } {
+    let provider = s.settings.provider
     c.heard.clear()
     c.grumble = ""
-    try { c.agent.start(agent_command(s.root, c.me, session), said, true)? } catch {
+    c.words = ""
+    c.session = ""
+    c.provider = provider
+    c.resumed = !session.is_empty()
+    try {
+        if not_ready(s) is .Some(why) { fail Refused { why } }
+        agent_setup(provider, s.root, c.me)?
+        c.agent.start(agent_command(s.settings, s.root, c.me, session), agent_input(provider, session, said), true)?
+    } catch {
         Refused { why } => {
             s.busy = ""
             reply(mut s, "I could not start. ${why}", "")?
@@ -313,49 +463,58 @@ fn start_agent(mut s: Model, mut c: Crew, said: str, session: str) needs { std.s
 
 /// Puts the agent's words in the talk. An empty `session` keeps the one there is.
 fn reply(mut s: Model, text: str, session: str) needs { std.sys.Fs } fails { Refused } {
+    let owner = s.settings.provider.key()
     s.talk = change_talk(s.root, { mut t =>
         let id = t.next_id
         t.next_id += 1
         t.notes.push(Note { id, who: .Editor, text: text.clone() })
-        if !session.is_empty() { t.session = session.clone() }
+        if !session.is_empty() { t.session = session.clone(); t.provider = owner.clone() }
         .Ok(())
     })?
 }
 
-fn hear_agent(mut s: Model, mut c: Crew) -> bool needs { std.sys.Fs, std.sys.Process } fails { Refused } {
+/// Sends the message again in a new conversation.
+fn start_afresh(mut s: Model, mut c: Crew) needs { std.sys.Process, std.sys.Fs, std.sys.Env } fails { Refused } {
+    let again = c.asked.clone()
+    s.talk = change_talk(s.root, { mut t => { t.session = ""; .Ok(()) } })?
+    start_agent(mut s, mut c, again, "")?
+}
+
+fn hear_agent(mut s: Model, mut c: Crew) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Env } fails { Refused } {
     let heard = c.agent.hear(mut c.heard, 4_000_000)
     let changed = false
     for line in take_lines(mut c.heard) {
-        match agent_said(line) {
-            .None => if !line.starts_with("{") && !line.trim().is_empty() { c.grumble = line.trim() }
+        match agent_said(c.provider, line) {
+            .None => {
+                let plain = line.trim()
+                // Keep the line that says why, not the trace or advice printed after it.
+                if !line.starts_with("{") && !plain.is_empty() && !plain.starts_with("at ") && !lost_session(c.grumble) && sign_in_trouble(c.provider, c.grumble) is .None { c.grumble = plain }
+            }
             .Some(.Doing { what }) => { s.busy = what.clone(); changed = true }
+            .Some(.Session { id }) => c.session = id.clone()
+            .Some(.Words { text, more }) => if more { c.words.push(text) } else { c.words = text.clone() }
             .Some(.Done { text, session, failed }) => {
                 // The end of the output says no more, so the program can go.
                 c.agent.stop()
-                if failed && text.contains("No conversation found") && !s.talk.session.is_empty() {
-                    let again = c.asked.clone()
-                    let _ = change_talk(s.root, { mut t => { t.session = ""; .Ok(()) } })?
-                    start_agent(mut s, mut c, again, "")?
-                    return true
-                }
+                if failed && c.resumed && lost_session(text) { start_afresh(mut s, mut c)?; return true }
                 s.busy = ""
-                let words = if failed { "Something went wrong: ${text}" } else if text.is_empty() { "Done." } else { text.clone() }
-                if text.contains("/login") { words = "I am not signed in. Open a terminal, run `claude`, sign in, then send your message again." }
-                reply(mut s, words, if failed { "" } else { session })?
+                let said = if text.is_empty() { c.words.trim() } else { text.clone() }
+                let kept = if session.is_empty() { c.session.clone() } else { session.clone() }
+                let words = if failed { "Something went wrong: ${said}" } else if said.is_empty() { "Done." } else { said.clone() }
+                if failed && sign_in_trouble(c.provider, said) is .Some(how) { words = how }
+                reply(mut s, words, if failed { "" } else { kept })?
                 return true
             }
         }
     }
     if heard is .Finished { .. } {
         // It ended without an answer.
-        if c.grumble.contains("No conversation found") && !s.talk.session.is_empty() {
-            let again = c.asked.clone()
-            s.talk = change_talk(s.root, { mut t => { t.session = ""; .Ok(()) } })?
-            start_agent(mut s, mut c, again, "")?
-            return true
-        }
+        if c.resumed && lost_session(c.grumble) { start_afresh(mut s, mut c)?; return true }
         s.busy = ""
-        reply(mut s, if c.grumble.is_empty() { "I stopped before I was done. Send your message again." } else { "I stopped before I was done: ${c.grumble}" }, "")?
+        let why = if sign_in_trouble(c.provider, c.grumble) is .Some(how) { how }
+            else if c.grumble.is_empty() { "I stopped before I was done. Send your message again." }
+            else { "I stopped before I was done: ${c.grumble}" }
+        reply(mut s, why, "")?
         changed = true
     }
     changed
@@ -387,6 +546,8 @@ fn hear_helper(mut s: Model, mut c: Crew) -> bool needs { std.sys.Process } fail
     }
     let picked = c.picking
     c.picking = false
+    // New footage is listed where its Analyze button is.
+    if s.adding && c.relinking == 0 { s.tab = 1 }
     s.adding = false
     if picked && code == 0 && !paths.is_empty() {
         if c.relinking == 0 { add_files(mut s, mut c, paths)? }
@@ -441,7 +602,7 @@ fn next_poster(mut s: Model, mut c: Crew) -> Option<(ui.ImageId, u64, Picture)> 
     let (w, h) = c.poster_size
     let need = (w * h * 4).to_u64()
     if c.poster.busy() {
-        let heard = c.poster.hear(mut c.poster_bytes, need)
+        let heard = c.poster.pour(mut c.poster_bytes, need)
         if c.poster_bytes.len() >= need {
             c.poster.stop()
             let rgba = std.mem.replace<std.bytes.Bytes>(mut c.poster_bytes, std.bytes.Bytes.new())
@@ -481,4 +642,79 @@ fn next_poster(mut s: Model, mut c: Crew) -> Option<(ui.ImageId, u64, Picture)> 
         return .None
     }
     .None
+}
+
+/// Keep unfinished WAVs outside footage so the folder watcher never imports
+/// a partial take. FFmpeg finalizes the header on q, before we probe the file.
+fn record_voice(mut s: Model, mut c: Crew, now: u64, mut found: Found)
+    needs { std.sys.Process, std.sys.Fs } fails { Refused } {
+    if !c.mic.busy() {
+        c.player.pause()
+        if s.saving_voice { s.recording = false; return }
+        c.take_at = s.at
+        if c.helper.busy() { fail Refused { why: "Finish choosing files before recording." } }
+        try { std.sys.Fs.make_dir_all(std.path.join(s.root, "recordings"))? }
+        catch { e => fail trouble("Could not create the recordings folder", e) }
+        c.take_path = "recordings/Voiceover-${now}.wav"
+        c.stop_at = 0
+        c.progress.clear()
+        c.errors.clear()
+        let mac = std.os.target() is .MacOs
+        let cmd = std.sys.command("ffmpeg")
+        cmd.args = ["-hide_banner", "-loglevel", "error", "-n", "-stdin", "-nostats", "-stats_period", "0.1",
+            "-progress", "pipe:1", "-f", if mac { "avfoundation" } else { "pulse" }, "-i",
+            if mac { ":default" } else { "default" }, "-ac", "1", "-ar", "48000", "-c:a", "pcm_s16le",
+            std.path.join(s.root, c.take_path)]
+        c.mic.start_open(cmd)?
+        return
+    }
+    if s.saving_voice && c.stop_at == 0 { c.mic.tell("q"); c.stop_at = now }
+    c.mic.grumbles(mut c.errors)
+    let state = c.mic.hear(mut c.progress, 64_000)
+    if state is .Finished { code } {
+        c.player.pause()
+        s.recording = false
+        s.at = c.take_at
+        if code != 0 || !s.saving_voice {
+            let detail = std.bytes.to_str(c.errors.view_of()) ?? ""
+            fail Refused { why: "Recording stopped. Check microphone access and the default input. ${detail}" }
+        }
+        let m = probe(s.root, c.take_path)?
+        let at = c.take_at
+        let p = change_at(s.root, .Some(s.project.revision), .You, "Recorded a voiceover", { mut e =>
+            try place_voice(mut e, m, at)
+        })?
+        s.take(move p)
+        s.notice = "Voiceover added at ${clock(at)}. Press Space to listen."
+        return
+    }
+    if s.saving_voice {
+        if now - c.stop_at > 5_000_000_000 { fail Refused { why: "The microphone did not stop. Check the recordings folder for the take." } }
+        return
+    }
+    let opening = s.voice_frames == 0
+    for line in take_lines(mut c.progress) {
+        if line.starts_with("out_time_us=") {
+            let us = std.num.parse_i64(line[12..].trim()) ?? 0
+            s.voice_frames = std.num.max<i64>(s.voice_frames, us * FPS / 1_000_000)
+        }
+    }
+    if opening && s.voice_frames > 0 && s.shown.length() > 0 {
+        c.player.rate = 1
+        try { c.player.play(s.root, s.shown, c.take_at)? } catch { _ => c.player.pause() }
+    }
+    if c.player.playing() {
+        // Follow the recorded samples even if the first frame was slow.
+        c.player.voice_clock = .Some(s.voice_frames)
+        // A missing picture must never interrupt a recording.
+        try {
+            match c.player.advance(s.root, s.shown, now)? {
+                .None => c.player.pause()
+                .Some((at, new)) => {
+                    s.at = at
+                    if move new is .Some(p) { found.pictures.push((s.picture, 0, move p)) }
+                }
+            }
+        } catch { _ => c.player.pause() }
+    }
 }

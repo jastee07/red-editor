@@ -43,11 +43,23 @@ priv fn drop(move c: Option<std.sys.IoChild>) needs { std.sys.Process } {
 /// Moves what the helper has written into `into`, until there is nothing more or `into` holds
 /// `enough` bytes. `Finished` comes once, after its last bytes, and empties the slot.
 pub fn Kid.hear(mut k: Kid, mut into: std.bytes.Bytes, enough: u64) -> Heard needs { std.sys.Process } {
+    k.listen(mut into, enough, 0)
+}
+
+/// Like `hear`, for pictures. A pipe holds far less than one frame (64 KB of 3.7 MB for a still),
+/// so once bytes start to come this waits briefly for the rest, instead of taking one pipeful each
+/// time the window looks.
+pub fn Kid.pour(mut k: Kid, mut into: std.bytes.Bytes, enough: u64) -> Heard needs { std.sys.Process } {
+    k.listen(mut into, enough, 2_000_000)
+}
+
+/// `patience` is how long, in nanoseconds, to wait for more once something has arrived.
+priv fn Kid.listen(mut k: Kid, mut into: std.bytes.Bytes, enough: u64, patience: u64) -> Heard needs { std.sys.Process } {
     let .Some(c) = std.mem.replace<Option<std.sys.IoChild>>(mut k.child, .None) else { return .Nothing }
     let heard = Heard.Nothing
     let done = false
     while into.len() < enough && !done {
-        let n: i64 = try { c.read_stdout_within(mut into, 0)?.to_i64() } catch {
+        let n: i64 = try { c.read_stdout_within(mut into, if heard == .Bytes { patience } else { 0 })?.to_i64() } catch {
             e => if e.kind is .TimedOut { -1 } else { 0 }
         }
         if n < 0 { break }
@@ -59,4 +71,35 @@ pub fn Kid.hear(mut k: Kid, mut into: std.bytes.Bytes, enough: u64) -> Heard nee
     }
     let code: i64 = try { match c.close_exit()? { .Code { code } => code.to_i64(), _ => -1 } } catch { _ => -1 }
     .Finished { code }
+}
+
+/// Starts `cmd` and keeps its standard input open, to `tell` it things later. What it prints as
+/// errors is kept apart, for `grumbles`.
+pub fn Kid.start_open(mut k: Kid, cmd: std.sys.Command) needs { std.sys.Process } fails { Refused } {
+    k.stop()
+    let c = try { std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())? } catch {
+        e => fail Refused { why: if e.kind is .NotFound { "`${cmd.program}` is not installed. `red doctor` says how to get it." } else { "Could not start ${cmd.program}: ${e}." } }
+    }
+    drop(std.mem.replace<Option<std.sys.IoChild>>(mut k.child, .Some(move c)))
+}
+
+/// Writes a few letters to a helper started with `start_open`.
+pub fn Kid.tell(mut k: Kid, text: str) needs { std.sys.Process } {
+    let .Some(c) = std.mem.replace<Option<std.sys.IoChild>>(mut k.child, .None) else { return }
+    let _ = try c.write_some(std.bytes.of_str(text))
+    drop(std.mem.replace<Option<std.sys.IoChild>>(mut k.child, .Some(move c)))
+}
+
+/// Moves what a helper started with `start_open` has printed as errors into `into`.
+pub fn Kid.grumbles(mut k: Kid, mut into: std.bytes.Bytes) needs { std.sys.Process } {
+    let .Some(c) = std.mem.replace<Option<std.sys.IoChild>>(mut k.child, .None) else { return }
+    while (try { c.read_stderr_within(mut into, 0)? } catch { _ => 0u64 }) > 0 {}
+    drop(std.mem.replace<Option<std.sys.IoChild>>(mut k.child, .Some(move c)))
+}
+
+/// Gives a helper up to `ms` to end by itself. Only for when the window is closing.
+pub fn Kid.linger(mut k: Kid, ms: u64) needs { std.sys.Process } {
+    let .Some(c) = std.mem.replace<Option<std.sys.IoChild>>(mut k.child, .None) else { return }
+    let _ = try c.wait_within(ms * 1_000_000)
+    drop(std.mem.replace<Option<std.sys.IoChild>>(mut k.child, .Some(move c)))
 }

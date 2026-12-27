@@ -1,0 +1,94 @@
+# Builds and tests Red on Linux. On request (a commit message with [mac]) it also builds the Intel app.
+name: check
+
+on:
+  push:
+    branches: ['claude/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install tools
+        timeout-minutes: 10
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          set -eux
+          sudo apt-get update -q
+          sudo apt-get install -y -q clang-19 ffmpeg unzip xvfb xdotool imagemagick mesa-vulkan-drivers libvulkan-dev \
+            libx11-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libfontconfig-dev libfreetype-dev libharfbuzz-dev
+          curl -fsSLO https://github.com/anomalyco/blood/raw/v0.0.22/tools/install/install.sh
+          sudo ln -sf "$(command -v clang-19)" /usr/local/bin/clang
+          sh install.sh --version 0.0.22
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+          url=$(curl -fsSL -H "Authorization: Bearer ${{ github.token }}" https://api.github.com/repos/gfx-rs/wgpu-native/releases/latest \
+            | grep -o 'https://[^"]*wgpu-linux-x86_64-release.zip' | head -1)
+          curl -fsSL "$url" -o wgpu.zip && unzip -q wgpu.zip -d wgpu
+          sudo mkdir -p /usr/local/include/webgpu
+          sudo cp wgpu/include/webgpu/*.h /usr/local/include/webgpu/
+          sudo cp wgpu/lib/libwgpu_native.* /usr/local/lib/ && sudo ldconfig
+
+      - name: Test the engine
+        run: blood pkg fetch && blood test core
+
+      - name: Build the app
+        run: tools/build-linux.sh "$PWD/red"
+
+      - name: Test the window
+        run: cd build/linux && blood test app
+
+      - name: Run the headless checks
+        run: |
+          set -u
+          failed=""
+          for t in tools/test_agent.py tools/test_recordings.py tools/test_relink.py tools/test_recovery.py; do
+            echo "== $t"; python3 "$t" "$PWD/red" || failed="$failed $t"
+          done
+          test -z "$failed" || { echo "Failed:$failed"; exit 1; }
+
+      - name: Time the preview at the window's pace, before and after
+        run: |
+          set -u
+          failed=""
+          sed -i 's/std\.time\.millis(1)/std.time.millis(16)/' tools/preview_probe.blood
+          echo "== after"; timeout 900 python3 tools/benchmark_preview.py || failed=1
+          echo "== after, 4K footage"; timeout 900 python3 tools/benchmark_preview.py --uhd || failed=1
+          git show origin/main:app/kid.blood > app/kid.blood
+          git show origin/main:app/player.blood > app/player.blood
+          echo "== before"; timeout 900 python3 tools/benchmark_preview.py || echo "before failed"
+          echo "== before, 4K footage"; timeout 900 python3 tools/benchmark_preview.py --uhd || echo "before 4K failed"
+          git checkout -q -- app tools
+          test -z "$failed"
+
+  mac:
+    if: contains(github.event.head_commit.message, '[mac]')
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the Intel app
+        run: |
+          set -eu
+          curl -fsSLO https://github.com/anomalyco/blood/raw/v0.0.22/tools/install/install.sh
+          sh install.sh --version 0.0.22
+          export PATH="$HOME/.blood/bin:$PATH"
+          blood pkg fetch
+          blood build red.main --release --target x86_64-apple-macosx15.0 --lto full -o red
+          ./app/mac/bundle_macos.sh red Red.app
+          plutil -lint Red.app/Contents/Info.plist
+          ditto -c -k --keepParent Red.app Red-macos-x64.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: red-macos-x64
+          path: Red-macos-x64.zip
+          if-no-files-found: error
