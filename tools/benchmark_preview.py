@@ -6,19 +6,30 @@ import shlex
 import shutil
 import statistics
 import subprocess
+import sys
 import tempfile
 import time
 
 
 def build(folder):
     repo = Path(__file__).resolve().parents[1]
-    for name in ("workspace.blood", "package.lock"):
-        shutil.copy(repo / name, folder)
-    shutil.copytree(repo / ".blood/pkgs", folder / ".blood/pkgs")
-    shutil.copytree(repo / "core", folder / "core")
+    # On Linux the window package only links from the workspace that tools/build-linux.sh
+    # prepares, so take the workspace and packages from there once it exists.
+    linux = repo / "build/linux"
+    base = linux if sys.platform == "linux" and (linux / "pkg").is_dir() else repo
+    shutil.copy(base / "workspace.blood", folder)
+    if base == linux:
+        shutil.copytree(base / "pkg", folder / "pkg")
+    for name in ("package.lock", ".blood/pkgs"):
+        if (repo / name).is_dir():
+            shutil.copytree(repo / name, folder / name)
+        elif (repo / name).exists():
+            shutil.copy(repo / name, folder)
+    shutil.copytree(base / "core", folder / "core")
     app = folder / "app"
     app.mkdir()
-    for name in ("package", "kid", "player", "preview_cache"):
+    shutil.copy(base / "app/package.blood", app)
+    for name in ("kid", "player", "preview_cache"):
         shutil.copy(repo / "app" / f"{name}.blood", app)
     shutil.copy(repo / "tools/preview_probe.blood", app)
     probe = folder / "probe"
