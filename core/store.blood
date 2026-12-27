@@ -420,12 +420,17 @@ pub fn new_version(root: str, who: Author, name: str) -> Project needs { std.sys
 
 /// Opens version `id` in place of the one that is open.
 pub fn open_version(root: str, id: u64) -> Project needs { std.sys.Fs } fails { Refused } {
+    switch_version(root, id, .You)?
+}
+
+pub fn switch_version(root: str, id: u64, who: Author) -> Project needs { std.sys.Fs } fails { Refused } {
     let turn = take_turn(root)?
     defer std.sys.Fs.close_quiet(move turn)
     let now = load(root)?
     if now.version == id { return now }
     if !there(version_file(root, id)) { fail Refused { why: "There is no version ${id}." } }
-    let p = read_file<Project>(version_file(root, id))?
+    let p = project_in(root, read_bytes(version_file(root, id))?)?
+    if who == .Editor { check_protected(now.edit, p.edit)? }
     if p.edit.fault() is .Some(why) { fail Refused { why: "That version is damaged: ${why}." } }
     put_away(root, now)?
     // Footage belongs to the whole project, and numbers are never used twice in it.

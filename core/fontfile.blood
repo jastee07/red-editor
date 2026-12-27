@@ -23,7 +23,7 @@ priv fn four(b: Vec<u8>, at: i64) -> i64 { font_u16(b, at) * 65536 + font_u16(b,
 
 /// Where the table called `name` starts, or 0.
 priv fn table(b: Vec<u8>, name: str) -> i64 {
-    for i in 0..two(b, 4) {
+    for i in 0..font_u16(b, 4) {
         let at = 12 + i * 16
         let same = true
         for k in 0..4i64 {
@@ -63,7 +63,7 @@ pub fn font_widths(b: Vec<u8>) -> Option<Vec<i64>> {
     let known = font_u16(b, hhea + 34)
     if em == 0 || known == 0 { return .None }
     let list: i64 = 0
-    for i in 0..two(b, cmap + 2) {
+    for i in 0..font_u16(b, cmap + 2) {
         let at = cmap + four(b, cmap + 4 + i * 8 + 4)
         if font_u16(b, at) == 4 { list = at }
     }

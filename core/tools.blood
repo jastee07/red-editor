@@ -538,7 +538,7 @@ pub fn call_tool(root: str, name: str, args: str) -> Reply
         "versions" => {
             let a = read_args<VariantArgs>(args)?
             if a.new is .Some(name) { let _ = new_version(root, .Editor, name)? }
-            else if a.open is .Some(id) { let _ = open_version(root, id)? }
+            else if a.open is .Some(id) { let _ = switch_version(root, id, .Editor)? }
             let p = load(root)?
             let out = ""
             for (id, name) in versions(root)? { out.push("version ${id} \"${name}\"${if id == p.version { ", open now" } else { "" }}\n") }
@@ -995,6 +995,10 @@ priv fn action_kind(a: Action) -> str {
         .Remove { .. } => "remove"
         .Cut { .. } => "cut"
         .Set { .. } => "set"
+        .DetachSound { .. } => "detach_sound"
+        .Logo { .. } => "logo"
+        .UseTake { .. } => "use_take"
+        .Lines { .. } => "lines"
     }
 }
 
@@ -1015,6 +1019,10 @@ priv fn action_about(a: Action) -> str {
         .Remove { clip, ripple } => "Remove clip ${clip}${if ripple { " and close the gap" } else { "" }}"
         .Cut { from, to } => "Cut ${decimal(from, 2)}-${decimal(to, 2)}"
         .Set { clip, .. } => "Change clip ${clip}"
+        .DetachSound { clip } => "Separate sound from clip ${clip}"
+        .Logo { .. } => "Change the video logo"
+        .UseTake { media } => "Use voice recording ${media}"
+        .Lines { .. } => "Update voiceover script"
     }
 }
 

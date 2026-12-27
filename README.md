@@ -13,10 +13,9 @@ A video editor for people who don't edit. You talk to an agent, it does the cutt
 - **Cut by reading.** The Script tab shows what is said. Strike out words and that part of the video goes. One button takes out the ums and long pauses.
 - **Fix the sound.** Click a clip and press Fix the sound: less background noise, a clearer voice, and every voice at about the same loudness. Exports are set to the loudness YouTube, Instagram and TikTok play at.
 - **Fix the colour.** Fix the colour corrects dark, flat or tinted shots. Sliders do the rest, and the agent can match one shot to another.
-- **Record your voice.** Press Record voice and talk while the video plays. Your editor can write the lines, and each one shows at its moment. Try as often as you like and pick the best take.
+- **Record your voice.** Open Record voiceover to choose a microphone and record over playback. Your editor can write the lines, and each one shows at its moment. Try as often as you like and pick the best take.
 - **Versions.** Make a reel from a finished video, or try an idea, without touching the original.
 - **Your style.** Red remembers your fonts, colours, captions, logo, music level and pace, and starts every new video with them.
-- **Layers.** Text, b-roll, main footage and music each have their own tracks.
 - **Motion graphics.** Counting numbers, name tags, charts, lists, titles, arrows. Ask for one, or add one from the Graphics tab. Save the ones you like and use them in every video.
 - **Layers.** Text, graphics, b-roll, main footage and music each have their own tracks.
 - **Shapes.** YouTube (16:9), Reel (9:16, also for Shorts and TikTok), Square (1:1) and Portrait (4:5). Switch at any time. Text wraps to fit; ask the agent to check the framing.
@@ -27,7 +26,7 @@ Red is a native app written in [Blood](https://github.com/anomalyco/blood), with
 
 ## Set up on a Mac
 
-You need macOS 15 or newer on Apple Silicon, and [Homebrew](https://brew.sh). Red has been tested on Linux only, so the Mac steps, recording a voice among them, have not been tried yet.
+You need macOS 15 or newer on Apple Silicon, and [Homebrew](https://brew.sh). For Intel Macs, download the red-macos-x64 artifact from a successful GitHub Actions build and unzip Red.app.
 
 ```sh
 xcode-select --install
@@ -62,12 +61,6 @@ You need Clang 16 or newer, ffmpeg, Claude Code, a Vulkan driver, and [wgpu-nati
 ### Drag footage to a track
 
 Drag a thumbnail or filename from **Footage** to a timeline track. The outline shows where the clip will land. Video and photos go on **Main** or **B-roll**, and audio goes on an audio track. Drop on occupied **Main** footage to insert and shift later edits, leaving music in place. Other tracks require free space. Release outside the tracks to cancel. Undo reverses a drop in one step.
-
-### Record a voiceover
-
-Position the playhead and press **Record voiceover**. Allow microphone access and wait for the recording timer. The picture plays silently as you speak. Press **Stop recording** or **Space** to add the take at the original playhead position. Press **Space** again to listen. Undo removes the edit and keeps the WAV in the project's `recordings` folder.
-
-Recording uses the default audio input with FFmpeg's AVFoundation support on macOS or PulseAudio on Linux. Overlapping takes play together on separate tracks.
 
 ### Keyboard shortcuts
 
@@ -168,13 +161,12 @@ To lower music slightly ahead of speech, include `{"do":"duck","lookahead_ms":10
 - Your message goes to the AI you chose (it stays on your computer with a local model), and so do the frames and transcripts it asks to see. The footage files stay on your computer.
 - Files you add stay where they are. If you move one, open **Footage** and choose **Locate file** beside the missing item.
 - Speech is recognised on your computer.
-Click the picture or the timeline first to use these keys: Space plays, the arrows step one frame (one second with Shift), S splits, D draws, H highlights, Escape clears the highlight, Delete removes the selected clip, and Cmd+Z undoes.
 
 ## Point at something
 
 Press **Highlight** and drag over the timeline. Drag across several rows to include those layers, or along the times at the top to include them all. You can also hold Shift and drag, or click one clip. What you point at is shown above the chat box, with **Clear** beside it. "Here" and "this" then mean that part.
 
-**Speak** needs a microphone and speech recognition. It uses the microphone you picked under Record voice. Without them Red says what is missing, and typing does the same. A Mac may ask whether the app you started Red from, such as Terminal, may use the microphone.
+**Speak** needs a microphone and speech recognition. It uses the microphone you picked under Record voiceover. Without them Red says what is missing, and typing does the same. A Mac may ask whether the app you started Red from, such as Terminal, may use the microphone.
 
 ## The words of editing
 
@@ -193,9 +185,9 @@ It is kept in `~/.red/style.json`, with your fonts and logo in `~/.red/style`. E
 
 ## Record your voice
 
-1. Put the playhead where you want to start talking and press **Record voice**. Say something: the bar should move. If you have more than one microphone, pick one there.
-2. Press **Record**. Red counts down 3, 2, 1, then plays the video while you talk. Press **Stop recording** or Space when you are done.
-3. Your voice lands where you started, cleaned up and written down for captions and cutting. Music and the video's own sound get quieter under it.
+1. Put the playhead where you want to start talking and press **Record voiceover**. Allow microphone access for the level meter. Say something and the bar should move. If you have more than one microphone, pick one there.
+2. Press **Record from**. Red counts down 3, 2, 1, then plays the video while you talk. Press **Stop recording** or Space when you are done.
+3. Your voice lands where you started, with transcription available when speech recognition is configured. Music and the video's own sound get quieter under it.
 4. Not happy? **Record again** starts at the same place. Every try is kept, and you pick between them with **Take 1**, **Take 2** and so on.
 
 The video plays silently while you record, so its sound does not get into your microphone. With headphones on, switch **Video sound** on. If your voice sounds a little early or late against the picture, which can happen with wireless headphones or microphones, press **Earlier** or **Later**.
@@ -221,12 +213,6 @@ Recordings are in the project's `recordings` folder, and Red never deletes one. 
 - "Write a title, a description and chapters, and save a picture for the thumbnail."
 
 The agent measures sound but cannot hear it, so listen before you publish.
-
-## Good to know
-
-- Your message goes to Claude, and so do the frames and transcripts it asks to see. The footage files stay on your computer.
-- Files you add stay where they are. If you move one, Red cannot find it.
-- Speech is recognised on your computer, and your voice is recorded on it. Nothing is sent when you record, and what you say to Speak is deleted as soon as it is written down.
 
 ### Reconnect a moved file
 
@@ -313,6 +299,8 @@ Ask Red to “draft YouTube chapters from my titles” or run `red chapters FOLD
 Use **Title** or **Hook** text for each section. The first heading in the opening ten seconds names the opening chapter. Otherwise Red starts with “Introduction”. It rounds timestamps down to whole seconds and skips headings that would leave less than ten seconds for a chapter. You need at least three chapters. Captions, labels, graphics and hidden text tracks are ignored.
 
 ### Saved versions
+
+The version picker switches between editable copies with separate undo histories in `.red/variants`. They share footage. Named saved cuts in `.red/versions` remain separate snapshots. Projects saved by this build use format 10. Keep a backup before editing if you need to reopen a project with an older build.
 
 Ask Red to **save this cut as Opening A**, **list my saved cuts**, or **restore Opening A**. Each name is unique within a project. A saved cut stores the timeline, not copies of footage, transcripts or comments. Keep the original files in place. Restoring keeps later imports and can be undone.
 
