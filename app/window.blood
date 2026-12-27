@@ -73,6 +73,7 @@ pub enum Msg {
     ToggleAnalysis
     RetryAnalysis { media: u64 }
     Use { media: u64 }
+    DragFootage { media: u64, kind: ui.DragKind, x: f64, y: f64, width: f64 }
     /// Puts template `choice` of `Model.shelf` in at the playhead.
     UseGraphic { choice: u64 }
     /// A new value for field `field` of the selected graphic, not in the video yet.
@@ -129,6 +130,7 @@ pub struct Model {
     pen: bool = false
     drawing: bool = false
     strokes: Vec<Stroke> = []
+    footage_drag: Option<FootageDrag> = .None
     hold: Option<Hold> = .None
     zoom: i64 = 1
     tab: u64 = 0
@@ -341,6 +343,12 @@ const HEADER: f64 = 92.0
 
 /// Handles one message.
 pub fn update(mut s: Model, move m: Msg, mut c: ui.Cmds<Msg>) needs { std.sys.Fs } {
+    if s.footage_drag is .Some(_) {
+        match m {
+            .Tick | .DragFootage { .. } => ()
+            _ => { s.footage_drag = .None }
+        }
+    }
     if s.recording {
         match m {
             .Record | .Play => s.saving_voice = true
@@ -591,6 +599,11 @@ pub fn update(mut s: Model, move m: Msg, mut c: ui.Cmds<Msg>) needs { std.sys.Fs
         .RetryAnalysis { media } => s.analysis.retry(media)
         .AddFiles => { s.tab = 1; let _ = s.check_files(); s.wants.push(.PickFiles { media: 0 }) }
         .Relink { media } => s.wants.push(.PickFiles { media })
+        .DragFootage { media, kind, x, y, width } => {
+            let before = s.project.revision
+            s.drag_footage(media, kind, x, y, width)
+            if before != s.project.revision { c.focus(ui.key("root").child("work").child("bench").child("field")) }
+        }
         .Use { media } => s.act("Added a clip to the end", [.Place { media }])
         .UseGraphic { choice } => {
             if choice >= s.shelf.len() { return }

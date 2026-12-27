@@ -49,6 +49,10 @@ You need Clang 16 or newer, ffmpeg, Claude Code, a Vulkan driver, and [wgpu-nati
 3. Watch it. Comment and draw where you want changes, then send.
 4. Press **Export**. The finished video goes in the project's `exports` folder.
 
+### Drag footage to a track
+
+Drag a thumbnail or filename from **Footage** to a timeline track. The outline shows where the clip will land. Video and photos go on **Main** or **B-roll**, and audio goes on an audio track. Drop on occupied **Main** footage to insert and shift later edits, leaving music in place. Other tracks require free space. Release outside the tracks to cancel. Undo reverses a drop in one step.
+
 ### Record a voiceover
 
 Position the playhead and press **Record voiceover**. Allow microphone access and wait for the recording timer. The picture plays silently as you speak. Press **Stop recording** or **Space** to add the take at the original playhead position. Press **Space** again to listen. Undo removes the edit and keeps the WAV in the project's `recordings` folder.
