@@ -55,16 +55,17 @@ pub fn picture(e: Edit, root: str, from: i64, to: i64, w: i64, h: i64) -> Job {
 /// Like `picture`, but footage is decoded and shrunk by the Mac's video chip. For playing only: an
 /// export never uses it. FFmpeg fails on a file the chip cannot read, so be ready to use `picture`.
 pub fn picture_on_chip(e: Edit, root: str, from: i64, to: i64, w: i64, h: i64) -> Job {
-    draw_layers(mut Job { chip: true }, e, root, from, to, w, h, true)
+    draw_layers(true, e, root, from, to, w, h, true)
 }
 
 /// Leave the timeline intact when captions are supplied as sidecars.
 /// In particular the last caption can extend the duration of the cut.
 pub fn picture_layers(e: Edit, root: str, from: i64, to: i64, w: i64, h: i64, captions: bool) -> Job {
-    draw_layers(mut Job {}, e, root, from, to, w, h, captions)
+    draw_layers(false, e, root, from, to, w, h, captions)
 }
 
-priv fn draw_layers(mut j: Job, e: Edit, root: str, from: i64, to: i64, w: i64, h: i64, captions: bool) -> Job {
+priv fn draw_layers(chip: bool, e: Edit, root: str, from: i64, to: i64, w: i64, h: i64, captions: bool) -> Job {
+    let j = Job { chip }
     j.filter = "color=c=black:s=${w}x${h}:r=${FPS},trim=end_frame=${to - from},format=yuv420p,setsar=1[b0]"
     let n: i64 = 0
     for t in e.tracks {
