@@ -503,8 +503,8 @@ test "the video chip shrinks large footage for playing, and nothing else" {
         let chip = picture_on_chip(e, "/v", 0, 30, 640, 360)
         assert chip.inputs.contains("videotoolbox") && chip.filter.contains("[0:v]scale_vt=w=640:h=360,hwdownload,format=nv12,")
         // Footage already near the preview's size stays in software.
-        e.media[0].w = 1280
-        e.media[0].h = 720
+        e.media[0].w = 960
+        e.media[0].h = 540
         // The jobs differ only in their `chip` flag, so compare what FFmpeg is given.
         let near = picture_on_chip(e, "/v", 0, 30, 640, 360)
         let soft = picture(e, "/v", 0, 30, 640, 360)
