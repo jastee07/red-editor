@@ -112,7 +112,11 @@ test "a drop is one undoable edit and a canceled drag changes nothing" {
             assert s.shown.tracks[0].clips[0].start == 30
             assert landing(s, 5, 300.0, y, width) is .Some(h) && h.insert
             let _ = travel("/v", true)?
-            assert load("/v")?.edit == p.edit
+            // Undo restores the cut but never recycles an issued clip ID.
+            let expected = p.edit.clone()
+            expected.next_id = s.shown.next_id
+            let restored = load("/v")?
+            assert restored.edit == expected && restored.can_redo()
         } catch { Refused { why } => { assert why == "" } }
     }
 }
