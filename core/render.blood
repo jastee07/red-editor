@@ -17,6 +17,8 @@ pub struct Job {
     pub count: i64 = 0
     pub filter: str = ""
     pub texts: Vec<TextFile> = []
+    /// Decode and shrink large footage on the video chip. See `picture_on_chip`.
+    pub chip: bool = false
 }
 
 priv fn Job.input(mut j: Job, args: Vec<str>) -> i64 {
@@ -33,15 +35,36 @@ pub fn media_path(root: str, m: Media) -> str {
 
 priv fn even(x: i64) -> i64 { std.num.max<i64>(x / 2 * 2, 2) }
 
+/// The size the Mac's video chip can shrink `m` to and still cover `bw` by `bh`. `None` when the
+/// chip would not help: not a video, HDR, or not at least twice as large as it is shown.
+priv fn chip_size(m: Media, bw: i64, bh: i64) -> Option<(i64, i64)> {
+    if m.kind != .Video || m.hdr || m.w <= 0 || m.h <= 0 { return .None }
+    let k = std.f64.max(bw.to_f64() / m.w.to_f64(), bh.to_f64() / m.h.to_f64())
+    if k > 0.5 { return .None }
+    .Some((chip_side(m.w, k), chip_side(m.h, k)))
+}
+
+/// `x` shrunk by `k`, rounded up to an even number so the picture still covers.
+priv fn chip_side(x: i64, k: f64) -> i64 { even(std.f64.floor(x.to_f64() * k + 0.999).to_i64() + 1) }
+
 /// The picture for frames `from..to` at `w` by `h`, as the stream `[v]` in BT.709.
 pub fn picture(e: Edit, root: str, from: i64, to: i64, w: i64, h: i64) -> Job {
     picture_layers(e, root, from, to, w, h, true)
 }
 
+/// Like `picture`, but footage is decoded and shrunk by the Mac's video chip. For playing only: an
+/// export never uses it. FFmpeg fails on a file the chip cannot read, so be ready to use `picture`.
+pub fn picture_on_chip(e: Edit, root: str, from: i64, to: i64, w: i64, h: i64) -> Job {
+    draw_layers(Job { chip: true }, e, root, from, to, w, h, true)
+}
+
 /// Leave the timeline intact when captions are supplied as sidecars.
 /// In particular the last caption can extend the duration of the cut.
 pub fn picture_layers(e: Edit, root: str, from: i64, to: i64, w: i64, h: i64, captions: bool) -> Job {
-    let j = Job {}
+    draw_layers(Job {}, e, root, from, to, w, h, captions)
+}
+
+priv fn draw_layers(mut j: Job, e: Edit, root: str, from: i64, to: i64, w: i64, h: i64, captions: bool) -> Job {
     j.filter = "color=c=black:s=${w}x${h}:r=${FPS},trim=end_frame=${to - from},format=yuv420p,setsar=1[b0]"
     let n: i64 = 0
     for t in e.tracks {
@@ -72,6 +95,9 @@ priv fn draw_picture(mut j: Job, c: Clip, m: Media, root: str, n: i64, from: i64
     let first = std.num.max<i64>(from - c.start, 0)
     let count = std.num.min<i64>(to, c.end()) - c.start - first
     let path = media_path(root, m)
+    let chip = if j.chip { chip_size(m, even(w * c.scale / 100), even(h * c.scale / 100)) } else { .None }
+    let decoder: Vec<str> = if chip is .Some(_) { ["-hwaccel", "videotoolbox", "-hwaccel_output_format", "videotoolbox_vld"] } else { [] }
+    let shrink = if chip is .Some((cw, ch)) { "scale_vt=w=${cw}:h=${ch},hwdownload,format=nv12," } else { "" }
     let f = ""
     if !c.speed_keys.is_empty() {
         let lo = c.source_frame(first)
@@ -86,8 +112,10 @@ priv fn draw_picture(mut j: Job, c: Clip, m: Media, root: str, n: i64, from: i64
         // Seek early enough to include the preceding native frame when
         // converting e.g. 24 fps footage to the 30 fps project clock.
         let seek = std.num.max<i64>(0, lo / FPS - 1) * FPS
-        let i = j.input(["-ss", at_seconds(seek), "-t", at_seconds(hi - seek + 4), "-i", path])
-        f.push(";[${i}:v]fps=${FPS}:start_time=0,tpad=stop=-1:stop_mode=clone,trim=start_frame=${lo - seek}")
+        let args = decoder.clone()
+        for a in ["-ss", at_seconds(seek), "-t", at_seconds(hi - seek + 4), "-i", path] { args.push(a.clone()) }
+        let i = j.input(args)
+        f.push(";[${i}:v]${shrink}fps=${FPS}:start_time=0,tpad=stop=-1:stop_mode=clone,trim=start_frame=${lo - seek}")
         if hi == lo {
             f.push(",trim=end_frame=1,tpad=stop=-1:stop_mode=clone")
         } else {
@@ -103,13 +131,15 @@ priv fn draw_picture(mut j: Job, c: Clip, m: Media, root: str, n: i64, from: i64
         let i = if m.kind == .Image {
             j.input(["-loop", "1", "-framerate", "${FPS}", "-t", at_seconds(count), "-i", path])
         } else {
-            j.input([
+            let args = decoder.clone()
+            for a in [
                 "-ss", at_seconds(c.src_in + c.source_len(first))
                 "-t", at_seconds(c.source_len(count) + 3)
                 "-i", path
-            ])
+            ] { args.push(a.clone()) }
+            j.input(args)
         }
-        f.push(";[${i}:v]")
+        f.push(";[${i}:v]${shrink}")
         let phase = c.phase_at(first)
         if c.speed == 100 && phase == 0 { f.push("setpts=PTS-STARTPTS") } else {
             // Shift by the fractional part of the seek before fps chooses the output frames.
@@ -459,4 +489,21 @@ pub fn mix_filter(loud: bool, duck_ms: i64, speech: Vec<(i64, i64)>) -> str {
     // YouTube, Instagram and TikTok all play at about -14 LUFS.
     f.push(if loud { ",loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000[a]" } else { ",alimiter=limit=0.95:level=disabled[a]" })
     f
+}
+
+test "the video chip shrinks large footage for playing, and nothing else" {
+    let e = Edit.start(.Youtube)
+    e.media.push(Media { id: 5, name: "take", path: "footage/a.mp4", kind: .Video, frames: 150, w: 3840, h: 2160 })
+    e.next_id = 6
+    try {
+        e.apply(.Place { media: 5 })?
+        let plain = picture(e, "/v", 0, 30, 640, 360)
+        assert !plain.inputs.contains("-hwaccel") && !plain.filter.contains("scale_vt")
+        let chip = picture_on_chip(e, "/v", 0, 30, 640, 360)
+        assert chip.inputs.contains("videotoolbox") && chip.filter.contains("[0:v]scale_vt=w=640:h=360,hwdownload,format=nv12,")
+        // Footage already near the preview's size stays in software.
+        e.media[0].w = 1280
+        e.media[0].h = 720
+        assert picture_on_chip(e, "/v", 0, 30, 640, 360) == plain
+    } catch { Refused { why } => { assert why == "" } }
 }
