@@ -151,15 +151,15 @@ test "preview limits apply to every decoder without changing export inputs" {
 /// A command that writes frames `from..to` as raw RGBA to its output, for the window to show.
 pub fn frames_command(root: str, e: Edit, from: i64, to: i64, w: i64, h: i64) -> std.sys.Command
     needs { std.sys.Fs } fails { Refused } {
-    preview_command(root, e, from, to, w, h, 1)?
+    preview_command(root, e, from, to, w, h, 1, false)?
 }
 
 /// Sample before converting and piping RGBA. Fast preview should not send
 /// eight times as many pixels through the UI as normal playback.
-pub fn preview_command(root: str, e: Edit, from: i64, to: i64, w: i64, h: i64, step: i64) -> std.sys.Command
+pub fn preview_command(root: str, e: Edit, from: i64, to: i64, w: i64, h: i64, step: i64, chip: bool) -> std.sys.Command
     needs { std.sys.Fs } fails { Refused } {
     let sample = if step == 1 { "" } else { "select='not(mod(n,${step}))',setpts=N/FRAME_RATE/TB," }
-    let j = picture(e, root, from, to, w, h)
+    let j = if chip { picture_on_chip(e, root, from, to, w, h) } else { picture(e, root, from, to, w, h) }
     put_words(root, j)?
     let args = preview_inputs(j.inputs)
     for a in [
