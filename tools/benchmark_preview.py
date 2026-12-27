@@ -21,10 +21,10 @@ def build(folder):
     if base == linux:
         shutil.copytree(base / "pkg", folder / "pkg")
     for name in ("package.lock", ".blood/pkgs"):
-        if (repo / name).is_dir():
-            shutil.copytree(repo / name, folder / name)
-        elif (repo / name).exists():
-            shutil.copy(repo / name, folder)
+        if (base / name).is_dir():
+            shutil.copytree(base / name, folder / name)
+        elif (base / name).exists():
+            shutil.copy(base / name, folder)
     shutil.copytree(base / "core", folder / "core")
     app = folder / "app"
     app.mkdir()
