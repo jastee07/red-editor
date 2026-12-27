@@ -19,7 +19,7 @@ pub fn levels_of(pcm: Vec<u8>) -> Vec<u8> {
         let sum = 0.0
         let n: u64 = 0
         while n < HOP && i + 1 < pcm.len() {
-            let x = sample_at(pcm, i)
+            let x = pcm_at(pcm, i)
             sum += x * x
             n += 1
             i += 2
@@ -32,7 +32,7 @@ pub fn levels_of(pcm: Vec<u8>) -> Vec<u8> {
 }
 
 /// The sample at byte `i`, from -1 to 1.
-priv fn sample_at(pcm: Vec<u8>, i: u64) -> f64 {
+priv fn pcm_at(pcm: Vec<u8>, i: u64) -> f64 {
     let v = pcm[i].to_i64() + pcm[i + 1].to_i64() * 256
     (if v >= 32768 { v - 65536 } else { v }).to_f64() / 32768.0
 }
@@ -217,7 +217,7 @@ pub fn beat_of(pcm: Vec<u8>) -> MusicBeat {
         let sum = 0.0
         let deep = 0.0
         for k in 0..hop {
-            let x = sample_at(pcm, i + k * 2)
+            let x = pcm_at(pcm, i + k * 2)
             // A simple low-pass near 150 Hz, where kick drums are.
             low += (x - low) * 0.075
             sum += x * x

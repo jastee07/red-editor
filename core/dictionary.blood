@@ -47,11 +47,11 @@ pub struct Term {
 /// Every word, topic by topic, the most useful first.
 pub fn dictionary() -> Vec<Term> {
     let out: Vec<Term> = []
-    for part in [cut_words(), camera_words(), colour_words(), sound_words(), text_words(), story_words()] { for t in part { out.push(t.clone()) } }
+    for part in [cut_terms(), camera_words(), colour_words(), sound_words(), text_words(), story_words()] { for t in part { out.push(t.clone()) } }
     out
 }
 
-priv fn cut_words() -> Vec<Term> {
+priv fn cut_terms() -> Vec<Term> {
     [
         Term {
             word: "Jump cut", topic: .Cuts

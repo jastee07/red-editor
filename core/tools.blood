@@ -442,6 +442,7 @@ pub fn call_tool(root: str, name: str, args: str) -> Reply
             let p = change_at(root, a.expected_revision, .Editor, what, { mut e =>
                 e.bring_fonts(b)
                 try e.apply_all(b.dress(e, actions))
+            })?
             .Text("Done. Revision ${p.revision}. The video now:\n${timeline(p.edit)}")
         }
         "templates" => {

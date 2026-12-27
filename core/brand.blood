@@ -284,7 +284,7 @@ priv fn usual(all: Vec<Clip>) -> Option<Clip> {
     best
 }
 
-priv fn lettering(c: Clip, y: bool) -> Lettering {
+priv fn brand_lettering(c: Clip, y: bool) -> Lettering {
     Lettering { look: c.look, font: c.font.clone(), ink: c.ink.clone(), paper: c.paper.clone(), scale: c.scale, y: if y && c.y != look_y(c.look) { c.y } else { 0 } }
 }
 
@@ -308,9 +308,9 @@ pub fn Brand.learn(mut b: Brand, e: Edit) -> Vec<str> {
         }
     }
     for f in e.fonts { if b.fonts.find_index({ o => o.name == f.name }) is .None { b.fonts.push(f.clone()) } }
-    if usual(titles) is .Some(c) { b.title = lettering(c, false); learned.push("the titles") }
+    if usual(titles) is .Some(c) { b.title = brand_lettering(c, false); learned.push("the titles") }
     if usual(captions) is .Some(c) {
-        b.caption = lettering(c, true)
+        b.caption = brand_lettering(c, true)
         let count: i64 = 0
         for o in captions { for w in o.text.split(" ") { if !w.is_empty() { count += 1 } } }
         // Lines end early at a full stop, so the average is a little under what was asked for.

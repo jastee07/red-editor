@@ -108,7 +108,7 @@ priv fn manner(c: Clip) -> Clip {
     m
 }
 
-priv fn source_end(c: Clip) -> i64 { c.src_in + c.source_len(c.len) }
+priv fn pointed_end(c: Clip) -> i64 { c.src_in + c.source_len(c.len) }
 
 /// What is new or different in `after`. Clips that only moved because something before them got
 /// shorter or longer do not count.
@@ -121,7 +121,7 @@ pub fn changes(before: Edit, after: Edit) -> Vec<Touched> {
             let look = manner(c)
             let still = c.media == 0 || after.find_media(c.media) is .Some(mi) && after.media[mi].kind == .Image
             // The same part of the same file, looking the same, was there before.
-            let was = old.find_index({ o => manner(o) == look && (still && o.id == c.id && o.len == c.len || !still && o.src_in <= c.src_in + 1 && source_end(o) >= source_end(c) - 1) })
+            let was = old.find_index({ o => manner(o) == look && (still && o.id == c.id && o.len == c.len || !still && o.src_in <= c.src_in + 1 && pointed_end(o) >= pointed_end(c) - 1) })
             let .Some(o) = was else { out.push(Touched { track: t.id, from: c.start, to: c.end() }); continue }
             if c.fade_in != 0 && c.fade_in != old[o].fade_in || c.crossfade != 0 && c.crossfade != old[o].crossfade {
                 out.push(Touched { track: t.id, from: c.start, to: c.start + std.num.min<i64>(std.num.max<i64>(c.fade_in, c.crossfade), c.len) })
@@ -132,7 +132,7 @@ pub fn changes(before: Edit, after: Edit) -> Vec<Touched> {
                 out.push(Touched { track: t.id, from: c.start, to: c.start })
             }
             if c.fade_out != 0 && c.fade_out != old[o].fade_out { out.push(Touched { track: t.id, from: std.num.max<i64>(c.end() - c.fade_out, c.start), to: c.end() }) }
-            else if ci + 1 == t.clips.len() && !still && (source_end(old[o]) - source_end(c)).abs() > 1 { out.push(Touched { track: t.id, from: c.end(), to: c.end() }) }
+            else if ci + 1 == t.clips.len() && !still && (pointed_end(old[o]) - pointed_end(c)).abs() > 1 { out.push(Touched { track: t.id, from: c.end(), to: c.end() }) }
         }
     }
     out.sort_by({ a, b => a.from.cmp(b.from) })
@@ -141,10 +141,10 @@ pub fn changes(before: Edit, after: Edit) -> Vec<Touched> {
 
 /// Whether `b` already came right after `a` before the change, or both were one piece.
 priv fn met(old: Vec<Clip>, a: Clip, b: Clip) -> bool {
-    if a.media == b.media && (source_end(a) - b.src_in).abs() <= 1 && old.find_index({ o => o.media == a.media && o.src_in <= a.src_in + 1 && source_end(o) >= source_end(b) - 1 }) is .Some(_) { return true }
+    if a.media == b.media && (pointed_end(a) - b.src_in).abs() <= 1 && old.find_index({ o => o.media == a.media && o.src_in <= a.src_in + 1 && pointed_end(o) >= pointed_end(b) - 1 }) is .Some(_) { return true }
     for i in 1..old.len() {
         if old[i - 1].media != a.media || old[i].media != b.media || old[i - 1].end() != old[i].start { continue }
-        if (source_end(old[i - 1]) - source_end(a)).abs() <= 1 && (old[i].src_in - b.src_in).abs() <= 1 { return true }
+        if (pointed_end(old[i - 1]) - pointed_end(a)).abs() <= 1 && (old[i].src_in - b.src_in).abs() <= 1 { return true }
     }
     false
 }

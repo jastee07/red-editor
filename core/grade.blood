@@ -56,11 +56,11 @@ pub fn graded_dot(d: Dot, c: Clip) -> Dot { shade(d, grade_of(c)) }
 
 priv fn shade(d: Dot, g: Grade) -> Dot {
     let (r, gr, b) = (tone(d.r, g.r, g), tone(d.g, g.g, g), tone(d.b, g.b, g))
-    let y = light(Dot { r, g: gr, b })
+    let y = dot_light(Dot { r, g: gr, b })
     Dot { r: unit(y + (r - y) * g.colour), g: unit(y + (gr - y) * g.colour), b: unit(y + (b - y) * g.colour) }
 }
 
-priv fn light(d: Dot) -> f64 { d.r * 0.2126 + d.g * 0.7152 + d.b * 0.0722 }
+priv fn dot_light(d: Dot) -> f64 { d.r * 0.2126 + d.g * 0.7152 + d.b * 0.0722 }
 
 /// What a picture is like as a whole.
 @derive(Copy, Eq, Show)
@@ -83,7 +83,7 @@ pub fn tones(dots: Vec<Dot>) -> Tones {
     let weights: f64 = 0.0
     let colour: f64 = 0.0
     for d in dots {
-        let y = light(d)
+        let y = dot_light(d)
         lights.push(y)
         let top = std.f64.max(d.r, std.f64.max(d.g, d.b))
         let spread = top - std.f64.min(d.r, std.f64.min(d.g, d.b))

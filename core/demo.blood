@@ -159,9 +159,9 @@ priv fn Sheet.grade(mut s: Sheet, from: i64, to: i64, c: Clip) {
 
 /// A piece on the tiny timeline, from tick to tick. Row 0 is the pictures, row 1 the sound.
 @derive(Copy)
-priv struct Piece { row: i64, from: i64, to: i64, ink: (u8, u8, u8) }
+priv struct DemoPiece { row: i64, from: i64, to: i64, ink: (u8, u8, u8) }
 
-priv fn Sheet.strip(mut s: Sheet, pieces: Vec<Piece>, t: i64) {
+priv fn Sheet.strip(mut s: Sheet, pieces: Vec<DemoPiece>, t: i64) {
     let rows = [DEMO_H + 6, DEMO_H + 27]
     for p in pieces { s.box(p.from * DEMO_W / DEMO_LOOP + 1, rows[p.row.to_u64()], (p.to - p.from) * DEMO_W / DEMO_LOOP - 2, 18, p.ink) }
     s.box(t * DEMO_W / DEMO_LOOP, DEMO_H + 2, 2, STRIP - 2, INK)
@@ -256,7 +256,7 @@ pub fn demo_frame(word: str, t: i64, r: Reel) -> Sheet {
     let (a, b, c, talk, song) = (PICTURE_A, PICTURE_B, PICTURE_C, HEARD, SONG)
     let first = View { shot: 0, k: t % DEMO_SHOT }
     let second = View { shot: 1, k: t % DEMO_SHOT }
-    let on: Vec<Piece> = []
+    let on: Vec<DemoPiece> = []
     match word {
         "Hard cut" => {
             s.lay(r, if t < half { first } else { second })
@@ -485,7 +485,7 @@ pub fn demo_frame(word: str, t: i64, r: Reel) -> Sheet {
     s
 }
 
-priv fn p(row: i64, from: i64, to: i64, ink: (u8, u8, u8)) -> Piece { Piece { row, from, to, ink } }
+priv fn p(row: i64, from: i64, to: i64, ink: (u8, u8, u8)) -> DemoPiece { DemoPiece { row, from, to, ink } }
 
 /// Fills the picture with a soft copy of `from`: squares of 16 dots, blended into each other.
 priv fn Sheet.soften(mut s: Sheet, from: Sheet) {

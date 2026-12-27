@@ -425,19 +425,19 @@ pub fn microphones() -> Vec<Mic> needs { std.sys.Process } {
     let cmd = std.sys.command("ffmpeg")
     if std.os.target() is .MacOs {
         cmd.args = ["-hide_banner", "-nostdin", "-f", "avfoundation", "-list_devices", "true", "-i", ""]
-        return mac_mics(printed(cmd))
+        return mac_mics(mic_output(cmd))
     }
     cmd.args = ["-hide_banner", "-nostdin", "-sources", "pulse"]
-    let found = pulse_mics(printed(cmd))
+    let found = pulse_mics(mic_output(cmd))
     if !found.is_empty() { return found }
     // Without a sound server, the sound card itself. `arecord` says whether there is one.
     let cards = std.sys.command("arecord")
     cards.args = ["-l"]
-    if printed(cards).contains("card ") { [Mic { id: "alsa default", name: "Microphone" }] } else { [] }
+    if mic_output(cards).contains("card ") { [Mic { id: "alsa default", name: "Microphone" }] } else { [] }
 }
 
 /// Everything a program prints, whether or not it works: listing devices always "fails" on a Mac.
-priv fn printed(own: std.sys.Command) -> str needs { std.sys.Process } {
+priv fn mic_output(own: std.sys.Command) -> str needs { std.sys.Process } {
     let cmd = own.clone()
     cmd.timeout_ns = 10_000_000_000
     let out = try { std.sys.run_bytes(cmd, 1_000_000)? } catch { _ => return "" }
