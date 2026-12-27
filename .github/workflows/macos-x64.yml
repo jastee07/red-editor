@@ -48,7 +48,7 @@ jobs:
       - name: Cross-compile red.main for macos-x64
         run: |
           set -eu
-          blood build red.main --release --target x86_64-apple-macosx15.0 --lto full -o red
+          tools/build-mac-gpu-test.sh
 
       - name: Inspect the Intel binary
         run: |
