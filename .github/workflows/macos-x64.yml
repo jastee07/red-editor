@@ -57,18 +57,35 @@ jobs:
           otool -L red
           file red | grep -E 'Mach-O.*x86_64'
 
+      - name: Wrap the binary in Red.app
+        run: |
+          set -eu
+          ./app/mac/bundle_macos.sh red Red.app
+
+      - name: Validate the app bundle
+        run: |
+          set -eu
+          plutil -lint Red.app/Contents/Info.plist
+          codesign --verify --deep --strict Red.app
+          test -s Red.app/Contents/Resources/AppIcon.icns
+
       - name: Create a project with the Intel binary (runs under Rosetta)
         run: |
           set -eu
           dir="$RUNNER_TEMP/smoke"
-          arch -x86_64 ./red new "$dir"
+          arch -x86_64 ./Red.app/Contents/MacOS/red new "$dir"
           # A second run finds every folder already there.
-          arch -x86_64 ./red new "$dir"
+          arch -x86_64 ./Red.app/Contents/MacOS/red new "$dir"
           test -d "$dir/footage"
 
-      - name: Upload red
+      - name: Package Red.app
+        run: |
+          set -eu
+          ditto -c -k --keepParent Red.app Red-macos-x64.zip
+
+      - name: Upload Red.app
         uses: actions/upload-artifact@v4
         with:
           name: red-macos-x64
-          path: red
+          path: Red-macos-x64.zip
           if-no-files-found: error
