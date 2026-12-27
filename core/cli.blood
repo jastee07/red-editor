@@ -232,7 +232,7 @@ priv fn doctor() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys
         if !filters.contains(" zscale ") { say("Note     This ffmpeg cannot convert HDR phone video. Film in SDR, or install a full build.") }
     }
     if std.sys.which("ffprobe", .AllowScripts) is .None { bad = 1; say("Missing  ffprobe. It comes with ffmpeg.") }
-    let editors = 0
+    let editors: i64 = 0
     for i in 0..red.PROVIDERS {
         let p = red.provider_at(i)
         if p.programs().find_index({ program => std.sys.which(program, .AllowScripts) is .None }) is .None {

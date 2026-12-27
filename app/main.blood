@@ -346,7 +346,7 @@ fn switch_to(mut s: Model, root: str) needs { std.sys.Env, std.sys.Fs } {
     try { s = open_video(root)? } catch { Refused { why } => s.notice = why.clone() }
 }
 
-fn browse(mut s: Model, mut c: Crew) needs { std.sys.Fs, std.sys.Process } fails { Refused } {
+fn browse(mut s: Model, mut c: Crew) needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Refused } {
     if c.helper.busy() { return }
     let cmd = if std.os.target() is .MacOs {
         let osa = std.sys.command("osascript")
