@@ -95,7 +95,7 @@ priv fn draw_picture(mut j: Job, c: Clip, m: Media, root: str, n: i64, from: i64
     let first = std.num.max<i64>(from - c.start, 0)
     let count = std.num.min<i64>(to, c.end()) - c.start - first
     let path = media_path(root, m)
-    let chip = if j.chip { chip_size(m, even(w * c.scale / 100), even(h * c.scale / 100)) } else { .None }
+    let chip: Option<(i64, i64)> = if j.chip { chip_size(m, even(w * c.scale / 100), even(h * c.scale / 100)) } else { .None }
     let decoder: Vec<str> = if chip is .Some(_) { ["-hwaccel", "videotoolbox", "-hwaccel_output_format", "videotoolbox_vld"] } else { [] }
     let shrink = if chip is .Some((cw, ch)) { "scale_vt=w=${cw}:h=${ch},hwdownload,format=nv12," } else { "" }
     let f = ""
