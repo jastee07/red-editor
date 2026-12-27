@@ -186,11 +186,13 @@ pub fn as_one_step(root: str, since: u64) -> bool needs { std.sys.Fs } fails { R
     for k in i + 1..p.steps.len() { if p.steps[k].who != .Editor { return false } }
     // The first name says what was asked; what follows is usually putting it right.
     let what = p.steps[i + 1].what.clone()
-    while p.steps.len() > i + 2 { drop_step(root, p.steps.try_remove(i + 1)) }
+    let gone: Vec<u64> = []
+    while p.steps.len() > i + 2 { if p.steps.try_remove(i + 1) is .Some(step) { gone.push(step.id) } }
     p.steps[i + 1].what = what
     p.at = p.steps.len()
     p.revision += 1
     write_file(project_file(root), std.json.encode<Project>(p))?
+    for id in gone { let _ = try std.sys.Fs.remove(step_file(root, id)) }
     true
 }
 

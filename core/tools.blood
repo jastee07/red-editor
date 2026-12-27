@@ -902,7 +902,10 @@ priv fn transcript_window(a: TranscriptArgs) -> str {
 pub fn plan_edit(root: str, a: EditArgs) -> PlanReport needs { std.sys.Env, std.sys.Fs } fails { Refused } {
     let p = load(root)?
     check_revision(p, a.expected_revision)?
-    preview_edit(root, p, a.summary, with_templates(shelf_dir(), a.actions)?)?
+    let b = load_brand(style_home())?
+    p.edit.bring_fonts(b)
+    let actions = with_templates(shelf_dir(), a.actions)?
+    preview_edit(root, p, a.summary, b.dress(p.edit, actions))?
 }
 
 /// Applies `actions` in memory and reports what would change. Disk and revision stay as they are.
