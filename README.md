@@ -44,20 +44,31 @@ You need Clang 16 or newer, ffmpeg, Claude Code, a Vulkan driver, and [wgpu-nati
 ./red "$HOME/Red/Bread reel"   # opens or starts another one
 ```
 
-1. Press **Add files**, or put files in the project's `footage` folder. Open **Footage** and press **Analyze footage** to find speech and scenes.
+1. Choose **Projects** to create a video, resume a recent one or open a project folder. Choose **Import media…** or put files in the project's `footage` folder. In **Footage**, press **Add to timeline** or **Add to end** for each clip in order. **Analyze footage** is optional.
 2. Say what you are making, who it is for and how long it should be.
 3. Watch it. Comment and draw where you want changes, then send.
 4. Press **Export**. The finished video goes in the project's `exports` folder.
 
-Click the picture or timeline to use keyboard shortcuts. Press **Space** to play or pause.
+### Record a voiceover
+
+Position the playhead and press **Record voiceover**. Allow microphone access and wait for the recording timer. The picture plays silently as you speak. Press **Stop recording** or **Space** to add the take at the original playhead position. Press **Space** again to listen. Undo removes the edit and keeps the WAV in the project's `recordings` folder.
+
+Recording uses the default audio input with FFmpeg's AVFoundation support on macOS or PulseAudio on Linux. Overlapping takes play together on separate tracks.
+
+### Keyboard shortcuts
+
+Click the timeline or preview to focus the editor. While typing, spaces and letters stay in the text field.
 
 | To do this | Press |
 | --- | --- |
+| Play or pause, returning to normal speed on resume | Space |
+| Speed up the preview without changing the export | L for 2×, 4×, then 8× |
+| Split the selected clip or main video at the playhead | Cmd+B (Ctrl+B on Linux) or S |
 | Jump to the previous or next video cut | Up or Down |
 | Move one frame | Left or Right |
 | Move one second | Shift + Left or Right |
 | Jump to the first or last frame | Home or End |
-| Split a clip or draw a note | S to split, D to draw |
+| Draw a note | D |
 | Remove the selected clip | Delete |
 | Undo or redo | Cmd+Z or Cmd+Shift+Z (Ctrl on Linux) |
 

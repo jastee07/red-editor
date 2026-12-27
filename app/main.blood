@@ -187,7 +187,10 @@ fn tend(mut s: Model, mut c: Crew, now: u64) -> Found needs { std.sys.Env, std.s
                 c.mic.stop()
                 c.player.pause()
                 s.recording = false
-                s.notice = why.clone()
+                s.at = c.take_at
+                s.notice = if s.saving_voice && there(std.path.join(s.root, c.take_path)) {
+                    "${why} The recording is in ${c.take_path}."
+                } else { why.clone() }
             }
         }
         found.changed = true
@@ -257,7 +260,7 @@ fn tend(mut s: Model, mut c: Crew, now: u64) -> Found needs { std.sys.Env, std.s
             s.starting = false
             s.playing = true
             c.player.rate = s.rate
-            c.player.silent = false
+            c.player.voice_clock = .None
             c.player.play(s.root, s.shown, s.at)?
             found.changed = true
         }
@@ -648,10 +651,10 @@ fn record_voice(mut s: Model, mut c: Crew, now: u64, mut found: Found)
     if !c.mic.busy() {
         c.player.pause()
         if s.saving_voice { s.recording = false; return }
+        c.take_at = s.at
         if c.helper.busy() { fail Refused { why: "Finish choosing files before recording." } }
         try { std.sys.Fs.make_dir_all(std.path.join(s.root, "recordings"))? }
         catch { e => fail trouble("Could not create the recordings folder", e) }
-        c.take_at = s.at
         c.take_path = "recordings/Voiceover-${now}.wav"
         c.stop_at = 0
         c.progress.clear()
@@ -698,10 +701,11 @@ fn record_voice(mut s: Model, mut c: Crew, now: u64, mut found: Found)
     }
     if opening && s.voice_frames > 0 && s.shown.length() > 0 {
         c.player.rate = 1
-        c.player.silent = true
         try { c.player.play(s.root, s.shown, c.take_at)? } catch { _ => c.player.pause() }
     }
     if c.player.playing() {
+        // Follow the recorded samples even if the first frame was slow.
+        c.player.voice_clock = .Some(s.voice_frames)
         // A missing picture must never interrupt a recording.
         try {
             match c.player.advance(s.root, s.shown, now)? {
