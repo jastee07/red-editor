@@ -19,11 +19,14 @@ jobs:
           fetch-depth: 0
 
       - name: Install tools
+        timeout-minutes: 10
+        env:
+          DEBIAN_FRONTEND: noninteractive
         run: |
-          set -eu
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq clang-19 ffmpeg unzip xvfb xdotool imagemagick mesa-vulkan-drivers libvulkan-dev \
-            libx11-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libfontconfig-dev libfreetype-dev libharfbuzz-dev >/dev/null
+          set -eux
+          sudo apt-get update -q
+          sudo apt-get install -y -q clang-19 ffmpeg unzip xvfb xdotool imagemagick mesa-vulkan-drivers libvulkan-dev \
+            libx11-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libfontconfig-dev libfreetype-dev libharfbuzz-dev
           curl -fsSLO https://github.com/anomalyco/blood/raw/v0.0.22/tools/install/install.sh
           sudo ln -sf "$(command -v clang-19)" /usr/local/bin/clang
           sh install.sh --version 0.0.22
