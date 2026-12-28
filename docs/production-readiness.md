@@ -55,6 +55,22 @@ Compare • Run 30 trials per operation per variant. Separate first use, warm re
 
 Decision • If sound dominates, prioritise R04. If decoding dominates, compare original versus proxy and process reuse. If submission dominates, profile copies and UI work before changing decoders.
 
+### Linux Cloud measurements
+
+Tested the Red code at `3fe2e30` on Debian 13 x86_64 with a two-vCPU quota, Blood 0.0.22, the checked-in package lock, FFmpeg 7.1.5, Clang 19.1.7 and wgpu-native v29.0.1.1. The native app and CLI built, `red doctor` found FFmpeg and Codex, and 223 core tests passed. The agent, relink, frame, retime, caption correction and packaging integration scripts passed.
+
+Draft WAV preparation from 30 trials per variant, measured in milliseconds. Each cell gives median / p95 / worst. Early trials overlapped build and test work on the same Cloud machine.
+
+| Fixture | First mix | Warm reuse | Title wording only | After an audible trim |
+| --- | ---: | ---: | ---: | ---: |
+| Camera | 1045 / 2385 / 2571 | 8 / 22 / 38 | 7 / 20 / 39 | 1089 / 2897 / 2917 |
+| B-roll and captions | 1064 / 3012 / 4212 | 8 / 17 / 30 | 8 / 13 / 13 | 1113 / 2701 / 2816 |
+| External mic and noise bed | 799 / 1853 / 1993 | 7 / 10 / 11 | 7 / 10 / 11 | 800 / 1999 / 2040 |
+
+All 360 measurements had the expected cache outcome. A three-frame trim of an audible clip took 800–1113 ms at the median to prepare a new draft WAV. Warm reuse and title wording changes took 7–8 ms at the median. The results measure the sound preparation stage. Desktop input-to-presentation timing and audio-device sync still need a hardware run.
+
+The headless preview probe measured median first seeks of 228 ms with 720p footage and 640 ms with 4K footage. Cached seeks were below 1 ms in both runs. Playback in the final three seconds of the hour-long timeline delivered 90 out of 90 pictures with each source. The CLI stills placed both flashes on their expected frames and draft WAVs placed both clicks within one frame of those positions in all three fixtures. The virtual X11 launch opened the project window. Playback in that window remains unverified.
+
 ## 03 / One timeline, two consumers
 
 ### Ownership and boundaries
