@@ -46,6 +46,20 @@ blood build red.main -o red
 
 You need Clang 16 or newer, ffmpeg, Claude Code, a Vulkan driver, and [wgpu-native](https://github.com/gfx-rs/wgpu-native/releases) with its headers in `/usr/local/include/webgpu` and its library in `/usr/local/lib`. Then run `tools/build-linux.sh`, which explains why Linux needs its own script.
 
+### Codex Cloud on Debian 13 x86_64
+
+From a Red checkout, run the setup once per fresh workspace. It installs Blood 0.0.22, downloads the native dependencies into `build/cloud` and verifies the Blood package lock. It uses the FFmpeg and Python already available on the Cloud image.
+
+```sh
+tools/setup-cloud.sh
+tools/cloud-run.sh blood check
+tools/cloud-run.sh blood test core
+tools/cloud-run.sh tools/build-linux.sh
+tools/cloud-run.sh ./red doctor
+```
+
+Use `tools/cloud-run.sh` for commands that need Blood or the Linux desktop build. For a CLI-only build, run `tools/cloud-run.sh blood build red.cli.main -o build/red-cli`.
+
 ## Make a video
 
 ```sh

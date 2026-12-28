@@ -40,6 +40,15 @@ tools/benchmark_preview.py • Keep the headless benchmark for regressions. Its 
 
 Generate a 30 fps timecode overlay with a flash and matching click every ten seconds. Add cuts every two seconds, including just before and after ten-second boundaries. Make variants with one video, B-roll plus captions, then music plus external dialogue. Include a real long-GOP phone recording with permission.
 
+The synthetic fixture exercises those track layouts with a camera clip, B-roll and captions, and a separate click track over a quiet noise bed. Each project is 22 seconds at 30 fps. Open one of the generated project folders in Red for a desktop trial. The manifest gives the expected cut frames and flash and click positions. Add `--uhd` to generate 4K camera footage.
+
+```sh
+python3 tools/playback_fixture.py build/red-cli build/playback-fixture
+python3 tools/benchmark_mix.py build/red-cli build/playback-fixture build/mix-trace.jsonl
+```
+
+The mix benchmark starts a fresh CLI process for each measurement. It times first draft mix, cache reuse, a title wording change and a trim that changes sound. The title timing stays fixed because changes to the end of a text track can affect the mix key. The benchmark verifies cache reuse and invalidation on disposable project copies. The measurements include process startup and exclude edit application, playback, window presentation and audio-device delay. Each JSONL row records the variant, trial, phase, cache result and monotonic mix request and ready timestamps in nanoseconds.
+
 Trace • Record monotonic timestamps for input, mix request/ready, decoder start, decoded frame, submitted frame, presentation acknowledgement if available, first audio sample played and stop. Include revision, seek generation, frame, queue depth, late frames, cache status, CPU, child RSS and FFmpeg launches. Exclude paths, speech and media.
 
 Compare • Run 30 trials per operation per variant. Separate first use, warm reuse and after-trim invalidation. Record build, OS, thermal state, device, storage and media metadata. Report median, p95 and worst with raw traces. Label UI submission as a proxy if presentation is unavailable. Verify with external A/V capture.
