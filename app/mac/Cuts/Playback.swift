@@ -183,6 +183,8 @@ final class Monitor: NSView {
     private var pending: Int?
     private var seeking = false
     private(set) var playing = false
+    // Negative plays backwards. Only meaningful while playing.
+    private(set) var rate: Float = 1
     var cursorFrame = 0, length = 0
     var clicked: () -> Void = {}
     var moved: () -> Void = {}
@@ -196,9 +198,9 @@ final class Monitor: NSView {
         layer?.addSublayer(screen)
         player.automaticallyWaitsToMinimizeStalling = false
         observer = player.addPeriodicTimeObserver(forInterval: time(1), queue: .main) { [weak self] t in
-            guard let self, self.playing, t.seconds.isFinite else { return }
+            guard let self, self.playing, !self.seeking, t.seconds.isFinite else { return }
             self.cursorFrame = min(max(0, self.length - 1), max(0, Int(t.seconds * 30)))
-            if self.cursorFrame >= self.length - 1 { self.pause() }
+            if self.rate < 0 ? self.cursorFrame <= 0 : self.cursorFrame >= self.length - 1 { self.pause() }
             self.moved()
         }
     }
@@ -217,6 +219,8 @@ final class Monitor: NSView {
         seeking = false
         pending = nil
         self.length = length
+        // Keeps voices at their own pitch when playing fast.
+        item?.audioTimePitchAlgorithm = .timeDomain
         player.replaceCurrentItem(with: item)
         cursorFrame = 0
         if item != nil { seek(at) }
@@ -226,14 +230,24 @@ final class Monitor: NSView {
         playing = false
     }
     func toggle() {
-        if playing {
+        if playing { pause() } else { play(at: 1) }
+    }
+    // J and L, as in Final Cut: each press in the same direction doubles the
+    // speed, and a press the other way turns round at normal speed.
+    func shuttle(_ direction: Float) {
+        let again = playing && (rate > 0) == (direction > 0)
+        play(at: again ? direction * min(8, abs(rate) * 2) : direction)
+    }
+    private func play(at speed: Float) {
+        guard length > 0 else { return }
+        if speed > 0 && cursorFrame >= length - 1 { seek(0) }
+        if speed < 0 && cursorFrame <= 0 {
             pause()
             return
         }
-        guard length > 0 else { return }
-        if cursorFrame >= length - 1 { seek(0) }
+        rate = speed
         playing = true
-        if !seeking { player.playImmediately(atRate: 1) }
+        if !seeking { player.rate = speed }
     }
     func seek(_ target: Int) {
         guard length > 0 else { return }
@@ -259,7 +273,7 @@ final class Monitor: NSView {
                     self.drain()
                     return
                 }
-                if self.playing { self.player.playImmediately(atRate: 1) }
+                if self.playing { self.player.rate = self.rate }
             }
         }
     }
