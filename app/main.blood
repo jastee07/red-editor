@@ -153,27 +153,39 @@ fn run(move s: Model) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Pr
     defer r.close()
     let me = try { std.sys.Process.self_path()? } catch { e => fail trouble("Could not find Red itself", e) }
     let c = crew(me)
+    let trace = PlaybackTrace { enabled: std.sys.Env.var("RED_PLAYBACK_TRACE") == .Some("1") }
     while r.next(mut s, { s, mut sh =>
         sh.window(.Main, if s.start is .Some(_) { "Red" } else { file_name(s.root) }, 1320.0, 860.0)
         // Look often while something is moving, and seldom while nothing is.
         let soon = s.playing || s.starting || s.hold is .Some(_) || s.drawing || s.sliding || s.booth.live() || s.point.drag is .Some(_)
         sh.every("tick", std.time.millis(if soon { 16 } else { 60 }), .Tick)
     }, { _, s, mut v => draw(s, mut v) }, { mut s, move m, mut cmds => update(mut s, move m, mut cmds) }) {
-        let new = try tend(mut s, mut c, r.now_ns())
+        trace.observe(s)
+        let new = try tend(mut s, mut c, mut trace, r.now_ns())
         match new {
-            .Err(Refused { why }) => { s.notice = why.clone(); s.playing = false; s.starting = false; r.invalidate_all() }
+            .Err(Refused { why }) => {
+                trace.stop(s, "play_failed")
+                s.notice = why.clone()
+                s.playing = false
+                s.starting = false
+                r.invalidate_all()
+            }
             .Ok(found) => {
                 for one in found.pictures {
                     let of = one.1
                     let prior: Option<u64> = if of == 0 { .None } else { s.posters.find_index({ entry => entry.0 == of }) }
                     let id = if prior is .Some(i) { s.posters[i].1 } else { one.0 }
-                    let _ = r.with_window(.Main) { mut w => id = w.replace_image(id, one.2.rgba.view_of(), one.2.w.to_u64(), one.2.h.to_u64()) }
+                    let submitted = r.with_window(.Main) { mut w => id = w.replace_image(id, one.2.rgba.view_of(), one.2.w.to_u64(), one.2.h.to_u64()) }
+                    if submitted && trace.active && of == 0 && one.2.frame >= 0 && s.playing && !s.booth.live() {
+                        trace.event(s, if id.is_none() { "picture_submission_failed" } else { "picture_submitted" }, one.2.frame, s.at)
+                    }
                     if of == 0 { s.picture = id } else if of == EXAMPLE { s.lesson.picture = id } else if prior is .Some(i) { s.posters[i] = (of, id) } else { s.posters.push((of, id)) }
                 }
                 if found.changed || !found.pictures.is_empty() { r.invalidate_all() }
             }
         }
     }
+    trace.stop(s, "window_closed")
     c.end()
 }
 
@@ -182,7 +194,8 @@ fn run(move s: Model) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Pr
 struct Found { changed: bool = false, pictures: Vec<(ui.ImageId, u64, Picture)> = [] }
 
 /// Looks after everything beside the window, without waiting for any of it.
-fn tend(mut s: Model, mut c: Crew, now: u64) -> Found needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } fails { Refused } {
+fn tend(mut s: Model, mut c: Crew, mut trace: PlaybackTrace, now: u64) -> Found
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Refused } {
     let found = Found {}
     for w in std.mem.replace<Vec<Want>>(mut s.wants, []) {
         found.changed = true
@@ -291,24 +304,39 @@ fn tend(mut s: Model, mut c: Crew, now: u64) -> Found needs { std.sys.Clock, std
     if s.starting {
         if c.player.playing() { c.player.pause() }
         if c.player.mixed(s.root, s.version, c.me, cut, source)? {
+            if trace.active {
+                trace.pending = .None
+                trace.event(s, if c.player.has_mix() { "mix_ready" } else { "mix_unavailable" }, s.at, s.at)
+            }
             s.starting = false
             s.playing = true
             c.player.rate = s.rate
             c.player.play(s.root, s.shown, s.at)?
+            if trace.active { trace.event(s, "decoder_started", s.at, s.at) }
             found.changed = true
         }
         return found
     }
     if s.playing {
-        match c.player.advance(s.root, s.shown, now)? {
+        let awaiting_first = trace.active && c.player.began() == 0
+        match c.player.advance(s.root, s.shown, now, trace.active)? {
             .None => {
+                trace.stop(s, "play_ended")
                 s.playing = false
                 s.at = std.num.max<i64>(s.shown.length() - 1, 0)
                 found.changed = true
             }
             .Some((at, new)) => {
                 if at != s.at { s.at = at; found.changed = true }
-                if move new is .Some(p) { found.pictures.push((s.picture, 0, move p)) }
+                if move new is .Some(p) {
+                    if trace.active {
+                        trace.record(s, "picture_decoded", p.frame, at, p.ready_ns)
+                        if awaiting_first && c.player.has_audio_process() {
+                            trace.event(s, "audio_process_observed", p.frame, at)
+                        }
+                    }
+                    found.pictures.push((s.picture, 0, move p))
+                }
             }
         }
         return found

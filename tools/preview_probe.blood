@@ -138,8 +138,9 @@ priv fn playback(root: str, source: red.Media) needs { std.sys.Fs, std.sys.Proce
     let start = std.sys.Clock.now()
     player.play(root, e, at)?
     let count: i64 = 0
+    let prior = at - 1
     while std.sys.Clock.now() - start < 30_000_000_000 {
-        let .Some((_, pic)) = player.advance(root, e, std.sys.Clock.now())? else {
+        let .Some((due, pic)) = player.advance(root, e, std.sys.Clock.now(), true)? else {
             if count == 0 { fail red.Refused { why: "No moving frames." } }
             red.cli.say("frames ${count}")
             return
@@ -148,6 +149,10 @@ priv fn playback(root: str, source: red.Media) needs { std.sys.Fs, std.sys.Proce
             if frame.w != 640 || frame.h != 360 || frame.rgba.len() < 640 * 360 * 4 {
                 fail red.Refused { why: "Bad playback frame." }
             }
+            if frame.frame <= prior || frame.frame > due || frame.ready_ns < start || frame.ready_ns > std.sys.Clock.now() {
+                fail red.Refused { why: "Bad playback trace frame or timestamp." }
+            }
+            prior = frame.frame
             if count == 0 { red.cli.say("startup ${std.sys.Clock.now() - start}") }
             count += 1
         }
