@@ -270,18 +270,25 @@ final class Strip: RangeSurface {
 }
 
 final class Timeline: Surface {
-  var edit: Edit?
-  var lanes: [Track] { edit?.tracks.filter { $0.kind == "video" || $0.kind == "audio" } ?? [] }
+  var edit: Edit? { didSet { cancelDrag() } }
+  var lanes: [Track] { edit?.rows ?? [] }
   var playhead = 0, selected = -1
   var zoom: CGFloat = 1
   var left = 0
-  let ruler: CGFloat = 27, row: CGFloat = 36, inset: CGFloat = 94
+  let ruler: CGFloat = 27, inset: CGFloat = 94
+  // Rows shrink as layers are added, so the viewers keep their room.
+  var row: CGFloat { min(36, max(22, floor(288 / CGFloat(max(1, lanes.count))))) }
   var visible: Int { max(30, Int(CGFloat(max(300, edit?.length ?? 0)) * 1.03 / zoom)) }
   var seek: (Int) -> Void = { _ in }
   var drop: (Int, Int) -> Void = { _, _ in }
+  /// A finished drag: the edit, the clip it moved, and why it cannot be made, if it cannot.
+  var change: (Object, Int, String?) -> Void = { _, _, _ in }
   var dragToken = ""
   var hint: (Int, Int)?
   var rangeLength = 0
+  private var held: (clip: Int, part: Part, from: CGPoint)?
+  private var dragging = false
+  private var ghost: Change?
   func px(_ f: Int) -> CGFloat {
     inset + CGFloat(f - left) / CGFloat(visible) * (bounds.width - inset)
   }
@@ -292,6 +299,14 @@ final class Timeline: Surface {
     if playhead < left || playhead >= left + visible { left = max(0, playhead - visible / 4) }
     needsDisplay = true
   }
+  private func fill(_ kind: String) -> NSColor {
+    switch kind {
+    case "video": return NSColor(red: 0.16, green: 0.35, blue: 0.54, alpha: 1)
+    case "text": return NSColor(red: 0.38, green: 0.27, blue: 0.55, alpha: 1)
+    default: return NSColor(red: 0.1, green: 0.39, blue: 0.33, alpha: 1)
+    }
+  }
+  private func top(_ i: Int) -> CGFloat { ruler + CGFloat(i) * row }
   override func draw(_ dirtyRect: NSRect) {
     box(bounds, ink)
     guard let edit else { return }
@@ -300,8 +315,12 @@ final class Timeline: Surface {
       label(stamp(t), px(t) + 3, 6, 82, detail, 11, mono: true)
     }
     for (i, lane) in lanes.enumerated() {
-      let y = ruler + CGFloat(i) * row
-      label(lane.name, 12, y + 8, inset - 16, detail)
+      let y = top(i)
+      let off = lane.hidden || lane.muted
+      let text = y + (row - 19) / 2
+      label(
+        off ? "\(lane.name) off" : lane.name, 12, text, inset - 16,
+        lane.id == edit.main?.id ? .white : detail.withAlphaComponent(off ? 0.5 : 1))
       let area = NSRect(x: inset, y: y, width: bounds.width - inset, height: row - 2)
       box(area, panelFill, 3)
       NSGraphicsContext.saveGraphicsState()
@@ -309,11 +328,7 @@ final class Timeline: Surface {
       for c in lane.clips {
         let rect = NSRect(
           x: px(c.start), y: y + 1, width: max(1, px(c.end) - px(c.start) - 1), height: row - 4)
-        box(
-          rect,
-          lane.kind == "video"
-            ? NSColor(red: 0.16, green: 0.35, blue: 0.54, alpha: 1)
-            : NSColor(red: 0.1, green: 0.39, blue: 0.33, alpha: 1), 4)
+        box(rect, fill(lane.kind).withAlphaComponent(off || (dragging && c.id == held?.clip) ? 0.4 : 1), 4)
         if c.id == selected {
           selection.setStroke()
           let border = NSBezierPath(rect: rect.insetBy(dx: 1, dy: 1))
@@ -321,12 +336,17 @@ final class Timeline: Surface {
           border.stroke()
         }
         let start = max(inset, rect.minX) + 7
-        label(edit.media(c.media)?.name ?? "Clip", start, y + 9, rect.maxX - start - 3)
+        label(edit.title(c), start, text, rect.maxX - start - 3)
       }
       if let (track, f) = hint, lane.id == track {
         box(
           NSRect(x: px(f), y: y, width: max(4, px(f + rangeLength) - px(f)), height: row - 2),
           selection.withAlphaComponent(0.6), 3)
+      }
+      if let g = ghost, lane.id == g.track {
+        box(
+          NSRect(x: px(g.start), y: y, width: max(4, px(g.start + g.len) - px(g.start)), height: row - 2),
+          (g.problem == nil ? selection : accent).withAlphaComponent(0.6), 3)
       }
       NSGraphicsContext.restoreGraphicsState()
     }
@@ -340,16 +360,66 @@ final class Timeline: Surface {
     let i = Int((p.y - ruler) / row)
     return lanes.indices.contains(i) ? lanes[i] : nil
   }
+  /// The clip under the pointer, and whether it is held by an edge or the middle.
+  private func grab(_ p: CGPoint) -> (Int, Part)? {
+    guard let c = lane(p)?.clips.first(where: { px($0.start) <= p.x && p.x < px($0.end) }) else { return nil }
+    let a = px(c.start), b = px(c.end)
+    // A narrow clip can still be moved: its edges never take more than half of it.
+    let edge = min(7, (b - a) / 4)
+    return (c.id, p.x - a < edge ? .start : b - p.x < edge ? .end : .middle)
+  }
+  func cancelDrag() {
+    held = nil
+    dragging = false
+    ghost = nil
+    needsDisplay = true
+  }
+  override func mouseMoved(with e: NSEvent) {
+    if let (_, part) = grab(point(e)), part != .middle {
+      NSCursor.resizeLeftRight.set()
+    } else {
+      NSCursor.arrow.set()
+    }
+  }
+  override func mouseExited(with e: NSEvent) { NSCursor.arrow.set() }
   override func mouseDown(with e: NSEvent) {
+    cancelDrag()
     let p = point(e)
     guard p.x >= inset else { return }
-    let f = frameAt(p.x)
-    selected = lane(p)?.clips.first { $0.start <= f && f < $0.end }?.id ?? -1
+    let hit = grab(p)
+    selected = hit?.0 ?? -1
     needsDisplay = true
-    seek(f)
+    // Pressing a clip leaves the playhead where it is, so the clip can be dragged onto it.
+    if let (clip, part) = hit { held = (clip, part, p) } else { seek(frameAt(p.x)) }
   }
-  override func mouseDragged(with e: NSEvent) { seek(frameAt(point(e).x)) }
-  override func mouseUp(with e: NSEvent) { if point(e).x >= inset { seek(frameAt(point(e).x)) } }
+  override func mouseDragged(with e: NSEvent) {
+    let p = point(e)
+    guard let held else {
+      // A scrub that began on empty timeline. After Escape there is nothing selected to scrub from.
+      if selected < 0 { seek(frameAt(p.x)) }
+      return
+    }
+    if !dragging && hypot(p.x - held.from.x, p.y - held.from.y) < 4 { return }
+    dragging = true
+    let per = CGFloat(visible) / (bounds.width - inset)
+    ghost = edit?.drag(
+      clip: held.clip, part: held.part, by: Int(((p.x - held.from.x) * per).rounded()), onto: lane(p)?.id,
+      playhead: playhead, reach: Int((7 * per).rounded()))
+    needsDisplay = true
+  }
+  override func mouseUp(with e: NSEvent) {
+    let p = point(e)
+    if let held {
+      if dragging {
+        if let g = ghost { change(g.action, held.clip, g.problem) }
+      } else if p.x >= inset {
+        seek(frameAt(p.x))
+      }
+    } else if selected < 0 && p.x >= inset {
+      seek(frameAt(p.x))
+    }
+    cancelDrag()
+  }
   override func scrollWheel(with e: NSEvent) {
     let delta =
       abs(e.scrollingDeltaX) > abs(e.scrollingDeltaY) ? e.scrollingDeltaX : e.scrollingDeltaY
