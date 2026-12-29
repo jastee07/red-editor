@@ -87,6 +87,9 @@ pub enum Msg {
     Spare
     Toggle { track: u64 }
     Settle { note: u64 }
+    Chats
+    ChatTitle { text: str }
+    ManageChat { action: ChatAction }
     Older { by: i64 }
     Dismiss
     Unselect
@@ -155,6 +158,8 @@ pub struct Model {
     attached_words: Option<AttachedWords> = .None
     /// How many of the newest notes are skipped, to read older ones.
     back: i64 = 0
+    show_chats: bool = false
+    chat_title: str = ""
     notice: str = ""
     /// What the agent is doing, or "" when it is not working.
     busy: str = ""
@@ -358,7 +363,7 @@ priv fn Model.note(mut s: Model, text: str, pinned: bool) -> u64 needs { std.sys
         if pinned && s.strokes.is_empty() { n.at = .Some(p.span.from) }
     }
     try {
-        let id = say(s.root, s.project.edit, move n)?
+        let id = say(s.root, s.project.edit, move n, s.talk.chat)?
         s.draft = ""
         s.strokes = []
         s.pen = false
@@ -470,6 +475,33 @@ pub fn update(mut s: Model, move m: Msg, mut c: ui.Cmds<Msg>) needs { std.sys.Fs
         .Create => { if s.start is .Some(page) { s.wants.push(.Create { name: page.name.clone() }) } }
         .Browse => s.wants.push(.Browse)
         .Voice { what } => voice_update(mut s, what)
+        .Chats => {
+            if !s.busy.is_empty() { s.notice = "Wait for the editor or press Stop before changing sessions."; return }
+            s.show_chats = !s.show_chats
+            s.chat_title = ""
+            s.notice = ""
+        }
+        .ChatTitle { text } => s.chat_title = move text
+        .ManageChat { action } => {
+            if !s.busy.is_empty() { return }
+            let expected = s.talk.chat
+            let title = s.chat_title.clone()
+            let stay = action is .Archive { .. }
+            if (action is .New || action is .Open { .. }) && (!s.draft.is_empty() || !s.strokes.is_empty() || s.attached_words is .Some(_)) {
+                s.notice = "Go back and send or clear your draft before switching."
+                return
+            }
+            try {
+                s.talk = change_talk(s.root, { mut t =>
+                    if t.chat != expected { return .Err(Refused { why: "The session changed. Try again." }) }
+                    try t.manage(action, title)
+                })?
+                s.show_chats = stay
+                s.chat_title = ""
+                s.notice = ""
+                s.back = 0
+            } catch { Refused { why } => { s.reload_talk(); s.notice = why.clone() } }
+        }
         .Draft { text } => s.draft = move text
         .Send => {
             if !s.busy.is_empty() { return }
@@ -973,5 +1005,28 @@ test "play cancels a pending fast start and recording locks the edit" {
         assert s.booth.live() && s.wants.is_empty() && s.at == 25
         update(mut s, .Play, mut cmds)
         assert s.booth.halt && !s.starting
+    }
+}
+
+test "Talk switches sessions locally and protects a draft or running request" {
+    provide { std.sys.MemFs } {
+        try {
+            open_project("/v", .Youtube)?
+            let s = Model.open("/v", load("/v")?, Talk {}, "/templates")
+            let cmds = ui.Cmds.new<Msg>()
+            update(mut s, .Chats, mut cmds)
+            update(mut s, .ChatTitle { text: "Hooks" }, mut cmds)
+            update(mut s, .ManageChat { action: .New }, mut cmds)
+            assert !s.show_chats && s.talk.chat_name == "Hooks" && s.wants.is_empty()
+            update(mut s, .Draft { text: "Unsent" }, mut cmds)
+            update(mut s, .Chats, mut cmds)
+            update(mut s, .ManageChat { action: .Open { id: 1 } }, mut cmds)
+            assert s.show_chats && s.talk.chat == 2 && s.draft == "Unsent"
+            update(mut s, .Chats, mut cmds)
+            update(mut s, .Send, mut cmds)
+            update(mut s, .Chats, mut cmds)
+            assert !s.show_chats && !s.busy.is_empty() && s.talk.notes.len() == 1
+            assert load_talk("/v")?.chat == 2
+        } catch { Refused { why } => { assert why == "" } }
     }
 }

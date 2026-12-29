@@ -128,7 +128,13 @@ Pick **Claude**, **Codex**, **Gemini** or **Local** on the start screen or under
 | Gemini | `brew install gemini-cli` | run `gemini` once |
 | Local | `brew install ollama codex` | `ollama pull` a model that can use tools |
 
-The editor can change your video only through Red's tools. Claude has no other tools. Codex and Gemini run with their shell turned off and file changes refused. A local model needs a large context window (set `OLLAMA_CONTEXT_LENGTH=32000` before starting Ollama), must see images to check its own work, and is slow on an Intel Mac. Switching the AI starts a new conversation.
+The editor can change your video only through Red's tools. Claude has no other tools. Codex and Gemini run with their shell turned off and file changes refused. A local model needs a large context window (set `OLLAMA_CONTEXT_LENGTH=32000` before starting Ollama), must see images to check its own work, and is slow on an Intel Mac. Switching the AI starts a fresh provider conversation. Messages remain visible in Red.
+
+### Editing sessions
+
+In the full editor, open **Talk** and click **Sessions · Main**. Type a name such as “Opening ideas” and choose **New session**. Click a saved session to return to it. Use **Rename current** to change its name. Switch away before archiving a session. **Restore** makes it available again.
+
+Each session has its own messages and remembers the last provider conversation. The timeline, pinned comments, drawings and comment replies are shared. Switching sessions does not undo edits or create another cut. Finish or stop the current request and send or clear any draft before switching. The active session is shared across windows for the project. Creating or renaming sessions upgrades `.red/talk.json` to format 12. Older builds cannot open that chat history. The timeline format stays unchanged.
 
 ## Motion graphics
 

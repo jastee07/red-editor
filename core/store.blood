@@ -25,6 +25,8 @@ namespace red
 /// be told to keep away. Then teach [[red.Edit.upgrade]] to bring older files up to date.
 /// Files from before there was a number have none, which reads as 0.
 const SCHEMA: u64 = 11
+/// Protect inactive chats from older writers without upgrading the timeline.
+const CHAT_SCHEMA: u64 = 12
 
 /// Brings an edit written at `schema` up to [[red.SCHEMA]], in memory only: a file is rewritten when
 /// the person next changes something. The project and each undo step are upgraded on their own,
@@ -128,17 +130,17 @@ priv fn read_bytes(path: str) -> Vec<u8> needs { std.sys.Fs } fails { Refused } 
     try { std.sys.Fs.read(path)? } catch { e => fail trouble("Could not read", e) }
 }
 
-priv fn decoded<T: std.Json>(path: str, bytes: [u8]) -> T fails { Refused } {
-    refuse_newer(path, bytes)?
+priv fn decoded<T: std.Json>(path: str, bytes: [u8], supported: u64 = SCHEMA) -> T fails { Refused } {
+    refuse_newer(path, bytes, supported)?
     try { std.json.decode_bytes<T>(bytes)? } catch {
         std.json.Bad { .. } => fail Refused { why: "${path} is damaged and could not be read." }
     }
 }
 
 /// Reading a newer file would lose the parts this Red does not know, without a word.
-priv fn refuse_newer(path: str, bytes: [u8]) fails { Refused } {
+priv fn refuse_newer(path: str, bytes: [u8], supported: u64 = SCHEMA) fails { Refused } {
     let schema = try { std.json.Cursor.new(bytes).field("schema")?.as_u64()? } catch { _ => 0 }
-    if schema > SCHEMA {
+    if schema > supported {
         fail Refused { why: "${path} was saved by a newer Red. Update Red to open it. Nothing was changed." }
     }
 }
@@ -476,6 +478,10 @@ pub struct Spot { pub x: i64, pub y: i64 }
 
 @derive(Eq, Show, std.Json)
 pub struct Talk {
+    pub chat: u64 = 1
+    pub chat_name: str = "Main"
+    pub next_chat: u64 = 2
+    pub saved: Vec<Conversation> = []
     pub schema: u64 = 0
     pub revision: u64 = 0
     pub notes: Vec<Note> = []
@@ -484,6 +490,74 @@ pub struct Talk {
     pub session: str = ""
     /// Whose conversation `session` is. Empty means Claude's, as before there was a choice.
     pub provider: str = ""
+}
+
+/// Only plain chat moves between conversations. Timed comments, drawings and
+/// their replies stay on the project, with stable note IDs across all chats.
+@derive(Eq, Show, std.Json)
+pub struct Conversation {
+    pub id: u64
+    pub name: str
+    pub notes: Vec<Note> = []
+    pub provider: str = ""
+    pub session: str = ""
+    pub archived: bool = false
+}
+
+pub enum ChatAction {
+    New, Rename, Open { id: u64 }, Archive { id: u64, archived: bool }
+}
+
+pub fn Talk.manage(mut t: Talk, action: ChatAction, title: str) fails { Refused } {
+    let name = title.trim()
+    let next = Conversation { id: t.next_chat, name: name.clone() }
+    match action {
+        .Archive { id, archived } => {
+            let .Some(i) = t.saved.find_index({ a => a.id == id }) else { fail Refused { why: "Open another session before archiving this one." } }
+            t.saved[i].archived = archived
+            return
+        }
+        .Open { id } => {
+            let .Some(i) = t.saved.find_index({ a => a.id == id && !a.archived }) else { fail Refused { why: "That session is unavailable." } }
+            next = t.saved.try_remove(i) ?? next.clone()
+        }
+        .New | .Rename => {
+            if name.is_empty() || name.len > 48 || name.contains("\n") {
+                fail Refused { why: "Use a short session name on one line (up to 48 bytes)." }
+            }
+            if name == t.chat_name || t.saved.find_index({ a => a.name == name }) is .Some(_) {
+                fail Refused { why: "That name is already in use." }
+            }
+            if action is .Rename { t.chat_name = name.clone(); return }
+            t.next_chat += 1
+        }
+    }
+    let old = Conversation { id: t.chat, name: t.chat_name.clone(), session: t.session.clone(), provider: t.provider.clone() }
+    for n in t.notes {
+        if n.at is .Some(_) || n.about != 0 { next.notes.push(n.clone()) }
+        else { old.notes.push(n.clone()) }
+    }
+    t.saved.push(move old)
+    next.notes.sort_by({ a, b => a.id.cmp(b.id) })
+    t.notes = next.notes.clone()
+    t.chat = next.id
+    t.chat_name = next.name.clone()
+    t.provider = next.provider.clone()
+    t.session = next.session.clone()
+}
+
+/// Another window may have changed sessions while the provider was working.
+pub fn Talk.receive(mut t: Talk, chat: u64, owner: str, session: str, text: str) fails { Refused } {
+    let n = Note { id: t.next_id, who: .Editor, text: text.clone() }
+    if t.chat == chat {
+        t.notes.push(move n)
+        if !session.is_empty() { t.session = session.clone(); t.provider = owner.clone() }
+    } else {
+        let .Some(i) = t.saved.find_index({ a => a.id == chat }) else { fail Refused { why: "The original session is missing." } }
+        t.saved[i].notes.push(move n)
+        if !session.is_empty() { t.saved[i].session = session.clone(); t.saved[i].provider = owner.clone() }
+    }
+    t.next_id += 1
 }
 
 /// The conversation to continue with `provider`, or "" to start one.
@@ -496,7 +570,7 @@ priv fn talk_file(root: str) -> str { std.path.join(red_dir(root), "talk.json") 
 
 pub fn load_talk(root: str) -> Talk needs { std.sys.Fs } fails { Refused } {
     if !there(talk_file(root)) { return Talk {} }
-    read_file<Talk>(talk_file(root))?
+    decoded<Talk>(talk_file(root), read_bytes(talk_file(root))?, CHAT_SCHEMA)?
 }
 
 pub fn change_talk(root: str, f: |mut Talk| -> Result<(), Refused>) -> Talk needs { std.sys.Fs } fails { Refused } {
@@ -504,7 +578,7 @@ pub fn change_talk(root: str, f: |mut Talk| -> Result<(), Refused>) -> Talk need
     defer std.sys.Fs.close_quiet(move turn)
     let t = load_talk(root)?
     f(mut t)?
-    t.schema = SCHEMA
+    t.schema = if t.saved.is_empty() && t.chat_name == "Main" { SCHEMA } else { CHAT_SCHEMA }
     t.revision += 1
     write_file(talk_file(root), std.json.encode<Talk>(t))?
     t
@@ -522,12 +596,15 @@ pub fn Talk.answer(mut t: Talk, id: u64, text: str, done: bool) fails { Refused 
 }
 
 /// Adds `n` and returns its id. Ties it to the picture showing at that moment.
-pub fn say(root: str, e: Edit, move n: Note) -> u64 needs { std.sys.Fs } fails { Refused } {
+pub fn say(root: str, e: Edit, move n: Note, expected_chat: u64 = 0) -> u64 needs { std.sys.Fs } fails { Refused } {
     if n.at is .Some(at) {
         if picture_at(e, at) is .Some((media, src)) { n.media = media; n.src = src }
     }
     let id: u64 = 0
     let _ = change_talk(root, { mut t =>
+        if expected_chat != 0 && t.chat != expected_chat {
+            return .Err(Refused { why: "The active session changed. Check the session before sending." })
+        }
         id = t.next_id
         t.next_id += 1
         let own = n.clone()

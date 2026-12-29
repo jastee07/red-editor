@@ -16,6 +16,7 @@ struct Crew {
     /// Whose output is being heard, and whether it continues a conversation.
     provider: Provider = .Claude
     resumed: bool = false
+    chat: u64 = 1
     /// The words and the conversation it has named so far.
     words: str = ""
     session: str = ""
@@ -384,6 +385,7 @@ fn grant(mut s: Model, mut c: Crew, move w: Want) needs { std.sys.Env, std.sys.F
         .Browse => browse(mut s, mut c)?
         .Agent { text, drawing, over } => {
             let said = agent_message(s.project.edit, text, s.at, s.selected, drawing, over)
+            c.chat = s.talk.chat
             c.asked = said.clone()
             let session = s.talk.session_for(s.settings.provider)
             start_agent(mut s, mut c, said, session)?
@@ -391,7 +393,7 @@ fn grant(mut s: Model, mut c: Crew, move w: Want) needs { std.sys.Env, std.sys.F
         .StopAgent => {
             c.agent.stop()
             s.busy = ""
-            reply(mut s, "Stopped. What I had already changed is still there; Undo takes it back.", "")?
+            reply(mut s, c.chat, "Stopped. What I had already changed is still there; Undo takes it back.", "")?
         }
         .Export => {
             let cmd = std.sys.command(c.me)
@@ -551,27 +553,28 @@ fn start_agent(mut s: Model, mut c: Crew, said: str, session: str) needs { std.s
     } catch {
         Refused { why } => {
             s.busy = ""
-            reply(mut s, "I could not start. ${why}", "")?
+            reply(mut s, c.chat, "I could not start. ${why}", "")?
         }
     }
 }
 
 /// Puts the agent's words in the talk. An empty `session` keeps the one there is.
-fn reply(mut s: Model, text: str, session: str) needs { std.sys.Fs } fails { Refused } {
+fn reply(mut s: Model, chat: u64, text: str, session: str) needs { std.sys.Fs } fails { Refused } {
     let owner = s.settings.provider.key()
     s.talk = change_talk(s.root, { mut t =>
-        let id = t.next_id
-        t.next_id += 1
-        t.notes.push(Note { id, who: .Editor, text: text.clone() })
-        if !session.is_empty() { t.session = session.clone(); t.provider = owner.clone() }
-        .Ok(())
+        try t.receive(chat, owner, session, text)
     })?
 }
 
 /// Sends the message again in a new conversation.
 fn start_afresh(mut s: Model, mut c: Crew) needs { std.sys.Process, std.sys.Fs, std.sys.Env } fails { Refused } {
     let again = c.asked.clone()
-    s.talk = change_talk(s.root, { mut t => { t.session = ""; .Ok(()) } })?
+    let expected = c.chat
+    s.talk = change_talk(s.root, { mut t =>
+        if t.chat != expected { return .Err(Refused { why: "The session changed. Retry in the original session." }) }
+        t.session = ""
+        .Ok(())
+    })?
     start_agent(mut s, mut c, again, "")?
 }
 
@@ -597,7 +600,7 @@ fn hear_agent(mut s: Model, mut c: Crew) -> bool needs { std.sys.Fs, std.sys.Pro
                 let kept = if session.is_empty() { c.session.clone() } else { session.clone() }
                 let words = if failed { "Something went wrong: ${said}" } else if said.is_empty() { "Done." } else { said.clone() }
                 if failed && sign_in_trouble(c.provider, said) is .Some(how) { words = how }
-                reply(mut s, words, if failed { "" } else { kept })?
+                reply(mut s, c.chat, words, if failed { "" } else { kept })?
                 return true
             }
         }
@@ -609,7 +612,7 @@ fn hear_agent(mut s: Model, mut c: Crew) -> bool needs { std.sys.Fs, std.sys.Pro
         let why = if sign_in_trouble(c.provider, c.grumble) is .Some(how) { how }
             else if c.grumble.is_empty() { "I stopped before I was done. Send your message again." }
             else { "I stopped before I was done: ${c.grumble}" }
-        reply(mut s, why, "")?
+        reply(mut s, c.chat, why, "")?
         changed = true
     }
     changed
