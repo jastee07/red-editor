@@ -320,6 +320,7 @@ fn tend(mut s: Model, mut c: Crew, mut trace: PlaybackTrace, now: u64) -> Found
     }
     if s.playing {
         let awaiting_first = trace.active && c.player.began() == 0
+        let recovering = trace.active && c.player.recovery_target() is .Some(_)
         match c.player.advance(s.root, s.shown, now, trace.active)? {
             .None => {
                 trace.stop(s, "play_ended")
@@ -331,12 +332,18 @@ fn tend(mut s: Model, mut c: Crew, mut trace: PlaybackTrace, now: u64) -> Found
                 if at != s.at { s.at = at; found.changed = true }
                 if move new is .Some(p) {
                     if trace.active {
+                        if recovering && c.player.recovery_target() is .None {
+                            trace.record(s, "decoder_recovered", p.frame, at, p.ready_ns)
+                        }
                         trace.record(s, "picture_decoded", p.frame, at, p.ready_ns)
                         if awaiting_first && c.player.has_audio_process() {
                             trace.event(s, "audio_process_observed", p.frame, at)
                         }
                     }
                     found.pictures.push((s.picture, 0, move p))
+                }
+                if trace.active && !recovering && c.player.recovery_target() is .Some(frame) {
+                    trace.event(s, "decoder_recovery_started", frame, at)
                 }
             }
         }

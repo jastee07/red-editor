@@ -8,6 +8,8 @@ const RUN: i64 = 300
 /// Keep the first two graphs small in the Linux short-start experiment.
 const START_RUN: i64 = 90
 const NEXT_RUN: i64 = 120
+/// Give a replacement decoder time to open a dense job before reporting a stall.
+const RECOVERY_TIMEOUT_NS: u64 = 8_000_000_000
 
 const STILL: i64 = 1280
 const MOVING: i64 = 640
@@ -35,6 +37,7 @@ pub struct Player {
     priv film_end: i64
     priv next_end: i64
     priv startup_end: Option<i64> = .None
+    priv recovery_started: Option<u64> = .None
     pub rate: u64 = 1
     /// Whether playing uses the Mac's video chip. Turned off for good the first time it fails.
     priv chip: bool
@@ -201,6 +204,11 @@ pub fn Player.has_audio_process(p: Player) -> bool { p.sound.busy() }
 
 pub fn Player.has_mix(p: Player) -> bool { !p.mix.is_empty() }
 
+/// The frame a replacement decoder is trying to reach.
+pub fn Player.recovery_target(p: Player) -> Option<i64> {
+    if p.recovery_started is .Some(_) { .Some(p.coming) } else { .None }
+}
+
 /// The mix made last may be gone from the cache, so the next play asks for it again.
 pub fn Player.forget_mix(mut p: Player) { p.mixed_for = -1 }
 
@@ -215,6 +223,7 @@ pub fn Player.pause(mut p: Player) needs { std.sys.Process } {
     p.film_end = 0
     p.next_end = 0
     p.startup_end = .None
+    p.recovery_started = .None
     p.started = 0
     p.guide = .None
     p.still_for = (-1, -1)
@@ -227,6 +236,7 @@ pub fn Player.advance(mut p: Player, root: str, e: Edit, now: u64, stamp: bool =
     let (w, h) = p.size
     let need = (w * h * 4).to_u64()
     let was_playing = p.started != 0
+    let was_recovering = p.recovery_started is .Some(_)
     let due = if p.started == 0 { p.from } else { p.from + ((now - p.started) * FPS.to_u64() * p.rate / 1_000_000_000).to_i64() }
     if due >= e.length() { return .None }
     let out: Option<Picture> = .None
@@ -246,7 +256,7 @@ pub fn Player.advance(mut p: Player, root: str, e: Edit, now: u64, stamp: bool =
         if p.film_bytes.len() < need {
             // A program that stopped early leaves a gap; the clock carries on past it.
             if heard is .Finished { .. } {
-                if p.started == 0 && p.chip {
+                if (p.started == 0 || p.recovery_started is .Some(_)) && p.chip {
                     // The chip could not read this footage: try again without it.
                     p.chip = false
                     p.film_bytes.clear()
@@ -256,6 +266,10 @@ pub fn Player.advance(mut p: Player, root: str, e: Edit, now: u64, stamp: bool =
                 if p.started == 0 {
                     p.pause()
                     fail Refused { why: "Playback could not decode its first frame. Check that the source files are available in Footage and that FFmpeg is installed." }
+                }
+                if p.recovery_started is .Some(_) {
+                    p.pause()
+                    fail Refused { why: "Playback could not resume decoding. Check that the source files are available in Footage." }
                 }
                 // A later stretch may hold footage the chip cannot read.
                 p.chip = false
@@ -267,6 +281,7 @@ pub fn Player.advance(mut p: Player, root: str, e: Edit, now: u64, stamp: bool =
         p.film_bytes.push_bytes(all.view_of()[need..])
         out = .Some(Picture { rgba: move all, w, h, frame: p.coming, ready_ns: if stamp { std.sys.Clock.now() } else { 0 } })
         p.coming = std.num.min<i64>(p.coming + p.rate.to_i64(), p.film_end)
+        p.recovery_started = .None
         if p.started == 0 {
             // The clock and the sound start with the first picture.
             p.started = now
@@ -274,15 +289,13 @@ pub fn Player.advance(mut p: Player, root: str, e: Edit, now: u64, stamp: bool =
             break
         }
     }
-    let bootstrap = p.startup_end == .Some(p.film_end)
-    // Give the opening decoder the machine to itself through first picture submission.
-    let prefetch = if bootstrap { was_playing } else { p.film_end - p.coming < RUN / 3 }
-    if p.next_end == 0 && p.film_end < e.length() && prefetch {
-        p.next_end = e.picture_end(p.film_end, p.film_end + (if bootstrap { NEXT_RUN } else { RUN }))
-        p.next.start(preview_command(root, e, p.film_end, p.next_end, w, h, p.rate.to_i64(), p.chip)?, "", false)?
+    if p.recovery_started is .Some(since) && now - since >= RECOVERY_TIMEOUT_NS {
+        p.pause()
+        fail Refused { why: "Playback timed out waiting for the replacement decoder." }
     }
     // Too far behind to catch up: start again a little ahead of the clock.
-    if p.started != 0 && due - p.coming > FPS * 2 && due + FPS < e.length() {
+    // Let a replacement deliver its first picture before considering another jump.
+    if was_playing && !was_recovering && due - p.coming > FPS * 2 && due + FPS < e.length() {
         p.next.stop()
         p.next_end = 0
         p.startup_end = .None
@@ -291,6 +304,15 @@ pub fn Player.advance(mut p: Player, root: str, e: Edit, now: u64, stamp: bool =
         p.coming = due + FPS / 2
         p.film_end = e.picture_end(p.coming, p.coming + RUN)
         p.film.start(preview_command(root, e, p.coming, p.film_end, w, h, p.rate.to_i64(), p.chip)?, "", false)?
+        // A guide means the player is accompanying a live recording.
+        if p.guide is .None { p.recovery_started = .Some(now) }
+    }
+    let bootstrap = p.startup_end == .Some(p.film_end)
+    // Let the opening or replacement decoder produce a picture before starting another job.
+    let prefetch = if bootstrap { was_playing } else { p.film_end - p.coming < RUN / 3 }
+    if p.recovery_started is .None && p.next_end == 0 && p.film_end < e.length() && prefetch {
+        p.next_end = e.picture_end(p.film_end, p.film_end + (if bootstrap { NEXT_RUN } else { RUN }))
+        p.next.start(preview_command(root, e, p.film_end, p.next_end, w, h, p.rate.to_i64(), p.chip)?, "", false)?
     }
     .Some((due, move out))
 }
