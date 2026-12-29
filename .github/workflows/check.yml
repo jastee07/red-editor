@@ -27,9 +27,9 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -y -q clang-19 ffmpeg unzip xvfb xdotool imagemagick mesa-vulkan-drivers libvulkan-dev \
             libx11-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libfontconfig-dev libfreetype-dev libharfbuzz-dev
-          curl -fsSLO https://github.com/anomalyco/blood/raw/v0.0.22/tools/install/install.sh
+          curl -fsSLO https://github.com/anomalyco/blood/raw/v0.0.26/tools/install/install.sh
           sudo ln -sf "$(command -v clang-19)" /usr/local/bin/clang
-          sh install.sh --version 0.0.22
+          sh install.sh --version 0.0.26
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
           url=$(curl -fsSL -H "Authorization: Bearer ${{ github.token }}" https://api.github.com/repos/gfx-rs/wgpu-native/releases/latest \
             | grep -o 'https://[^"]*wgpu-linux-x86_64-release.zip' | head -1)
@@ -79,8 +79,8 @@ jobs:
       - name: Build the Intel app
         run: |
           set -eu
-          curl -fsSLO https://github.com/anomalyco/blood/raw/v0.0.22/tools/install/install.sh
-          sh install.sh --version 0.0.22
+          curl -fsSLO https://github.com/anomalyco/blood/raw/v0.0.26/tools/install/install.sh
+          sh install.sh --version 0.0.26
           export PATH="$HOME/.blood/bin:$PATH"
           blood pkg fetch
           blood build red.main --release --target x86_64-apple-macosx15.0 --lto full -o red

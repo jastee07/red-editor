@@ -49,7 +49,7 @@ You need Clang 16 or newer, ffmpeg, Claude Code, a Vulkan driver, and [wgpu-nati
 
 ### Codex Cloud on Debian 13 x86_64
 
-From a Red checkout, run the setup once per fresh workspace. It installs Blood 0.0.22, downloads the native and virtual X11 test dependencies into `build/cloud` and verifies the Blood package lock. It uses the FFmpeg and Python already available on the Cloud image.
+From a Red checkout, run the setup once per fresh workspace. It installs Blood 0.0.26, downloads the native and virtual X11 test dependencies into `build/cloud` and verifies the Blood package lock. It uses the FFmpeg and Python already available on the Cloud image.
 
 ```sh
 tools/setup-cloud.sh

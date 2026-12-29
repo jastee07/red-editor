@@ -15,7 +15,7 @@ prefix="$repo/build/cloud"
 mkdir -p "$prefix"
 exec 9>"$prefix/setup.lock"
 flock 9
-blood_version=0.0.22
+blood_version=0.0.26
 if [ ! -x "$HOME/.blood/toolchains/v$blood_version/blood" ]; then
     curl -fsSL "https://raw.githubusercontent.com/anomalyco/blood/v$blood_version/tools/install/install.sh" \
         -o "$prefix/install-blood.sh"
