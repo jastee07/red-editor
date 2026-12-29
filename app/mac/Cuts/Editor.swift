@@ -49,6 +49,7 @@ final class Editor: Surface {
   private let range = textField("", 12, selection),
     note = textField("Open a Red project or create a new one.")
   private let progress = textField("", 11), warning = textField("", 11, selection)
+  let versionMenu = NSPopUpButton(frame: .zero, pullsDown: true)
   private var top = [Button](), a = [Button](), b = [Button](), tools = [Button]()
   private var sourceMode = "", timelineMode = ""
   private var activeSource = true
@@ -118,6 +119,11 @@ final class Editor: Surface {
       sourceBar, programBar, dragHandle, scroll, timeline, range, note, progress, warning,
     ]
     for view in views { addSubview(view) }
+    versionMenu.font = .systemFont(ofSize: 12, weight: .medium)
+    versionMenu.autoenablesItems = false
+    (versionMenu.cell as? NSPopUpButtonCell)?.lineBreakMode = .byTruncatingTail
+    addSubview(versionMenu)
+    listVersions()
     for button in top + a + b + tools { addSubview(button) }
     source.clicked = { [weak self] in self?.focus(true) }
     program.clicked = { [weak self] in self?.focus(false) }
@@ -180,13 +186,16 @@ final class Editor: Surface {
     let y = x + col + 14
     let bottom = h - max(215, CGFloat(timeline.lanes.count) * timeline.row + 62)
     let viewer = max(130, bottom - 199)
-    place(title, 15, 13, w - 790, 24)
+    let titleWidth = min(w - 790, title.intrinsicContentSize.width + 4)
+    place(title, 15, 13, titleWidth, 24)
+    place(versionMenu, 25 + titleWidth, 9, 200, 28)
     var offset: CGFloat = w - 12
     for (button, width) in zip(top.reversed(), [85, 100, 83, 66, 75] as [CGFloat]) {
       offset -= width
       place(button, offset, 7, width - 4, 32)
     }
-    place(progress, max(150, offset - 345), 15, 330, 18)
+    let progressX = max(versionMenu.frame.maxX + 8, offset - 345)
+    place(progress, progressX, 15, min(330, offset - progressX - 6), 18)
     place(footage, 13, 54, sidebar - 24, 20)
     place(scroll, 0, 78, sidebar, bottom - 83)
     browser.frame = NSRect(
@@ -282,6 +291,7 @@ final class Editor: Surface {
     timeline.edit = p.edit
     handles.edit = p.edit
     timeline.selected = -1
+    listVersions()
     let media = p.edit.media.filter { $0.kind == "video" || $0.kind == "audio" }
     browser.media = media
     for m in media where m.eligible {
@@ -455,6 +465,61 @@ final class Editor: Surface {
     top[0].isEnabled = !busy
     top[1].isEnabled = !busy
     top[3].isEnabled = !busy
+    versionMenu.isEnabled = !busy && project != nil
+  }
+  // The menu's title says which version is open. The tick marks it in the list.
+  private func listVersions() {
+    versionMenu.removeAllItems()
+    guard let project, let root, let menu = versionMenu.menu else {
+      versionMenu.addItem(withTitle: "Version")
+      versionMenu.isEnabled = false
+      return
+    }
+    versionMenu.addItem(withTitle: "Version: \(project.current.name)")
+    for version in project.versions(root) {
+      let item = NSMenuItem(title: version.name, action: #selector(chooseVersion), keyEquivalent: "")
+      item.target = self
+      item.tag = version.version
+      item.state = version.version == project.current.version ? .on : .off
+      menu.addItem(item)
+    }
+    menu.addItem(.separator())
+    let new = NSMenuItem(title: "New version…", action: #selector(newVersion), keyEquivalent: "d")
+    new.target = self
+    menu.addItem(new)
+  }
+  @objc private func chooseVersion(_ item: NSMenuItem) { openVersion(item.tag) }
+  @objc private func newVersion() {
+    guard !busy, let project, let root else { return }
+    let names = Set(project.versions(root).map(\.name))
+    var number = names.count + 1
+    while names.contains("Version \(number)") { number += 1 }
+    let alert = NSAlert()
+    alert.messageText = "New version"
+    alert.informativeText =
+      "Red copies “\(project.current.name)” and opens the copy. The original stays as it is."
+    let field = NSTextField(string: "Version \(number)")
+    field.frame = NSRect(x: 0, y: 0, width: 260, height: 24)
+    alert.accessoryView = field
+    alert.addButton(withTitle: "Create")
+    alert.addButton(withTitle: "Cancel")
+    alert.window.initialFirstResponder = field
+    if alert.runModal() == .alertFirstButtonReturn { createVersion(field.stringValue) }
+  }
+  func createVersion(_ name: String) {
+    let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard let old = project?.current.name, !name.isEmpty else { return }
+    work("Making a new version…", success: "Now editing “\(name)”. “\(old)” stays as it was.") { root in
+      try Project.call(root, "versions", ["new": name])
+    }
+  }
+  func openVersion(_ id: Int) {
+    guard let project, let root, id != project.current.version,
+      let next = project.versions(root).first(where: { $0.version == id })
+    else { return }
+    work("Opening “\(next.name)”…", success: "Now editing “\(next.name)”.") { root in
+      try Project.call(root, "versions", ["open": id])
+    }
   }
   private func focus(_ left: Bool) {
     activeSource = left
@@ -493,6 +558,7 @@ final class Editor: Surface {
       case "o": openPanel()
       case "i": importMedia()
       case "b": split()
+      case "d": if !e.isARepeat { newVersion() }
       default: return false
       }
       return true

@@ -2,6 +2,10 @@
 
 The Swift cutting workspace uses AVFoundation for playback and calls the bundled Red engine for project changes, history and final export. Changes are revision checked. The original project still contains source paths and 30 fps edit times. The source viewer keeps its own playhead. A new seek replaces pending work while a single seek is in flight.
 
+## Versions
+
+The menu beside the project name shows which version is open and switches between them. New version (Command-D) copies the open one and opens the copy. Each version has its own undo history, and they all share the footage. These are the same versions as in the full editor. Renaming and deleting are not supported yet. Switching is refused if it would change a range protected in the full editor.
+
 ## Local test build
 
 The tested bundle uses the existing Intel engine from the original Mac app (project schema 9). The checkout also supports packaging a freshly compiled Blood engine. This Mac has no native Blood toolchain. The full editor and the dual-viewer workspace use separate preview implementations. Proxy acceleration applies to Cuts.

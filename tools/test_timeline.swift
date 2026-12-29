@@ -168,12 +168,36 @@ import AppKit
     editor.copyAbove()
     try wait("the cut-out") { names().first == "Cut-out 1" }
 
+    // A new version is a copy. Changing it leaves the first one alone.
+    func open() -> String { editor.versionMenu.itemTitle(at: 0) }
+    func mainLengths() throws -> [Int] { try Project.read(root).edit.main!.clips.map(\.len) }
+    let first = try Project.read(root).current
+    let original = try mainLengths()
+    editor.createVersion("Tighter intro")
+    try wait("the new version") { open() == "Version: Tighter intro" }
+    let copied = try mainLengths()
+    precondition(copied == original, "The new version is not a copy")
+    precondition(
+      editor.versionMenu.itemTitles == ["Version: Tighter intro", first.name, "Tighter intro", "", "New version…"],
+      "Menu is \(editor.versionMenu.itemTitles)")
+    let clip = try Project.read(root).edit.main!.clips[0].id
+    try Project.read(root).change(root, action: ["do": "remove", "clip": clip, "ripple": true])
+    let shorter = try mainLengths()
+    editor.openVersion(first.version)
+    try wait("the first version") { open() == "Version: \(first.name)" }
+    let kept = try mainLengths()
+    precondition(kept == original, "The first version changed")
+    editor.openVersion(first.version + 1)
+    try wait("the second version") { open() == "Version: Tighter intro" }
+    let edited = try mainLengths()
+    precondition(edited == shorter, "The second version lost its edit")
+
     RunLoop.current.run(until: Date(timeIntervalSinceNow: 2))
     editor.layoutSubtreeIfNeeded()
     let picture = editor.bitmapImageRepForCachingDisplay(in: editor.bounds)!
     editor.cacheDisplay(in: editor.bounds, to: picture)
     try picture.representation(using: .png, properties: [:])!.write(
       to: URL(fileURLWithPath: CommandLine.arguments[1]))
-    print("Timeline drag and trim passed")
+    print("Timeline drag, trim and versions passed")
   }
 }
