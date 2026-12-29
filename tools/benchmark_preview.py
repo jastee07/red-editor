@@ -67,10 +67,11 @@ def playback(probe, folder, env, source):
         if player.returncode:
             raise RuntimeError(output)
     stats = {key: int(value) for key, value in (line.split() for line in output.splitlines())}
-    assert 0 < stats["frames"] <= 90 and combined >= peak > 0, stats
-    print(f"Hour-long timeline, final 3 s: first seek {stats['long']/1e6:.2f} ms, "
+    span = stats.get("span", 90)
+    assert 0 < stats["frames"] <= span and combined >= peak > 0, stats
+    print(f"Hour-long timeline, final {span/30:g} s: first seek {stats['long']/1e6:.2f} ms, "
           f"repeat {stats['again']/1e6:.2f} ms, playback startup {stats['startup']/1e6:.2f} ms, "
-          f"{stats['frames']}/90 pictures delivered.")
+          f"{stats['frames']}/{span} pictures delivered.")
     print(f"Sampled peak RSS: player {peak/1024:.1f} MiB, "
           f"player plus helpers {combined/1024:.1f} MiB.")
 

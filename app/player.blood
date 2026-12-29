@@ -5,6 +5,9 @@ namespace red
 
 /// Frames asked for at a time while playing.
 const RUN: i64 = 300
+/// Keep the first two graphs small in the Linux short-start experiment.
+const START_RUN: i64 = 90
+const NEXT_RUN: i64 = 120
 
 const STILL: i64 = 1280
 const MOVING: i64 = 640
@@ -31,6 +34,7 @@ pub struct Player {
     priv coming: i64
     priv film_end: i64
     priv next_end: i64
+    priv startup_end: Option<i64> = .None
     pub rate: u64 = 1
     /// Whether playing uses the Mac's video chip. Turned off for good the first time it fails.
     priv chip: bool
@@ -142,13 +146,40 @@ pub fn Player.mixed(mut p: Player, root: str, version: i64, red: str, cut: Optio
     false
 }
 
+/// Whether a shorter opening run would leave a later video input out of its graph.
+priv fn later_picture_input(e: Edit, start: i64, end: i64) -> bool {
+    for t in e.tracks {
+        if t.hidden || t.kind != .Video { continue }
+        let ci = t.first_after(start)
+        if ci < t.clips.len() && t.clips[ci].start < start { ci += 1 }
+        if ci < t.clips.len() && t.clips[ci].start < end { return true }
+    }
+    false
+}
+
+test "short startup can omit later visible video inputs" {
+    let e = Edit.start(.Youtube)
+    e.tracks[0].clips.push(Clip { id: 5, start: 0, len: 200 })
+    assert !later_picture_input(e, 90, 300)
+    e.tracks[0].clips.push(Clip { id: 6, start: 200, len: 100 })
+    assert later_picture_input(e, 90, 300)
+    assert !later_picture_input(e, 90, 200)
+    e.tracks[0].hidden = true
+    assert !later_picture_input(e, 90, 300)
+}
+
 /// Starts playing at frame `at`.
-pub fn Player.play(mut p: Player, root: str, e: Edit, at: i64) needs { std.sys.Fs, std.sys.Process } fails { Refused } {
+pub fn Player.play(mut p: Player, root: str, e: Edit, at: i64, short_start: bool = false) needs { std.sys.Fs, std.sys.Process } fails { Refused } {
     p.pause()
     p.size = preview_size(e.format, MOVING)
     p.from = at
     p.coming = at
-    p.film_end = e.picture_end(at, at + RUN)
+    let regular_end = e.picture_end(at, at + RUN)
+    let cutoff = at + START_RUN
+    let bootstrap = short_start && p.rate == 1 && std.os.target() is .Linux
+        && later_picture_input(e, cutoff, regular_end)
+    p.film_end = if bootstrap { cutoff } else { regular_end }
+    if bootstrap { p.startup_end = .Some(p.film_end) }
     p.film.start(preview_command(root, e, at, p.film_end, p.size.0, p.size.1, p.rate.to_i64(), p.chip)?, "", false)?
 }
 
@@ -183,6 +214,7 @@ pub fn Player.pause(mut p: Player) needs { std.sys.Process } {
     p.next_bytes.clear()
     p.film_end = 0
     p.next_end = 0
+    p.startup_end = .None
     p.started = 0
     p.guide = .None
     p.still_for = (-1, -1)
@@ -194,6 +226,7 @@ pub fn Player.advance(mut p: Player, root: str, e: Edit, now: u64, stamp: bool =
     needs { std.sys.Clock, std.sys.Fs, std.sys.Process } fails { Refused } {
     let (w, h) = p.size
     let need = (w * h * 4).to_u64()
+    let was_playing = p.started != 0
     let due = if p.started == 0 { p.from } else { p.from + ((now - p.started) * FPS.to_u64() * p.rate / 1_000_000_000).to_i64() }
     if due >= e.length() { return .None }
     let out: Option<Picture> = .None
@@ -207,6 +240,7 @@ pub fn Player.advance(mut p: Player, root: str, e: Edit, now: u64, stamp: bool =
             p.film_bytes = std.mem.replace<std.bytes.Bytes>(mut p.next_bytes, std.bytes.Bytes.new())
             p.film_end = p.next_end
             p.next_end = 0
+            p.startup_end = .None
         }
         let heard = p.film.pour(mut p.film_bytes, need)
         if p.film_bytes.len() < need {
@@ -240,14 +274,18 @@ pub fn Player.advance(mut p: Player, root: str, e: Edit, now: u64, stamp: bool =
             break
         }
     }
-    if p.next_end == 0 && p.film_end < e.length() && p.film_end - p.coming < RUN / 3 {
-        p.next_end = e.picture_end(p.film_end, p.film_end + RUN)
+    let bootstrap = p.startup_end == .Some(p.film_end)
+    // Give the opening decoder the machine to itself through first picture submission.
+    let prefetch = if bootstrap { was_playing } else { p.film_end - p.coming < RUN / 3 }
+    if p.next_end == 0 && p.film_end < e.length() && prefetch {
+        p.next_end = e.picture_end(p.film_end, p.film_end + (if bootstrap { NEXT_RUN } else { RUN }))
         p.next.start(preview_command(root, e, p.film_end, p.next_end, w, h, p.rate.to_i64(), p.chip)?, "", false)?
     }
     // Too far behind to catch up: start again a little ahead of the clock.
     if p.started != 0 && due - p.coming > FPS * 2 && due + FPS < e.length() {
         p.next.stop()
         p.next_end = 0
+        p.startup_end = .None
         p.next_bytes.clear()
         p.film_bytes.clear()
         p.coming = due + FPS / 2
