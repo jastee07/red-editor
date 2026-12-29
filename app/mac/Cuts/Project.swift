@@ -54,6 +54,7 @@ struct Clip: Decodable {
     let brightness: Int, contrast: Int, saturation: Int, scale: Int, fade_in: Int, fade_out: Int
     let speed_keys: [Key]?
     let fit: String?, focus_x: Int?, focus_y: Int?
+    let x: Int?, y: Int?
     struct Key: Decodable {}
     let text: String?, graphic: Graphic?
     struct Graphic: Decodable {

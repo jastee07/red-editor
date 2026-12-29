@@ -40,6 +40,7 @@ struct Mark {
 
 final class Editor: Surface {
   let source = Monitor(), program = Monitor(), browser = Browser(), timeline = Timeline()
+  let handles = Handles()
   let sourceBar = Strip(), programBar = Strip(), dragHandle = Strip()
   private let scroll = NSScrollView()
   private let title = textField("Red   /   Cuts", 15, .white), footage = textField("FOOTAGE", 11)
@@ -110,7 +111,7 @@ final class Editor: Surface {
       Button("+") { [weak self] in self?.zoom(2) },
     ]
     let views: [NSView] = [
-      title, footage, leftTitle, rightTitle, leftTime, rightTime, source, program,
+      title, footage, leftTitle, rightTitle, leftTime, rightTime, source, program, handles,
       sourceBar, programBar, dragHandle, scroll, timeline, range, note, progress, warning,
     ]
     for view in views { addSubview(view) }
@@ -132,6 +133,10 @@ final class Editor: Surface {
         self?.commit(action, keep: clip)
       }
     }
+    handles.wantsLayer = true
+    handles.clicked = program.clicked
+    handles.change = { [weak self] action, clip in self?.commit(action, keep: clip) }
+    timeline.picked = { [weak self] id in self?.handles.selected = id }
     timeline.drop = { [weak self] track, at in self?.placeRange(insert: true, track: track, at: at)
     }
     sync()
@@ -188,6 +193,7 @@ final class Editor: Surface {
         dx += width
       }
     }
+    place(handles, y, 78, col, viewer)
     place(range, x, viewer + 152, col - 97, 20)
     place(dragHandle, x + col - 95, viewer + 148, 95, 23)
     place(warning, y, viewer + 152, col, 20)
@@ -259,6 +265,7 @@ final class Editor: Surface {
     project = p
     token = UUID().uuidString
     timeline.edit = p.edit
+    handles.edit = p.edit
     timeline.selected = -1
     let media = p.edit.media.filter { $0.kind == "video" || $0.kind == "audio" }
     browser.media = media
@@ -392,6 +399,7 @@ final class Editor: Surface {
       marks[browser.selected]?.cursor = source.cursorFrame
     } else {
       timeline.playhead = program.cursorFrame
+      handles.frameIndex = program.cursorFrame
       timeline.follow()
     }
   }

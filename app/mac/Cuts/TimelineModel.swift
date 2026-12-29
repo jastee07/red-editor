@@ -1,4 +1,5 @@
 // What the Cuts timeline shows and what a drag means. Nothing here draws.
+import Foundation
 
 extension Edit {
   /// Rows from the top, stacked as in the picture: the layers that cover others first, then sound.

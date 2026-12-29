@@ -102,6 +102,32 @@ import AppKit
     try wait("the reorder") { clips("Main") == [[0, 60], [60, 150]] }
     check("Text", [[90, 150]])
 
+    // Shrink the second Main clip into a corner from the viewer.
+    let small = line.lanes.first { $0.name == "Main" }!.clips[1].id
+    drag(at(100, "Main"), at(100, "Main"))
+    try wait("the selection") { line.selected == small }
+    editor.program.seek(100)
+    let handles = editor.handles
+    func picture() -> Clip { line.edit!.tracks.flatMap(\.clips).first { $0.id == small }! }
+    func pull(_ from: CGPoint, _ to: CGPoint) {
+      func event(_ type: NSEvent.EventType, _ p: CGPoint) -> NSEvent {
+        NSEvent.mouseEvent(
+          with: type, location: handles.convert(p, to: nil), modifierFlags: [], timestamp: 0,
+          windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+      }
+      handles.mouseDown(with: event(.leftMouseDown, from))
+      handles.mouseDragged(with: event(.leftMouseDragged, to))
+      handles.mouseUp(with: event(.leftMouseUp, to))
+    }
+    let screen = handles.screen
+    let middle = CGPoint(x: screen.midX, y: screen.midY)
+    let corner = handles.corner!
+    pull(corner, CGPoint(x: (corner.x + middle.x) / 2, y: (corner.y + middle.y) / 2))
+    try wait("the resize") { picture().scale < 60 }
+    pull(middle, CGPoint(x: middle.x + screen.width / 4, y: middle.y - screen.height / 4))
+    try wait("the placing") { picture().x == 75 }
+    precondition(picture().y == 25, "y is \(picture().y ?? -1)")
+
     RunLoop.current.run(until: Date(timeIntervalSinceNow: 2))
     editor.layoutSubtreeIfNeeded()
     let picture = editor.bitmapImageRepForCachingDisplay(in: editor.bounds)!
