@@ -41,7 +41,15 @@ pub struct Player {
 }
 
 /// A picture ready to show.
-pub struct Picture { pub rgba: std.bytes.Bytes, pub w: i64, pub h: i64 }
+pub struct Picture {
+    pub rgba: std.bytes.Bytes
+    pub w: i64
+    pub h: i64
+    /// Timeline frame of a moving picture. Stills and posters leave this unset.
+    pub frame: i64 = -1
+    /// Monotonic observation of the complete moving picture on the decoder pipe.
+    pub ready_ns: u64 = 0
+}
 
 pub fn Player.new() -> Player {
     Player {
@@ -157,6 +165,11 @@ pub fn Player.hear_beside(mut p: Player, guide: str) { p.guide = .Some(guide.clo
 /// When the first picture of this play was shown, or 0 before that.
 pub fn Player.began(p: Player) -> u64 { p.started }
 
+/// Whether the player has a process for audio output.
+pub fn Player.has_audio_process(p: Player) -> bool { p.sound.busy() }
+
+pub fn Player.has_mix(p: Player) -> bool { !p.mix.is_empty() }
+
 /// The mix made last may be gone from the cache, so the next play asks for it again.
 pub fn Player.forget_mix(mut p: Player) { p.mixed_for = -1 }
 
@@ -177,8 +190,8 @@ pub fn Player.pause(mut p: Player) needs { std.sys.Process } {
 
 /// The frame that should be on show at `now`, and its picture when a new one is ready. `None` once
 /// the video has ended.
-pub fn Player.advance(mut p: Player, root: str, e: Edit, now: u64) -> Option<(i64, Option<Picture>)>
-    needs { std.sys.Fs, std.sys.Process } fails { Refused } {
+pub fn Player.advance(mut p: Player, root: str, e: Edit, now: u64, stamp: bool = false) -> Option<(i64, Option<Picture>)>
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Process } fails { Refused } {
     let (w, h) = p.size
     let need = (w * h * 4).to_u64()
     let due = if p.started == 0 { p.from } else { p.from + ((now - p.started) * FPS.to_u64() * p.rate / 1_000_000_000).to_i64() }
@@ -218,7 +231,7 @@ pub fn Player.advance(mut p: Player, root: str, e: Edit, now: u64) -> Option<(i6
         }
         let all = std.mem.replace<std.bytes.Bytes>(mut p.film_bytes, std.bytes.Bytes.new())
         p.film_bytes.push_bytes(all.view_of()[need..])
-        out = .Some(Picture { rgba: move all, w, h })
+        out = .Some(Picture { rgba: move all, w, h, frame: p.coming, ready_ns: if stamp { std.sys.Clock.now() } else { 0 } })
         p.coming = std.num.min<i64>(p.coming + p.rate.to_i64(), p.film_end)
         if p.started == 0 {
             // The clock and the sound start with the first picture.

@@ -1,0 +1,60 @@
+/// Opt-in observations from the desktop program monitor.
+namespace red
+
+struct PlaybackTrace {
+    enabled: bool
+    attempt: u64 = 0
+    active: bool = false
+    pending: Option<(i64, i64, u64)> = .None
+}
+
+@derive(std.Json)
+struct PlaybackEvent {
+    event: str
+    time_ns: u64
+    attempt: u64
+    revision: u64
+    variant: u64
+    edit_version: i64
+    frame: i64
+    due_frame: i64
+    rate: u64
+}
+
+fn PlaybackTrace.event(t: PlaybackTrace, s: Model, name: str, frame: i64, due: i64)
+    needs { std.sys.Clock, std.sys.Stdio } {
+    t.record(s, name, frame, due, std.sys.Clock.now())
+}
+
+fn PlaybackTrace.record(t: PlaybackTrace, s: Model, name: str, frame: i64, due: i64, time: u64)
+    needs { std.sys.Stdio } {
+    let event = PlaybackEvent {
+        event: name.clone(), time_ns: time, attempt: t.attempt
+        revision: s.project.revision, variant: s.project.version, edit_version: s.version
+        frame, due_frame: due, rate: s.rate
+    }
+    std.sys.Stdio.eprintln("red.playback ${std.json.encode<PlaybackEvent>(event)}")
+}
+
+fn PlaybackTrace.stop(mut t: PlaybackTrace, s: Model, name: str) needs { std.sys.Clock, std.sys.Stdio } {
+    if !t.active { return }
+    t.event(s, name, s.at, s.at)
+    t.active = false
+    t.pending = .None
+}
+
+fn PlaybackTrace.observe(mut t: PlaybackTrace, s: Model) needs { std.sys.Clock, std.sys.Stdio } {
+    if !t.enabled { return }
+    if s.booth.live() { t.stop(s, "play_replaced"); return }
+    if !s.starting {
+        if !s.playing { t.stop(s, "play_stop_requested") }
+        return
+    }
+    let target: Option<(i64, i64, u64)> = .Some((s.version, s.at, s.rate))
+    if t.pending == target { return }
+    t.stop(s, "play_replaced")
+    t.attempt += 1
+    t.active = true
+    t.pending = target
+    t.event(s, "play_requested", s.at, s.at)
+}

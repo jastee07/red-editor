@@ -71,6 +71,21 @@ All 360 measurements had the expected cache outcome. A three-frame trim of an au
 
 The headless preview probe measured median first seeks of 228 ms with 720p footage and 640 ms with 4K footage. Cached seeks were below 1 ms in both runs. Playback in the final three seconds of the hour-long timeline delivered 90 out of 90 pictures with each source. The CLI stills placed both flashes on their expected frames and draft WAVs placed both clicks within one frame of those positions in all three fixtures. The virtual X11 launch opened the project window. Playback in that window remains unverified.
 
+### Capture a desktop playback trace
+
+Launch a development build with `RED_PLAYBACK_TRACE=1` and open one of the fixture projects. In the Linux Cloud workspace, run:
+
+```sh
+RED_PLAYBACK_TRACE=1 tools/cloud-run.sh ./red build/playback-fixture/external-mic 2>build/playback.stderr
+sed -n 's/^red\.playback //p' build/playback.stderr > build/playback.jsonl
+```
+
+Press Space, wait for playback, then pause. Repeat after a title wording edit and immediately after trimming an audible clip. The trace groups observations by playback attempt and includes the project revision, variant, edit version, playback rate, returned frame and due frame. It reports the Play request when the runner observes it, mix readiness or failure after polling, initial decoder launch, decoded frames chosen for display, audio process observation and window image submission. The trace includes only playback observations. The surrounding stderr stream can also contain ordinary diagnostics.
+
+Measure startup from `play_requested` to the first `picture_submitted`. Compare `mix_ready` and `decoder_started` to the first `picture_decoded` to separate startup stages. Each frame timestamp comes from the complete picture read on the decoder pipe. For the first frame, this precedes audio process launch. Image submission and audio process observation are software milestones. Use external capture for display and speaker timing. Keep tracing disabled for uninstrumented timing runs because synchronous logging adds overhead.
+
+On Linux Cloud, a virtual X11 run with a dummy audio device verified Play, mix readiness, decoder startup, the first decoded frame, audio process launch, submission of the same frame and Pause in order. The HD and 4K headless probes also checked the returned frame numbers and decode timestamps.
+
 ## 03 / One timeline, two consumers
 
 ### Ownership and boundaries
