@@ -65,7 +65,7 @@ final class Library {
                     simplified = true
                     continue
                 }
-                if c.scale != 100 || c.brightness != 100 || c.contrast != 100 || c.saturation != 100
+                if c.brightness != 100 || c.contrast != 100 || c.saturation != 100
                     || c.fade_in != 0 || c.fade_out != 0 || c.fit == "blur"
                 {
                     simplified = true
@@ -117,12 +117,14 @@ final class Library {
         let mix = AVMutableAudioMix()
         mix.inputParameters = audio
         item.audioMix = mix
+        let masked = layers.contains { $0.1.contains { $0.0.mask != nil } }
         // A single uniform track can go straight to the display without a
         // compositor. Mixed dimensions and B-roll require explicit instructions.
-        if let first = layers.first?.1.first?.1, layers.count == 1,
+        if !masked, let first = layers.first?.1.first?.1, layers.count == 1,
             layers[0].1.allSatisfy({
                 $0.1.naturalSize == first.naturalSize && $0.1.preferredTransform == first.preferredTransform
             }),
+            layers[0].1.allSatisfy({ $0.0.scale == 100 && ($0.0.x ?? 50) == 50 && ($0.0.y ?? 50) == 50 }),
             sameShape(first, edit.frame)
         {
             layers[0].0.preferredTransform = first.preferredTransform
@@ -132,7 +134,22 @@ final class Library {
             video.renderSize = frame
             video.frameDuration = time(1)
             let edges = Set([0, edit.length] + layers.flatMap { $0.1.flatMap { [$0.0.start, $0.0.end] } })
-                .sorted()
+                .filter { $0 <= edit.length }.sorted()
+            if masked {
+                video.customVideoCompositorClass = MaskCompositor.self
+                video.instructions = zip(edges, edges.dropFirst()).map { lo, hi in
+                    let showing = layers.compactMap { track, clips -> MaskedStep.Layer? in
+                        guard let (clip, src) = clips.first(where: { $0.0.start <= lo && $0.0.end > lo }) else {
+                            return nil
+                        }
+                        return MaskedStep.Layer(
+                            track: track.trackID, clip: clip, turn: src.preferredTransform, size: src.naturalSize)
+                    }
+                    return MaskedStep(CMTimeRange(start: time(lo), end: time(hi)), showing)
+                }
+                item.videoComposition = video
+                return (item, simplified)
+            }
             video.instructions = zip(edges, edges.dropFirst()).map { lo, hi in
                 let step = AVMutableVideoCompositionInstruction()
                 step.timeRange = CMTimeRange(start: time(lo), end: time(hi))
@@ -142,8 +159,17 @@ final class Library {
                     }
                     let layer = AVMutableVideoCompositionLayerInstruction(assetTrack: track)
                     let rect = CGRect(origin: .zero, size: src.naturalSize).applying(src.preferredTransform)
-                    let fit = place(rect, in: frame, as: clip)
+                    let spot = Placement(rect.size, in: frame, as: clip)
+                    let fit = CGAffineTransform(
+                        a: spot.k, b: 0, c: 0, d: spot.k,
+                        tx: spot.box.minX - spot.cut.x - spot.k * rect.minX,
+                        ty: spot.box.minY - spot.cut.y - spot.k * rect.minY)
                     layer.setTransform(src.preferredTransform.concatenating(fit), at: time(lo))
+                    // The crop is given in the file's own pixels, before it is turned or scaled.
+                    let shown = CGRect(
+                        x: rect.minX + spot.cut.x / spot.k, y: rect.minY + spot.cut.y / spot.k,
+                        width: spot.box.width / spot.k, height: spot.box.height / spot.k)
+                    layer.setCropRectangle(shown.applying(src.preferredTransform.inverted()), at: time(lo))
                     return layer
                 }
                 return step
@@ -158,20 +184,6 @@ final class Library {
 private func sameShape(_ src: AVAssetTrack, _ frame: CGSize) -> Bool {
     let rect = CGRect(origin: .zero, size: src.naturalSize).applying(src.preferredTransform)
     return abs(rect.width / rect.height - frame.width / frame.height) < 0.01
-}
-
-/// Scales a picture evenly into the frame: cropped to fill it, or whole with black around it.
-private func place(_ rect: CGRect, in frame: CGSize, as clip: Clip) -> CGAffineTransform {
-    let cover = (clip.fit ?? "cover") == "cover"
-    let across = frame.width / rect.width
-    let down = frame.height / rect.height
-    let k = cover ? max(across, down) : min(across, down)
-    let fx = cover ? CGFloat(clip.focus_x ?? 50) / 100 : 0.5
-    let fy = cover ? CGFloat(clip.focus_y ?? 50) / 100 : 0.5
-    return CGAffineTransform(
-        a: k, b: 0, c: 0, d: k,
-        tx: (frame.width - k * rect.width) * fx - k * rect.minX,
-        ty: (frame.height - k * rect.height) * fy - k * rect.minY)
 }
 
 final class Monitor: NSView {

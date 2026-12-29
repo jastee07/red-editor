@@ -19,6 +19,11 @@ pub enum Action {
         voice_over: Option<bool> = .None
     },
     RemoveTrack { track: u64 },
+    /// Moves a picture or text layer one place, or several, up (positive) or down among the layers
+    /// that cover each other. The main track stays at the bottom.
+    MoveTrack { track: u64, by: i64 },
+    /// Puts a mask on a picture clip, or takes it off.
+    Mask { clip: u64, mask: Option<Mask> = .None },
     /// Puts a file on the timeline. `from` and `to` pick a part of it, in the file. Without
     /// `start` it goes at the end of the track. `insert` pushes everything after `start` later
     /// instead of refusing when the space is taken.
@@ -169,6 +174,13 @@ priv fn step(mut e: Edit, a: Action) fails { Refused } {
             let ti = track_at(e, track)?
             let _ = e.tracks.try_remove(ti)
         }
+        .MoveTrack { track, by } => move_track(mut e, track, by)?
+        .Mask { clip, mask } => {
+            let (ti, ci) = clip_at(e, clip)?
+            if e.tracks[ti].kind != .Video { fail Refused { why: "Choose a picture clip to mask." } }
+            if mask is .Some(m) { m.check()? }
+            e.tracks[ti].clips[ci].mask = mask.clone()
+        }
         .Place { media, track, start, from, to, insert, style } => place(mut e, media, track, start, from, to, insert, style)?
         .Text { text, start, duration, track, look, style } => {
             let words = text.trim()
@@ -305,6 +317,24 @@ priv fn add_track(mut e: Edit, name: str, kind: TrackKind, music: bool) {
     let _ = try e.tracks.insert(at, move t)
 }
 
+priv fn move_track(mut e: Edit, id: u64, by: i64) fails { Refused } {
+    let ti = track_at(e, id)?
+    if e.tracks[ti].kind == .Audio { fail Refused { why: "Sound tracks have no order to change." } }
+    if is_main(e, ti) { fail Refused { why: "The main track stays at the bottom." } }
+    let layers: Vec<u64> = []
+    for i in 0..e.tracks.len() { if e.tracks[i].kind != .Audio { layers.push(i) } }
+    let here = (layers.find_index({ i => i == ti }) ?? 0).to_i64()
+    let main = e.tracks.find_index({ t => t.kind == .Video }) ?? 0
+    let lowest = (layers.find_index({ i => i == main }) ?? 0).to_i64() + 1
+    // Only text tracks can lie under the main track, so its own place is the floor for the rest.
+    let to = std.num.clamp<i64>(here + by, std.num.min<i64>(lowest, here), layers.len().to_i64() - 1)
+    if to == here { return }
+    let beside = e.tracks[layers[to.to_u64()]].id
+    let t = e.tracks.try_remove(ti) ?? Track { id: 0, name: "", kind: .Video }
+    let at = e.find_track(beside) ?? e.tracks.len()
+    let _ = try e.tracks.insert(if to > here { at + 1 } else { at }, move t)
+}
+
 /// The lowest track of `kind`, made if there is none. Tracks for graphics are left to graphics.
 priv fn first_track(mut e: Edit, kind: TrackKind, name: str) -> u64 {
     if e.tracks.find_index({ t => t.kind == kind && !t.for_graphics() }) is .Some(ti) { return ti }
@@ -429,6 +459,7 @@ priv fn check_clip(e: Edit, c: Clip) fails { Refused } {
         if c.src_in < 0 || c.src_in + c.len > c.whole() || c.speed != 100 { fail Refused { why: "Clip ${c.id} shows a part of its graphic that is not there." } }
     }
     c.check_zoom()?
+    if c.mask is .Some(m) { m.check()? }
     if c.speed_keys.is_empty() && c.speed_offset != 0 { fail Refused { why: "Missing speed curve." } }
     if c.media == 0 {
         if !c.speed_keys.is_empty() { fail Refused { why: "Speed keys need a video clip." } }
@@ -602,7 +633,7 @@ priv fn trim(mut e: Edit, id: u64, start: Option<f64>, end: Option<f64>, ripple:
     let c = lift(mut e, ti, now)
     let from = if ripple { c.start } else { a }
     let isImage = if e.find_media(c.media) is .Some(mi) { e.media[mi].kind == .Image } else { true }
-    if !isImage || c.zoom is .Some(_) {
+    if !isImage || c.zoom is .Some(_) || c.mask is .Some(_) {
         let moved = from - c.start
         c.advance_source(moved)
     }

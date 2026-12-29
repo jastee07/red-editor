@@ -249,7 +249,18 @@ test "saved project fields match the schema number" {
                     assert note_keys == ["id", "who", "text", "at", "media", "src", "strokes", "done", "over", "about"]
                     assert talk_keys == ["schema", "revision", "notes", "next_id", "session", "provider"]
                 }
-                _ => { assert schema == 10 }
+                11 => {
+                    assert object_keys(std.json.encode<red.Zoom>(red.Zoom { start: 0, len: 30, ramp: 6, percent: 150, x: 2500, y: 5000 })) == ["start", "len", "ramp", "percent", "x", "y"]
+                    assert object_keys(std.json.encode<red.Key>(red.Key { at: 0.0, confidence: 80 })) == ["at", "x", "y", "scale", "turn", "opacity", "mask", "ease", "confidence"]
+                    assert clip_keys == ["id", "media", "start", "len", "src_in", "src_phase", "speed", "speed_keys", "speed_offset", "volume", "fade_in", "fade_out", "crossfade", "fit", "x", "y", "scale", "focus_x", "focus_y", "zoom", "brightness", "contrast", "saturation", "warmth", "tint", "shadows", "highlights", "zoom_from", "zoom_to", "follow", "dissolve", "level", "clean", "voice", "bass", "treble", "text", "caption_original", "look", "graphic", "mask", "run", "font", "ink", "paper"]
+                    assert object_keys(std.json.encode<red.SpeedKey>(red.SpeedKey { frame: 1, speed: -100, hold: true })) == ["frame", "speed", "hold"]
+                    assert track_keys == ["id", "name", "kind", "hidden", "muted", "music", "voice_over", "clips"]
+                    assert media_keys == ["id", "name", "path", "kind", "frames", "w", "h", "sound", "hdr", "steady", "of", "of_from", "take"]
+                    assert edit_keys == ["format", "media", "tracks", "fonts", "badge", "cues", "next_id", "protected_ranges", "duck_ms"]
+                    assert note_keys == ["id", "who", "text", "at", "media", "src", "strokes", "done", "over", "about"]
+                    assert talk_keys == ["schema", "revision", "notes", "next_id", "session", "provider"]
+                }
+                _ => { assert schema == 11 }
             }
         } catch { red.Refused { why } => { assert why == "" } }
     }
@@ -273,7 +284,7 @@ test "a project from before files had a schema keeps its history, and opening do
             // A change that comes to nothing does not rewrite it either.
             let _ = red.change("/v", .You, "x", { mut _e => .Ok(()) })?
             assert raw(FILE) == old
-            assert red.travel("/v", true)? == "Title" && raw(FILE).starts_with("{\"schema\":10,")
+            assert red.travel("/v", true)? == "Title" && raw(FILE).starts_with("{\"schema\":11,")
             assert red.travel("/v", false)? == "Title"
             whole()?
         } catch { red.Refused { why } => { assert why == "" } }
@@ -287,8 +298,8 @@ test "files saved by a newer Red are refused and left as they are" {
             let _ = add("One")?
             let good = raw(FILE)
             // The second one has lost its end, and the third no longer means anything to this Red.
-            let newer = good.replace("{\"schema\":10,", "{\"schema\":11,\"mood\":\"blue\",")
-            for text in [newer.clone(), newer[0..newer.len / 2].clone(), r#"{"schema":11,"reels":[]}"#] {
+            let newer = good.replace("{\"schema\":11,", "{\"schema\":12,\"mood\":\"blue\",")
+            for text in [newer.clone(), newer[0..newer.len / 2].clone(), r#"{"schema":12,"reels":[]}"#] {
                 red.write_file(FILE, text)?
                 assert why(try red.load("/v")).contains("newer Red")
                 assert why(try red.change("/v", .You, "x", { mut e => try e.apply(.Text { text: "x", start: 1.0, duration: 1.0 }) })).contains("newer Red")
@@ -299,14 +310,14 @@ test "files saved by a newer Red are refused and left as they are" {
             }
             // Nothing is left of the project file, but a step says who wrote it.
             red.write_file(FILE, "")?
-            let step = raw("/v/.red/history/2.json").replace("{\"schema\":10,", "{\"schema\":11,")
+            let step = raw("/v/.red/history/2.json").replace("{\"schema\":11,", "{\"schema\":12,")
             red.write_file("/v/.red/history/2.json", step)?
             assert why(try red.recover("/v")).contains("newer Red") && raw(FILE) == ""
             red.write_file(FILE, good)?
             let _ = red.travel("/v", true)?
             let undone = raw(FILE)
             assert why(try red.travel("/v", false)).contains("newer Red") && raw(FILE) == undone
-            let talk = r#"{"schema":11,"notes":[]}"#
+            let talk = r#"{"schema":12,"notes":[]}"#
             red.write_file("/v/.red/talk.json", talk)?
             assert why(try red.change_talk("/v", { mut t => t.session = "s"; .Ok(()) })).contains("newer Red")
             assert raw("/v/.red/talk.json") == talk

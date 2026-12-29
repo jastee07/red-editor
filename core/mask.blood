@@ -1,0 +1,148 @@
+/// A shape over a picture clip. It either keeps only what is inside or blurs it, and it can change
+/// shape over time, which makes a wipe or follows something moving.
+namespace red
+
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "lowercase")
+pub enum MaskShape { Rectangle, Ellipse, Drawn }
+
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "lowercase")
+pub enum MaskEffect { Show, Blur }
+
+/// A point in percent of the clip's picture, from its top left corner.
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(deny_unknown_fields)
+pub struct MaskPoint { pub x: f64, pub y: f64 }
+
+/// The outline at one frame of the clip. A rectangle or ellipse is two opposite corners; a drawn
+/// shape is its points in order.
+@derive(Eq, Show, std.Json)
+@std.Json(deny_unknown_fields)
+pub struct MaskKey { pub frame: i64 = 0, pub points: Vec<MaskPoint> }
+
+@derive(Eq, Show, std.Json)
+@std.Json(deny_unknown_fields)
+pub struct Mask {
+    pub shape: MaskShape
+    pub effect: MaskEffect = .Show
+    /// How soft the edge is, from 0 to 100.
+    pub feather: i64 = 0
+    /// Acts on what is outside the shape instead.
+    pub invert: bool = false
+    /// In frame order. Between two the outline moves evenly; before the first and after the last it
+    /// holds still.
+    pub keys: Vec<MaskKey>
+}
+
+const MOST_KEYS: u64 = 600
+const MOST_SPOTS: u64 = 64
+
+pub fn Mask.check(m: Mask) fails { Refused } {
+    if m.feather < 0 || m.feather > 100 { fail Refused { why: "feather must be between 0 and 100, not ${m.feather}." } }
+    if m.keys.is_empty() || m.keys.len() > MOST_KEYS { fail Refused { why: "Give a mask between 1 and ${MOST_KEYS} keys." } }
+    let count = m.keys[0].points.len()
+    let right = if m.shape == .Drawn { count >= 3 && count <= MOST_SPOTS } else { count == 2 }
+    if !right {
+        fail Refused { why: if m.shape == .Drawn { "A drawn mask needs 3 to ${MOST_SPOTS} points." } else { "A rectangle or ellipse needs two opposite corners." } }
+    }
+    for i in 0..m.keys.len() {
+        if m.keys[i].points.len() != count { fail Refused { why: "Every key of a mask needs the same number of points." } }
+        if i > 0 && m.keys[i].frame <= m.keys[i - 1].frame { fail Refused { why: "Mask keys must be in order, each at its own frame." } }
+        for p in m.keys[i].points {
+            if !(p.x >= -100.0 && p.x <= 200.0 && p.y >= -100.0 && p.y <= 200.0) { fail Refused { why: "Mask points must be between -100 and 200 percent." } }
+        }
+    }
+}
+
+/// The outline at frame `frame` of the clip.
+pub fn Mask.points_at(m: Mask, frame: i64) -> Vec<MaskPoint> {
+    let next = m.keys.find_index({ k => k.frame > frame }) ?? m.keys.len()
+    if next == 0 { return m.keys[0].points.clone() }
+    if next == m.keys.len() { return m.keys[next - 1].points.clone() }
+    let (a, b) = (m.keys[next - 1].clone(), m.keys[next].clone())
+    let t = (frame - a.frame).to_f64() / (b.frame - a.frame).to_f64()
+    [MaskPoint { x: a.points[i].x + (b.points[i].x - a.points[i].x) * t, y: a.points[i].y + (b.points[i].y - a.points[i].y) * t } for i in 0..a.points.len()]
+}
+
+/// The mask as a clip `by` frames later in the same footage sees it.
+pub fn Mask.shifted(m: Mask, by: i64) -> Mask {
+    let out = m.clone()
+    for k in mut out.keys { k.frame -= by }
+    out
+}
+
+/// Where the clip's picture lands in a frame of `w` by `h`: left, top, width and height.
+priv fn picture_box(c: Clip, media: Media, w: i64, h: i64) -> (f64, f64, f64, f64) {
+    let room_w = w.to_f64() * c.scale.to_f64() / 100.0
+    let room_h = h.to_f64() * c.scale.to_f64() / 100.0
+    let (wide, tall) = (room_w, room_h)
+    if c.fit == .Contain && media.w > 0 && media.h > 0 {
+        let k = std.f64.min(room_w / media.w.to_f64(), room_h / media.h.to_f64())
+        wide = media.w.to_f64() * k
+        tall = media.h.to_f64() * k
+    }
+    wide = std.f64.min(wide, w.to_f64())
+    tall = std.f64.min(tall, h.to_f64())
+    (w.to_f64() * c.x.to_f64() / 100.0 - wide / 2.0, h.to_f64() * c.y.to_f64() / 100.0 - tall / 2.0, wide, tall)
+}
+
+priv fn d(v: f64) -> str { decimal(v, 1) }
+
+/// The outline as an ASS drawing, in frame pixels.
+priv fn drawing(m: Mask, spots: Vec<MaskPoint>, at: (f64, f64, f64, f64)) -> str {
+    let (left, top, wide, tall) = at
+    let place: Vec<(f64, f64)> = [(left + wide * p.x / 100.0, top + tall * p.y / 100.0) for p in spots]
+    if m.shape == .Drawn {
+        let out = "m ${d(place[0].0)} ${d(place[0].1)} l"
+        for i in 1..place.len() { out.push(" ${d(place[i].0)} ${d(place[i].1)}") }
+        return out
+    }
+    let (l, r) = (std.f64.min(place[0].0, place[1].0), std.f64.max(place[0].0, place[1].0))
+    let (t, b) = (std.f64.min(place[0].1, place[1].1), std.f64.max(place[0].1, place[1].1))
+    if m.shape == .Rectangle { return "m ${d(l)} ${d(t)} l ${d(r)} ${d(t)} ${d(r)} ${d(b)} ${d(l)} ${d(b)}" }
+    // Four curves. 0.5523 is how far a handle reaches to make a quarter of a circle.
+    let (x, y) = ((l + r) / 2.0, (t + b) / 2.0)
+    let (rx, ry) = ((r - l) / 2.0, (b - t) / 2.0)
+    let (hx, hy) = (rx * 0.5523, ry * 0.5523)
+    "m ${d(x)} ${d(t)} b ${d(x + hx)} ${d(t)} ${d(r)} ${d(y - hy)} ${d(r)} ${d(y)} b ${d(r)} ${d(y + hy)} ${d(x + hx)} ${d(b)} ${d(x)} ${d(b)} b ${d(x - hx)} ${d(b)} ${d(l)} ${d(y + hy)} ${d(l)} ${d(y)} b ${d(l)} ${d(y - hy)} ${d(x - hx)} ${d(t)} ${d(x)} ${d(t)}"
+}
+
+/// A subtitle file that paints the mask white on black, frame for frame of the window `from..to`.
+pub fn matte_script(c: Clip, media: Media, m: Mask, from: i64, to: i64, w: i64, h: i64) -> str {
+    let out = "[Script Info]\nScriptType: v4.00+\nPlayResX: ${w}\nPlayResY: ${h}\nScaledBorderAndShadow: yes\n\n[V4+ Styles]\n"
+    out.push("Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n")
+    out.push("Style: M,Archivo SemiBold,40,&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,7,0,0,0,1\n")
+    out.push("\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n")
+    let at = picture_box(c, media, w, h)
+    let soft = decimal(m.feather.to_f64() * h.to_f64() / 2000.0, 1)
+    let begin = std.num.max<i64>(from, c.start)
+    let end = std.num.min<i64>(to, c.end())
+    // One event for as long as the outline stays the same.
+    let held = ""
+    let since = begin
+    for f in begin..end + 1 {
+        let now = if f == end { "" } else { drawing(m, m.points_at(f - c.start), at) }
+        if f > begin && now != held {
+            out.push("Dialogue: 0,${stamp_of(since - from)},${stamp_of(f - from)},M,,0,0,0,,{\\an7\\pos(0,0)\\bord0\\shad0\\blur${soft}\\p1}${held}\n")
+            since = f
+        }
+        held = move now
+    }
+    out
+}
+
+test "a mask moves evenly between its keys and holds beyond them" {
+    let m = Mask {
+        shape: .Rectangle
+        keys: [
+            MaskKey { frame: 10, points: [MaskPoint { x: 0.0, y: 0.0 }, MaskPoint { x: 0.0, y: 100.0 }] }
+            MaskKey { frame: 20, points: [MaskPoint { x: 0.0, y: 0.0 }, MaskPoint { x: 100.0, y: 100.0 }] }
+        ]
+    }
+    assert m.points_at(0)[1].x == 0.0 && m.points_at(15)[1].x == 50.0 && m.points_at(99)[1].x == 100.0
+    assert m.shifted(10).keys[0].frame == 0
+    assert (try m.check()) is .Ok(_)
+    m.keys[1].frame = 10
+    assert (try m.check()) is .Err(_)
+}

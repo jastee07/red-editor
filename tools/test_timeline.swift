@@ -17,10 +17,10 @@ import AppKit
     let root = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("red-\(UUID().uuidString)")
     try run(engine, ["new", root.path, "youtube"])
     let sources = ["a", "b"].map { root.appendingPathComponent("\($0).mp4").path }
-    for path in sources {
+    for (path, what) in zip(sources, ["color=c=red:s=640x360:r=30:d=4", "testsrc2=s=640x360:r=30:d=4"]) {
       try run(
         URL(fileURLWithPath: "/usr/bin/env"),
-        ["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=s=640x360:r=30:d=4", "-pix_fmt", "yuv420p", path])
+        ["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", what, "-pix_fmt", "yuv420p", path])
     }
     try run(engine, ["ingest", root.path] + sources)
     for media in try Project.read(root).edit.media {
@@ -102,11 +102,80 @@ import AppKit
     try wait("the reorder") { clips("Main") == [[0, 60], [60, 150]] }
     check("Text", [[90, 150]])
 
+    // Shrink the second Main clip into a corner from the viewer.
+    let small = line.lanes.first { $0.name == "Main" }!.clips[1].id
+    drag(at(100, "Main"), at(100, "Main"))
+    try wait("the selection") { line.selected == small }
+    editor.program.seek(100)
+    let handles = editor.handles
+    func picture() -> Clip { line.edit!.tracks.flatMap(\.clips).first { $0.id == small }! }
+    func pull(_ from: CGPoint, _ to: CGPoint) {
+      func event(_ type: NSEvent.EventType, _ p: CGPoint) -> NSEvent {
+        NSEvent.mouseEvent(
+          with: type, location: handles.convert(p, to: nil), modifierFlags: [], timestamp: 0,
+          windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+      }
+      handles.mouseDown(with: event(.leftMouseDown, from))
+      handles.mouseDragged(with: event(.leftMouseDragged, to))
+      handles.mouseUp(with: event(.leftMouseUp, to))
+    }
+    let screen = handles.screen
+    let middle = CGPoint(x: screen.midX, y: screen.midY)
+    let corner = handles.corner!
+    pull(corner, CGPoint(x: (corner.x + middle.x) / 2, y: (corner.y + middle.y) / 2))
+    try wait("the resize") { picture().scale < 60 }
+    pull(middle, CGPoint(x: middle.x + screen.width / 4, y: middle.y - screen.height / 4))
+    try wait("the placing") { picture().x == 75 }
+    precondition(picture().y == 25, "y is \(picture().y ?? -1)")
+
+    // A mask on that red corner picture, drawn by the viewer's own compositor.
+    func redness(_ x: Int, _ y: Int) throws -> CGFloat {
+      let item = editor.program.player.currentItem!
+      let generator = AVAssetImageGenerator(asset: item.asset)
+      generator.videoComposition = item.videoComposition
+      generator.requestedTimeToleranceBefore = .zero
+      generator.requestedTimeToleranceAfter = .zero
+      let image = try generator.copyCGImage(at: time(100), actualTime: nil)
+      return NSBitmapImageRep(cgImage: image).colorAt(x: x, y: y)!.redComponent
+    }
+    func clip() -> Clip { picture() }
+    editor.setMask("rectangle")
+    try wait("the mask") { clip().mask != nil }
+    let inside = try redness(960, 180)
+    let outside = try redness(660, 20)
+    precondition(inside > 0.6, "The middle of the mask is not shown: \(inside)")
+    precondition(outside < 0.2, "Outside the mask still shows: \(outside)")
+
+    // Widen it from its top left corner.
+    let knob = handles.knobs[0]
+    pull(knob, CGPoint(x: knob.x - screen.width / 8, y: knob.y - screen.height / 8))
+    try wait("the reshaped mask") { (clip().mask?.keys[0].points[0].x ?? 25) < 10 }
+    let corner2 = try redness(660, 20)
+    precondition(corner2 > 0.6, "The widened mask does not show the corner: \(corner2)")
+
+    // A second key makes it move.
+    editor.program.seek(120)
+    editor.addKey()
+    try wait("the key") { clip().mask?.keys.count == 2 }
+
+    editor.program.seek(100)
+    editor.drawMask()
+    let box = handles.outline!
+    for p in [(0.2, 0.2), (0.8, 0.2), (0.5, 0.8)] {
+      let at = CGPoint(x: box.minX + box.width * p.0, y: box.minY + box.height * p.1)
+      pull(at, at)
+    }
+    handles.finishDrawing()
+    try wait("the drawing") { clip().mask?.shape == "drawn" }
+
+    editor.copyAbove()
+    try wait("the cut-out") { names().first == "Cut-out 1" }
+
     RunLoop.current.run(until: Date(timeIntervalSinceNow: 2))
     editor.layoutSubtreeIfNeeded()
-    let picture = editor.bitmapImageRepForCachingDisplay(in: editor.bounds)!
-    editor.cacheDisplay(in: editor.bounds, to: picture)
-    try picture.representation(using: .png, properties: [:])!.write(
+    let shot = editor.bitmapImageRepForCachingDisplay(in: editor.bounds)!
+    editor.cacheDisplay(in: editor.bounds, to: shot)
+    try shot.representation(using: .png, properties: [:])!.write(
       to: URL(fileURLWithPath: CommandLine.arguments[1]))
     // J, K and L on the timeline viewer, through the same handler as the keyboard.
     func press(_ key: String) {

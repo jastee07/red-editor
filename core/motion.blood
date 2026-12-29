@@ -418,7 +418,7 @@ priv fn two(n: i64) -> str { if n < 10 { "0${n}" } else { "${n}" } }
 
 /// When frame `f` starts, as libass reads times. They sit between two frames, so rounding to its
 /// hundredths of a second never shows a frame early or late.
-priv fn stamp_of(f: i64) -> str {
+fn stamp_of(f: i64) -> str {
     let c = std.num.max<i64>((2 * f - 1) * 5 / 3, 0)
     "${c / 360_000}:${two(c / 6000 % 60)}:${two(c / 100 % 60)}.${two(c % 100)}"
 }
