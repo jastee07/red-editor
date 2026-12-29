@@ -86,6 +86,32 @@ Measure startup from `play_requested` to the first `picture_submitted`. Compare 
 
 On Linux Cloud, a virtual X11 run with a dummy audio device verified Play, mix readiness, decoder startup, the first decoded frame, audio process launch, submission of the same frame and Pause in order. The HD and 4K headless probes also checked the returned frame numbers and decode timestamps.
 
+### Repeat the virtual desktop benchmark
+
+Run the Cloud setup and build a desktop executable with playback tracing. Generate the fixture as above, then run the benchmark from the checkout.
+
+```sh
+tools/setup-cloud.sh
+tools/cloud-run.sh tools/build-linux.sh
+tools/cloud-run.sh python3 tools/benchmark_desktop.py ./red build/playback-fixture build/desktop-benchmark.jsonl
+```
+
+The benchmark creates disposable copies of the three projects, prepares their draft mixes and uses an isolated Xvfb display and SDL dummy audio. It keeps Red settings and style in the temporary workspace. It starts at the second cut, frame 120, where the layered projects begin a B-roll shot and caption. Each variant gets one warm-up at that cut followed by 30 measured starts. The raw JSONL includes the variant, trial, timings and trace events. For a quick check, pass `--trials 1`.
+
+These runs report warm playback through software image submission. They use a virtual display and audio sink. Cold import, edit-to-play, hardware presentation and speaker sync use separate trials.
+
+On Debian 13 Cloud with a two-vCPU quota, all 90 measured starts against `304294d` decoded and submitted frame 120. All times are in milliseconds.
+
+| Fixture | Play to submission median / p95 / worst | Decoder launch to first complete picture median | Picture to submission median |
+| --- | ---: | ---: | ---: |
+| Camera | 3960 / 5813 / 6300 | 3662 | 311 |
+| B-roll and captions | 3681 / 4264 / 4354 | 3371 | 294 |
+| External mic and noise bed | 3702 / 4255 / 4368 | 3387 | 318 |
+
+Time from Play to mix readiness was below 0.1 ms at the median in all three variants. Most time in these warm starts fell between decoder launch and the first complete picture in Red.
+
+A separate diagnostic relayed FFmpeg stdout for one measured start per variant. The initial 300-frame commands took 3.53–4.37 seconds from launch to the first observed bytes. Red reported the complete picture another 0.23–0.42 seconds later. The longest interval in this diagnostic preceded the first observed decoder output.
+
 ## 03 / One timeline, two consumers
 
 ### Ownership and boundaries

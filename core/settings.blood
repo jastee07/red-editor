@@ -48,7 +48,9 @@ pub struct Settings {
     pub recent: Vec<str> = []
 }
 
-pub fn settings_file() -> str needs { std.sys.Env } { std.path.join(std.sys.Env.var("HOME") ?? "/tmp", ".red/settings.json") }
+pub fn settings_file() -> str needs { std.sys.Env } {
+    std.sys.Env.var("RED_SETTINGS_FILE") ?? std.path.join(std.sys.Env.var("HOME") ?? "/tmp", ".red/settings.json")
+}
 
 /// The saved settings. A missing or unreadable file gives the defaults: nothing here is worth
 /// stopping the app for.

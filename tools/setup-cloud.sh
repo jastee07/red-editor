@@ -22,7 +22,7 @@ if [ ! -x "$HOME/.blood/toolchains/v$blood_version/blood" ]; then
     sh "$prefix/install-blood.sh" --version "$blood_version" --no-default
 fi
 
-if [ ! -f "$prefix/debian-tools.ready" ]; then
+if [ ! -f "$prefix/debian-tools-v2.ready" ]; then
     apt="$prefix/apt"
     mkdir -p "$apt/lists/partial" "$apt/archives/partial"
     printf '%s\n' 'deb https://deb.debian.org/debian trixie main' > "$apt/sources.list"
@@ -36,7 +36,7 @@ if [ ! -f "$prefix/debian-tools.ready" ]; then
     apt_local -y --no-install-recommends --download-only install \
         clang-19 libx11-dev libxcb1-dev libxcb-randr0-dev libxkbcommon-dev \
         libxkbcommon-x11-dev libwayland-dev libfontconfig-dev libfreetype-dev \
-        libharfbuzz-dev libvulkan-dev mesa-vulkan-drivers
+        libharfbuzz-dev libvulkan-dev mesa-vulkan-drivers xvfb xauth xdotool
     for package in "$apt"/archives/*.deb; do
         dpkg-deb -x "$package" "$prefix"
     done
@@ -52,7 +52,7 @@ if [ ! -f "$prefix/debian-tools.ready" ]; then
         fi
     done
     ln -sfn ../lib/llvm-19/bin/clang "$prefix/usr/bin/clang"
-    touch "$prefix/debian-tools.ready"
+    touch "$prefix/debian-tools-v2.ready"
 fi
 
 wgpu_version=v29.0.1.1
