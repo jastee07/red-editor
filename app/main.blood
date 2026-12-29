@@ -311,7 +311,8 @@ fn tend(mut s: Model, mut c: Crew, mut trace: PlaybackTrace, now: u64) -> Found
             s.starting = false
             s.playing = true
             c.player.rate = s.rate
-            c.player.play(s.root, s.shown, s.at)?
+            let short_start = std.sys.Env.var("RED_PREVIEW_SHORT_START") == .Some("1")
+            c.player.play(s.root, s.shown, s.at, short_start)?
             if trace.active { trace.event(s, "decoder_started", s.at, s.at) }
             found.changed = true
         }

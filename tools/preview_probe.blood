@@ -131,17 +131,19 @@ priv fn playback(root: str, source: red.Media) needs { std.sys.Fs, std.sys.Proce
     if e.fault() is .Some(why) { fail red.Refused { why } }
     let player = red.Player.new()
     defer player.end()
-    let at = e.length() - 90
+    let span: i64 = 180
+    let at = e.length() - span
+    red.cli.say("span ${span}")
     seek(mut player, root, e, 1, at, "long")?
     player.pause()
     seek(mut player, root, e, 1, at, "again")?
     let start = std.sys.Clock.now()
-    player.play(root, e, at)?
+    player.play(root, e, at, true)?
     let count: i64 = 0
     let prior = at - 1
     while std.sys.Clock.now() - start < 30_000_000_000 {
         let .Some((due, pic)) = player.advance(root, e, std.sys.Clock.now(), true)? else {
-            if count == 0 { fail red.Refused { why: "No moving frames." } }
+            if prior < at + 90 { fail red.Refused { why: "Playback did not reach the continuation." } }
             red.cli.say("frames ${count}")
             return
         }

@@ -112,6 +112,20 @@ Time from Play to mix readiness was below 0.1 ms at the median in all three vari
 
 A separate diagnostic relayed FFmpeg stdout for one measured start per variant. The initial 300-frame commands took 3.53–4.37 seconds from launch to the first observed bytes. Red reported the complete picture another 0.23–0.42 seconds later. The longest interval in this diagnostic preceded the first observed decoder output.
 
+### Shorter opening decode experiment on Linux
+
+Set `RED_PREVIEW_SHORT_START=1` to try shorter startup windows for ordinary 1× playback on Linux. If a 90-frame opening leaves at least one later video input out of the first decode graph, Red uses that range. After returning the first picture it can prefetch up to 120 frames, then resume the regular window size.
+
+Five virtual desktop starts per fixture gave these median Play-to-submission times at frame 120.
+
+| Fixture | Regular startup | Short startup |
+| --- | ---: | ---: |
+| Camera | 3.15 s | 1.41 s |
+| B-roll and captions | 3.86 s | 1.59 s |
+| External mic and noise bed | 3.80 s | 1.49 s |
+
+Continuous playback still varied on the virtual display. In two 12-second runs after initial submission on the external-mic fixture, the regular startup submitted 97 and 58 pictures. Short startup submitted 15 and 42. The longest gaps were 7.0 s with regular startup and 9.8 s with short startup. The 9.8 s gap began after frame 138, before the first planned handoff at frame 210. The experiment remains opt-in while continuation stalls are investigated.
+
 ## 03 / One timeline, two consumers
 
 ### Ownership and boundaries
