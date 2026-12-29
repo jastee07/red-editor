@@ -218,3 +218,22 @@ test "a carried move takes the layers, and footage is never cut to fit" {
     let host = held.tracks[0].clips[0].id
     assert refusal(mut held, .Move { clip: host, start: 4.0, carry: true }).contains("on top of each other")
 }
+
+test "masks follow their footage through a split, and layers can pass the titles" {
+    let e = sample()
+    done(mut e, [.Place { media: 10, to: .Some(4.0) }, .AddTrack { name: "Cutout", kind: .Video }])
+    let id = e.tracks[0].clips[0].id
+    let mask = red.Mask {
+        shape: .Ellipse
+        keys: [red.MaskKey { frame: 30, points: [red.MaskPoint { x: 10.0, y: 10.0 }, red.MaskPoint { x: 90.0, y: 90.0 }] }]
+    }
+    done(mut e, [.Mask { clip: id, mask: .Some(mask.clone()) }, .Split { clip: id, at: 2.0 }])
+    assert e.tracks[0].clips[1].mask is .Some(right) && right.keys[0].frame == -30
+    let cutout = e.tracks[2].id
+    let text = e.tracks[3].id
+    done(mut e, [.MoveTrack { track: cutout, by: 1 }])
+    assert e.tracks[2].id == text && e.tracks[3].id == cutout
+    done(mut e, [.MoveTrack { track: cutout, by: -5 }])
+    assert e.tracks[1].id == cutout
+    assert !refusal(mut e, .MoveTrack { track: e.tracks[0].id, by: 1 }).is_empty()
+}

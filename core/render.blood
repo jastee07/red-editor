@@ -91,13 +91,35 @@ priv fn draw_layers(chip: bool, e: Edit, root: str, from: i64, to: i64, w: i64, 
             else {
                 let .Some(mi) = e.find_media(c.media) else { continue }
                 draw_picture(mut j, c, tail, e.media[mi], root, n, from, to, w, h)
-                j.filter.push(";${under}[c${n}]overlay=x=${w * c.x / 100}-w/2:y=${h * c.y / 100}-h/2:eof_action=pass${over}")
+                let lay = "overlay=x=${w * c.x / 100}-w/2:y=${h * c.y / 100}-h/2:eof_action=pass"
+                if c.mask is .Some(m) { draw_masked(mut j, c, e.media[mi], m, lay, n, from, to, w, h, under, over) }
+                else { j.filter.push(";${under}[c${n}]${lay}${over}") }
             }
             n += 1
         }
     }
     if e.badge is .Some(b) && !b.hidden { draw_badge(mut j, b, e.format, root, n, to - from, w, h) } else { j.filter.push(";[b${n}]null[v]") }
     j
+}
+
+/// Lays clip `[c<n>]` over `under` through its mask. The picture with the clip on it and the one
+/// without are mixed by a matte painted in the same frame, so the mask's edge can be soft.
+priv fn draw_masked(mut j: Job, c: Clip, media: Media, m: Mask, lay: str, n: i64, from: i64, to: i64, w: i64, h: i64, under: str, over: str) {
+    let words = matte_script(c, media, m, from, to, w, h)
+    let name = "mask-${name_of(words)}.ass"
+    let rgb = "scale=in_color_matrix=bt709:in_range=tv,format=gbrp"
+    let first = std.num.max<i64>(c.start - from, 0)
+    let last = std.num.min<i64>(c.end(), to) - from
+    let flip = if m.invert { ",negate=enable='between(n,${first},${last - 1})'" } else { "" }
+    j.filter.push(";color=c=black:s=${w}x${h}:r=${FPS},trim=end_frame=${to - from},format=gbrp,ass=f=${name}:fontsdir=.${flip}[mm${n}]")
+    j.filter.push(";${under}split[mu${n}][mv${n}];[mv${n}][c${n}]${lay},${rgb}")
+    if m.effect == .Show {
+        j.filter.push("[mo${n}];[mu${n}]${rgb}[mb${n}];[mb${n}][mo${n}][mm${n}]maskedmerge")
+    } else {
+        j.filter.push(",split[mo${n}][mg${n}];[mg${n}]gblur=sigma=${std.num.max<i64>(h / 45, 2)}[mx${n}];[mu${n}]nullsink;[mo${n}][mx${n}][mm${n}]maskedmerge")
+    }
+    j.filter.push(",scale=out_color_matrix=bt709:out_range=tv,format=yuv420p${over}")
+    j.texts.push(TextFile { name, text: move words })
 }
 
 /// The logo, over everything else.

@@ -150,3 +150,19 @@ test "one-frame windows keep both sides of a crossfade while pictures switch at 
         assert video.inputs.contains(if frame < 60 { "/v/footage/talk.mp4" } else { "/v/footage/phone.mov" })
     }
 }
+
+test "a masked clip is mixed through a matte of its own" {
+    let e = red.action_tests.sample()
+    red.action_tests.done(mut e, [.Place { media: 10, to: .Some(2.0) }])
+    let shape = red.Mask {
+        shape: .Rectangle
+        effect: .Blur
+        keys: [red.MaskKey { points: [red.MaskPoint { x: 0.0, y: 0.0 }, red.MaskPoint { x: 50.0, y: 100.0 }] }]
+    }
+    red.action_tests.done(mut e, [.Mask { clip: e.tracks[0].clips[0].id, mask: .Some(shape) }])
+    let j = red.picture(e, "/v", 0, 30, 640, 360)
+    assert j.filter.contains("maskedmerge") && j.filter.contains("gblur")
+    let matte = j.texts.find_index({ t => t.name.starts_with("mask-") }) ?? 99
+    assert j.texts[matte].text.contains("m 0 0 l 320 0 320 360 0 360")
+    assert j.texts.len() == 1
+}
