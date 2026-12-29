@@ -40,7 +40,12 @@ pub fn passage(ws: Vec<Spoken>, start: u64, end: u64) -> str {
 
 /// Describe the selected occurrence and its source. Frame ranges are half-open.
 pub fn passage_context(ws: Vec<Spoken>, start: u64, end: u64, revision: u64) -> str {
+    // Keep the exact selection even if the quote or source map is too large.
+    // A prefix alone could be mistaken for the entire requested edit.
+    let page = "Selected transcript at revision ${revision}, timeline words ${start + 1} through ${end} inclusive. Fetch transcript with words=true, offset=${start}, limit=${std.num.min<u64>(end - start, 300)}. Page through the selection before editing. If the revision changed, ask for a new selection."
+    if end - start > 300 { return page }
     let quote = std.json.encode<str>(passage(ws, start, end))
+    if quote.len > 2000 { return page }
     let out = "Selected transcript at revision ${revision}: ${quote}\nRanges in frames at ${FPS} fps (end excluded):"
     let i = start
     while i < end {
@@ -54,6 +59,7 @@ pub fn passage_context(ws: Vec<Spoken>, start: u64, end: u64, revision: u64) -> 
             j += 1
         }
         out.push("\n- Clip ${w.clip}, media ${w.media}: timeline [${w.from}, ${timeline_to}), source [${w.source_from}, ${source_to})")
+        if out.len > 2800 { return page }
         i = j
     }
     out.push("\nCall look before editing. If the revision changed, use the source and clip references to locate the passage again.")

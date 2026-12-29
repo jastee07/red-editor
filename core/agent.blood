@@ -159,6 +159,21 @@ pub fn sign_in_trouble(provider: Provider, text: str) -> Option<str> {
     .Some("I am not signed in. Open a terminal, run `${name}`, sign in, then send your message again.")
 }
 
+/// Limit Red's added context separately from the user's own message. Provider
+/// instructions, tool results and remote history are outside this byte count.
+pub const CONTEXT_BYTES: u64 = 8192
+
+pub fn request_context(e: Edit, brief: str, passage: str, at: i64, selected: u64, drawing: u64, over: Option<Pointed>) -> str {
+    let out = ""
+    if !brief.is_empty() { out.push("\n\nSession brief from the editor: ${brief}") }
+    if !passage.is_empty() { out.push("\n\n${passage}") }
+    if !e.protected_ranges.is_empty() {
+        out.push("\nCheck protected ranges in look before editing. Keep them intact.")
+    }
+    out.push(agent_message(e, "", at, selected, drawing, over))
+    out
+}
+
 /// The message with what the person was looking at when they sent it.
 pub fn agent_message(e: Edit, text: str, at: i64, selected: u64, drawing: u64, over: Option<Pointed>) -> str {
     let out = "${text}\n\n"
