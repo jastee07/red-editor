@@ -136,6 +136,7 @@ pub struct Clip {
     pub caption_original: str = ""
     pub look: Look = .Title
     pub graphic: Option<Graphic> = .None
+    pub mask: Option<Mask> = .None
     /// For a graphic that was split: how long all of it is. This clip shows it from `src_in` on.
     /// 0 when the clip is the whole graphic.
     pub run: i64 = 0
@@ -171,6 +172,7 @@ pub fn Clip.phase_at(c: Clip, offset: i64) -> i64 { (c.src_phase + offset * c.sp
 /// Keep the remainder when moving either edge back and forth across a frame.
 pub fn Clip.advance_source(mut c: Clip, offset: i64) {
     if c.zoom is .Some(z) { c.zoom = .Some(Zoom { start: z.start - offset, len: z.len, ramp: z.ramp, percent: z.percent, x: z.x, y: z.y }) }
+    if c.mask is .Some(m) { c.mask = .Some(m.shifted(offset)) }
     if !c.speed_keys.is_empty() { c.speed_offset += offset; return }
     let ticks = c.src_phase + offset * c.speed
     c.src_phase = (ticks % 100 + 100) % 100

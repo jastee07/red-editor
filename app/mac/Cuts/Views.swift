@@ -272,7 +272,9 @@ final class Strip: RangeSurface {
 final class Timeline: Surface {
   var edit: Edit? { didSet { cancelDrag() } }
   var lanes: [Track] { edit?.rows ?? [] }
-  var playhead = 0, selected = -1
+  var playhead = 0
+  var selected = -1 { didSet { picked(selected) } }
+  var picked: (Int) -> Void = { _ in }
   var zoom: CGFloat = 1
   var left = 0
   let ruler: CGFloat = 27, inset: CGFloat = 94

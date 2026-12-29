@@ -155,6 +155,8 @@ pub fn tool_list() -> Vec<(str, str, str)> {
         {"type":"object","additionalProperties":false,"required":["do","name","kind"],"description":"Video tracks go above the other video tracks","properties":{"do":{"const":"add_track"},"name":{"type":"string"},"kind":{"enum":["video","text","audio"]},"music":{"type":"boolean","description":"Dips under speech and ends with the video"}}},
         {"type":"object","additionalProperties":false,"required":["do","track"],"properties":{"do":{"const":"set_track"},"track":{"type":"integer"},"name":{"type":"string"},"hidden":{"type":"boolean"},"muted":{"type":"boolean"},"music":{"type":"boolean"}}},
         {"type":"object","additionalProperties":false,"required":["do","clip"],"description":"Put a clip's sound on a sound track of its own, to cut it apart from the picture","properties":{"do":{"const":"detach_sound"},CLIP}},
+        {"type":"object","additionalProperties":false,"required":["do","track","by"],"description":"Move a picture or text layer up (positive) or down among the layers. A video layer above a text layer covers its words, so a masked cut-out there puts a title behind a person","properties":{"do":{"const":"move_track"},"track":{"type":"integer"},"by":{"type":"integer"}}},
+        {"type":"object","additionalProperties":false,"required":["do","clip"],"description":"Mask a picture clip, or remove its mask by leaving mask out. Points are percent of the clip's picture from its top left. rectangle and ellipse take two opposite corners, drawn takes 3 to 64 points. effect show keeps only the inside, blur blurs the inside; invert swaps inside and outside. Several keys, by frame of the clip at 30 per second, move the outline, for wipes or to follow something","properties":{"do":{"const":"mask"},CLIP,"mask":{"type":"object","additionalProperties":false,"required":["shape","keys"],"properties":{"shape":{"enum":["rectangle","ellipse","drawn"]},"effect":{"enum":["show","blur"]},"feather":{"type":"integer","minimum":0,"maximum":100},"invert":{"type":"boolean"},"keys":{"type":"array","minItems":1,"items":{"type":"object","additionalProperties":false,"required":["points"],"properties":{"frame":{"type":"integer"},"points":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["x","y"],"properties":{"x":{"type":"number"},"y":{"type":"number"}}}}}}}}}}},
         {"type":"object","additionalProperties":false,"required":["do","media"],"description":"Hear another recorded take of the same place instead","properties":{"do":{"const":"use_take"},"media":{"type":"integer"}}},
         {"type":"object","additionalProperties":false,"required":["do","track"],"properties":{"do":{"const":"remove_track"},"track":{"type":"integer"}}},
         {"type":"object","additionalProperties":false,"required":["do"],"description":"The logo in this video only","properties":{"do":{"const":"logo"},"show":{"type":"boolean"},"corner":{"enum":["top_left","top_right","bottom_left","bottom_right"]},"size":{"type":"integer","minimum":3,"maximum":25}}}
@@ -987,6 +989,8 @@ priv fn action_kind(a: Action) -> str {
         .AddTrack { .. } => "add_track"
         .SetTrack { .. } => "set_track"
         .RemoveTrack { .. } => "remove_track"
+        .MoveTrack { .. } => "move_track"
+        .Mask { .. } => "mask"
         .Place { .. } => "place"
         .Text { .. } => "text"
         .Graphic { .. } => "graphic"
@@ -1012,6 +1016,8 @@ priv fn action_about(a: Action) -> str {
         .AddTrack { name, .. } => "Add track \"${name}\""
         .SetTrack { track, .. } => "Change track ${track}"
         .RemoveTrack { track } => "Remove track ${track}"
+        .MoveTrack { track, by } => "Move track ${track} ${if by > 0 { "up" } else { "down" }}"
+        .Mask { clip, mask } => "${if mask is .Some(_) { "Mask" } else { "Unmask" }} clip ${clip}"
         .Place { media, from, to, .. } => "Place media ${media}${if from is .Some(s) { " from ${decimal(s, 2)}" } else { "" }}${if to is .Some(s) { " to ${decimal(s, 2)}" } else { "" }}"
         .Text { text, start, duration, .. } => "Text \"${text}\" at ${decimal(start, 2)} for ${decimal(duration, 2)}s"
         .Graphic { start, template, .. } => "Graphic${if template.is_empty() { "" } else { " \"${template}\"" }} at ${decimal(start, 2)}"
@@ -1093,6 +1099,7 @@ priv fn clip_line(e: Edit, c: Clip) -> str {
             out.push(" from ${decimal(seconds(c.src_in), 2)} to ${decimal(seconds(c.src_in + c.source_len(c.len)), 2)}")
         }
     }
+    if c.mask is .Some(m) { out.push(", mask ${std.json.encode<Mask>(m)}") }
     for (name, v) in [("font", c.font.clone()), ("ink", c.ink.clone()), ("paper", c.paper.clone())] { if !v.is_empty() { out.push(", ${name} ${v}") } }
     let plain = Clip { id: c.id, start: c.start, len: c.len }
     if c.speed != 100 { out.push(", speed ${c.speed}") }

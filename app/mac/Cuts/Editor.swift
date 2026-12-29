@@ -40,6 +40,7 @@ struct Mark {
 
 final class Editor: Surface {
   let source = Monitor(), program = Monitor(), browser = Browser(), timeline = Timeline()
+  let handles = Handles()
   let sourceBar = Strip(), programBar = Strip(), dragHandle = Strip()
   private let scroll = NSScrollView()
   private let title = textField("Red   /   Cuts", 15, .white), footage = textField("FOOTAGE", 11)
@@ -99,6 +100,9 @@ final class Editor: Surface {
       Button("Append   E") { [weak self] in self?.placeRange(insert: false) },
       Button("Insert   W") { [weak self] in self?.placeRange(insert: true) },
     ]
+    let masks = Button("Mask ▾") {}
+    masks.handler = { [weak self, weak masks] in if let masks { self?.maskMenu(from: masks) } }
+    b.append(masks)
     tools = [
       Button("Undo") { [weak self] in self?.commit(nil) },
       Button("Redo") { [weak self] in self?.commit(nil, redo: true) },
@@ -110,7 +114,7 @@ final class Editor: Surface {
       Button("+") { [weak self] in self?.zoom(2) },
     ]
     let views: [NSView] = [
-      title, footage, leftTitle, rightTitle, leftTime, rightTime, source, program,
+      title, footage, leftTitle, rightTitle, leftTime, rightTime, source, program, handles,
       sourceBar, programBar, dragHandle, scroll, timeline, range, note, progress, warning,
     ]
     for view in views { addSubview(view) }
@@ -132,6 +136,10 @@ final class Editor: Surface {
         self?.commit(action, keep: clip)
       }
     }
+    handles.wantsLayer = true
+    handles.clicked = program.clicked
+    handles.change = { [weak self] action, clip in self?.commit(action, keep: clip) }
+    timeline.picked = { [weak self] id in self?.handles.selected = id }
     timeline.drop = { [weak self] track, at in self?.placeRange(insert: true, track: track, at: at)
     }
     sync()
@@ -144,6 +152,17 @@ final class Editor: Surface {
           view.cancelRange()
         }
         self.timeline.cancelDrag()
+        self.handles.cancel()
+        return nil
+      }
+      // Return, Escape and Delete belong to a mask being drawn.
+      if self.handles.drawing != nil {
+        switch e.keyCode {
+        case 36, 76: self.handles.finishDrawing()
+        case 53: self.handles.drawing = nil
+        case 51: _ = self.handles.drawing?.popLast()
+        default: return self.key(e) ? nil : e
+        }
         return nil
       }
       return self.key(e) ? nil : e
@@ -188,12 +207,14 @@ final class Editor: Surface {
         dx += width
       }
     }
+    place(handles, y, 78, col, viewer)
     place(range, x, viewer + 152, col - 97, 20)
     place(dragHandle, x + col - 95, viewer + 148, 95, 23)
     place(warning, y, viewer + 152, col, 20)
     var dx: CGFloat = 8
     for button in tools {
-      let width = max(42, button.intrinsicContentSize.width)
+      // A little more than the button asks for, or its title is cut short.
+      let width = max(42, button.intrinsicContentSize.width + 14)
       place(button, dx, bottom - 24, width - 4, 28)
       dx += width
     }
@@ -259,6 +280,7 @@ final class Editor: Surface {
     project = p
     token = UUID().uuidString
     timeline.edit = p.edit
+    handles.edit = p.edit
     timeline.selected = -1
     let media = p.edit.media.filter { $0.kind == "video" || $0.kind == "audio" }
     browser.media = media
@@ -392,6 +414,7 @@ final class Editor: Surface {
       marks[browser.selected]?.cursor = source.cursorFrame
     } else {
       timeline.playhead = program.cursorFrame
+      handles.frameIndex = program.cursorFrame
       timeline.follow()
     }
   }
@@ -545,7 +568,12 @@ final class Editor: Surface {
     guard let edit = project?.edit else { return }
     commit(edit.newTrack(kind))
   }
-  private func commit(_ action: Object?, redo: Bool = false, at: Int? = nil, keep: Int? = nil) {
+  func say(_ message: String) { note.stringValue = message }
+  func commit(_ actions: [Object]) {
+    guard let p = project else { return }
+    work("Saving edit…") { root in try p.change(root, actions: actions) }
+  }
+  func commit(_ action: Object?, redo: Bool = false, at: Int? = nil, keep: Int? = nil) {
     guard let p = project else { return }
     work("Saving edit…", at: at, keep: keep) { root in try p.change(root, action: action, redo: redo) }
   }
