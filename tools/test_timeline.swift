@@ -176,6 +176,7 @@ import AppKit
     func mainLengths() throws -> [Int] { try Project.read(root).edit.main!.clips.map(\.len) }
     let first = try Project.read(root).current
     let original = try mainLengths()
+    let originalLength = try Project.read(root).edit.length
     editor.createVersion("Tighter intro")
     try wait("the new version") { open() == "Version: Tighter intro" }
     let copied = try mainLengths()
@@ -186,6 +187,7 @@ import AppKit
     let clip = try Project.read(root).edit.main!.clips[0].id
     try Project.read(root).change(root, action: ["do": "remove", "clip": clip, "ripple": true])
     let shorter = try mainLengths()
+    let shorterLength = try Project.read(root).edit.length
     editor.openVersion(first.version)
     try wait("the first version") { open() == "Version: \(first.name)" }
     let kept = try mainLengths()
@@ -199,10 +201,10 @@ import AppKit
     editor.showTab(1)
     precondition(editor.viewed?.version.version == first.version, "The first version is not on the left")
     precondition(editor.versionList.rows.count == 2)
-    try wait("the other version") { editor.source.length == original.reduce(0, +) }
+    try wait("the other version") { editor.source.length == originalLength }
     editor.mark("x")
     editor.placeRange(insert: false)
-    let whole = shorter.reduce(0, +) + original.reduce(0, +)
+    let whole = shorterLength + originalLength
     try wait("the copy") { (try? Project.read(root).edit.length) == whole }
     let mixed = try mainLengths()
     precondition(mixed == shorter + original, "Main is \(mixed)")
