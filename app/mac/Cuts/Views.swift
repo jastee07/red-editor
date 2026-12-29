@@ -404,7 +404,7 @@ final class Timeline: Surface {
     let per = CGFloat(visible) / (bounds.width - inset)
     ghost = edit?.drag(
       clip: held.clip, part: held.part, by: Int(((p.x - held.from.x) * per).rounded()), onto: lane(p)?.id,
-      playhead: playhead, reach: Int((7 * per).rounded()))
+      pointer: frameAt(p.x), playhead: playhead, reach: Int((7 * per).rounded()))
     needsDisplay = true
   }
   override func mouseUp(with e: NSEvent) {

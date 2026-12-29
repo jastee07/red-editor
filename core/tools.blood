@@ -147,7 +147,8 @@ pub fn tool_list() -> Vec<(str, str, str)> {
         {"type":"object","additionalProperties":false,"required":["do","from","to"],"description":"Take a stretch out of the whole video and close the gap. Music stays whole.","properties":{"do":{"const":"cut"},"from":{"type":"number"},"to":{"type":"number"}}},
         {"type":"object","additionalProperties":false,"required":["do","clip","at"],"description":"Split a clip in two. The left part keeps the id.","properties":{"do":{"const":"split"},CLIP,"at":{"type":"number"}}},
         {"type":"object","additionalProperties":false,"required":["do","clip"],"description":"Move a clip's edges, in seconds of the video. ripple closes or opens the gap on every track.","properties":{"do":{"const":"trim"},CLIP,"start":{"type":"number"},"end":{"type":"number"},"ripple":{"type":"boolean"}}},
-        {"type":"object","additionalProperties":false,"required":["do","clip","start"],"properties":{"do":{"const":"move"},CLIP,"start":{"type":"number"},"track":{"type":"integer"}}},
+        {"type":"object","additionalProperties":false,"required":["do","clip","start"],"properties":{"do":{"const":"move"},CLIP,"start":{"type":"number"},"track":{"type":"integer"},"carry":{"type":"boolean","description":"On the main track, the layers over the clip move with it"}}},
+        {"type":"object","additionalProperties":false,"required":["do","clip"],"description":"Main track only: puts the clip ahead of `before`, or last. Layers over each clip move with it","properties":{"do":{"const":"reorder"},CLIP,"before":{"type":"integer"}}},
         {"type":"object","additionalProperties":false,"required":["do","clip"],"description":"ripple also closes the gap on every track","properties":{"do":{"const":"remove"},CLIP,"ripple":{"type":"boolean"}}},
         {"type":"object","additionalProperties":false,"required":["do","clip"],"properties":{"do":{"const":"set"},CLIP,"text":{"type":"string"},"look":{"enum":["title","hook","caption","label"]},"fields":FIELDS,"design":{"type":"object","description":"For a graphic: a whole new design, written as for `graphic`. Fields it keeps keep their values"},"style":STYLE}},
         {"type":"object","additionalProperties":false,"required":["do","format"],"properties":{"do":{"const":"format"},"format":{"enum":["youtube","vertical","square","portrait"],"description":"16:9, 9:16 for reels, shorts and TikTok, 1:1, 4:5"}}},
@@ -992,6 +993,7 @@ priv fn action_kind(a: Action) -> str {
         .Split { .. } => "split"
         .Trim { .. } => "trim"
         .Move { .. } => "move"
+        .Reorder { .. } => "reorder"
         .Remove { .. } => "remove"
         .Cut { .. } => "cut"
         .Set { .. } => "set"
@@ -1016,6 +1018,7 @@ priv fn action_about(a: Action) -> str {
         .Split { clip, at } => "Split clip ${clip} at ${decimal(at, 2)}"
         .Trim { clip, .. } => "Trim clip ${clip}"
         .Move { clip, start, .. } => "Move clip ${clip} to ${decimal(start, 2)}"
+        .Reorder { clip, before } => if before is .Some(b) { "Move clip ${clip} before clip ${b}" } else { "Move clip ${clip} to the end" }
         .Remove { clip, ripple } => "Remove clip ${clip}${if ripple { " and close the gap" } else { "" }}"
         .Cut { from, to } => "Cut ${decimal(from, 2)}-${decimal(to, 2)}"
         .Set { clip, .. } => "Change clip ${clip}"

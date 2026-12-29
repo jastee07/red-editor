@@ -16,13 +16,13 @@ import AppKit
     _ = NSApplication.shared
     let root = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("red-\(UUID().uuidString)")
     try run(engine, ["new", root.path, "youtube"])
-    let clips = ["a", "b"].map { root.appendingPathComponent("\($0).mp4").path }
-    for path in clips {
+    let sources = ["a", "b"].map { root.appendingPathComponent("\($0).mp4").path }
+    for path in sources {
       try run(
         URL(fileURLWithPath: "/usr/bin/env"),
         ["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=s=640x360:r=30:d=4", "-pix_fmt", "yuv420p", path])
     }
-    try run(engine, ["ingest", root.path] + clips)
+    try run(engine, ["ingest", root.path] + sources)
     for media in try Project.read(root).edit.media {
       try Project.read(root).change(root, action: ["do": "place", "media": media.id])
     }
@@ -93,6 +93,14 @@ import AppKit
     try wait("the ripple trim") { clips("Main") == [[0, 90]] }
     check("Layer 3", [[30, 90]])
     check("Text", [[30, 90]])
+
+    // Back onto Main after the first clip, then ahead of it: the layers follow their own clip.
+    drag(at(60, "Layer 3"), at(150, "Main"))
+    try wait("the move back") { clips("Main").count == 2 }
+    check("Main", [[0, 90], [120, 180]])
+    drag(at(150, "Main"), at(15, "Main"))
+    try wait("the reorder") { clips("Main") == [[0, 60], [60, 150]] }
+    check("Text", [[90, 150]])
 
     RunLoop.current.run(until: Date(timeIntervalSinceNow: 2))
     editor.layoutSubtreeIfNeeded()

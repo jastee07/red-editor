@@ -181,3 +181,40 @@ test "fractional speed survives repeated splits, trims and setting the same spee
     assert e.tracks[0].clips[1].src_phase == 50
     assert e.tracks[0].clips[2].src_in == 9 && e.tracks[0].clips[2].src_phase == 0
 }
+
+test "reordering the main track takes the layers over each clip along" {
+    let e = sample()
+    done(mut e, [
+        .Place { media: 10, to: .Some(4.0) }
+        .Place { media: 10, from: .Some(10.0), to: .Some(12.0) }
+        .Place { media: 13 }
+        .Text { text: "Second", start: 4.5, duration: 1.0 }
+    ])
+    let (first, second) = (e.tracks[0].clips[0].id, e.tracks[0].clips[1].id)
+    done(mut e, [.Reorder { clip: second, before: .Some(first) }])
+    assert e.tracks[0].clips[0].id == second && e.tracks[0].clips[0].start == 0
+    assert e.tracks[0].clips[1].id == first && e.tracks[0].clips[1].start == 60
+    assert e.tracks[2].clips[0].start == 15
+    assert e.tracks[3].clips[0].start == 0
+    done(mut e, [.Reorder { clip: second }])
+    assert e.tracks[0].clips[1].id == second && e.tracks[2].clips[0].start == 135
+}
+
+test "a carried move takes the layers, and footage is never cut to fit" {
+    let e = sample()
+    done(mut e, [
+        .Place { media: 10, to: .Some(4.0) }
+        .Text { text: "Over", start: 1.0, duration: 1.0 }
+    ])
+    let id = e.tracks[0].clips[0].id
+    done(mut e, [.Move { clip: id, start: 2.0, carry: true }])
+    assert e.tracks[2].clips[0].start == 90
+    let held = sample()
+    done(mut held, [
+        .Place { media: 10, to: .Some(4.0) }
+        .Place { media: 11, track: .Some(2), start: .Some(1.0), to: .Some(1.0) }
+        .Place { media: 11, track: .Some(2), start: .Some(5.0), to: .Some(1.0) }
+    ])
+    let host = held.tracks[0].clips[0].id
+    assert refusal(mut held, .Move { clip: host, start: 4.0, carry: true }).contains("on top of each other")
+}
