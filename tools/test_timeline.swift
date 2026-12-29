@@ -17,10 +17,10 @@ import AppKit
     let root = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("red-\(UUID().uuidString)")
     try run(engine, ["new", root.path, "youtube"])
     let sources = ["a", "b"].map { root.appendingPathComponent("\($0).mp4").path }
-    for path in sources {
+    for (path, what) in zip(sources, ["color=c=red:s=640x360:r=30:d=4", "testsrc2=s=640x360:r=30:d=4"]) {
       try run(
         URL(fileURLWithPath: "/usr/bin/env"),
-        ["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=s=640x360:r=30:d=4", "-pix_fmt", "yuv420p", path])
+        ["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", what, "-pix_fmt", "yuv420p", path])
     }
     try run(engine, ["ingest", root.path] + sources)
     for media in try Project.read(root).edit.media {
@@ -127,6 +127,46 @@ import AppKit
     pull(middle, CGPoint(x: middle.x + screen.width / 4, y: middle.y - screen.height / 4))
     try wait("the placing") { picture().x == 75 }
     precondition(picture().y == 25, "y is \(picture().y ?? -1)")
+
+    // A mask on that red corner picture, drawn by the viewer's own compositor.
+    func redness(_ x: Int, _ y: Int) throws -> CGFloat {
+      let item = editor.program.player.currentItem!
+      let generator = AVAssetImageGenerator(asset: item.asset)
+      generator.videoComposition = item.videoComposition
+      generator.requestedTimeToleranceBefore = .zero
+      generator.requestedTimeToleranceAfter = .zero
+      let image = try generator.copyCGImage(at: time(100), actualTime: nil)
+      return NSBitmapImageRep(cgImage: image).colorAt(x: x, y: y)!.redComponent
+    }
+    func clip() -> Clip { picture() }
+    editor.setMask("rectangle")
+    try wait("the mask") { clip().mask != nil }
+    precondition(try redness(960, 180) > 0.6, "The middle of the mask is not shown")
+    precondition(try redness(660, 20) < 0.2, "Outside the mask still shows")
+
+    // Widen it from its top left corner.
+    let knob = handles.knobs[0]
+    pull(knob, CGPoint(x: knob.x - screen.width / 8, y: knob.y - screen.height / 8))
+    try wait("the reshaped mask") { (clip().mask?.keys[0].points[0].x ?? 25) < 10 }
+    precondition(try redness(660, 20) > 0.6, "The widened mask does not show the corner")
+
+    // A second key makes it move.
+    editor.program.seek(120)
+    editor.addKey()
+    try wait("the key") { clip().mask?.keys.count == 2 }
+
+    editor.program.seek(100)
+    editor.drawMask()
+    let box = handles.outline!
+    for p in [(0.2, 0.2), (0.8, 0.2), (0.5, 0.8)] {
+      let at = CGPoint(x: box.minX + box.width * p.0, y: box.minY + box.height * p.1)
+      pull(at, at)
+    }
+    handles.finishDrawing()
+    try wait("the drawing") { clip().mask?.shape == "drawn" }
+
+    editor.copyAbove()
+    try wait("the cut-out") { names().first == "Cut-out 1" }
 
     RunLoop.current.run(until: Date(timeIntervalSinceNow: 2))
     editor.layoutSubtreeIfNeeded()

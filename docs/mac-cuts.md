@@ -18,7 +18,7 @@ stage=$(mktemp -d)
 mkdir -p "$stage/MacOS" "$stage/Resources"
 cp "$app/Contents/MacOS/red-engine" "$stage/MacOS/"
 cp app/mac/proxy.sh "$stage/Resources/"
-swiftc -swift-version 5 app/mac/Cuts/{Editor,Handles,Playback,Project,TimelineModel,Views}.swift tools/test_mac_cuts.swift -o "$stage/MacOS/test-cuts"
+swiftc -swift-version 5 app/mac/Cuts/{Compositor,Editor,Handles,Masking,Playback,Project,TimelineModel,Views}.swift tools/test_mac_cuts.swift -o "$stage/MacOS/test-cuts"
 PATH="$app/Contents/Helpers:$PATH" "$stage/MacOS/test-cuts" "$project"
 swiftc -D LAYOUT_TEST -swift-version 5 app/mac/Cuts/*.swift -o "$stage/MacOS/test-startup"
 "$stage/MacOS/test-startup" "$project"

@@ -55,6 +55,14 @@ struct Clip: Decodable {
     let speed_keys: [Key]?
     let fit: String?, focus_x: Int?, focus_y: Int?
     let x: Int?, y: Int?
+    let mask: Mask?
+    struct Mask: Decodable {
+        let shape: String, effect: String?, feather: Int?, invert: Bool?, keys: [Key]
+        struct Key: Decodable {
+            let frame: Int, points: [Point]
+            struct Point: Decodable { let x: Double, y: Double }
+        }
+    }
     struct Key: Decodable {}
     let text: String?, graphic: Graphic?
     struct Graphic: Decodable {
@@ -67,7 +75,7 @@ struct Track: Decodable {
     let id: Int, name: String, kind: String, hidden: Bool, muted: Bool, music: Bool, clips: [Clip]
 }
 struct Edit: Decodable {
-    let media: [Media], tracks: [Track], format: String
+    let media: [Media], tracks: [Track], format: String, next_id: Int
     var main: Track? { tracks.first { $0.kind == "video" } }
     var length: Int {
         let main = tracks.filter { !$0.music }.flatMap(\.clips).map(\.end).max() ?? 0
@@ -91,16 +99,20 @@ struct Project: Decodable {
             Self.self, from: Data(contentsOf: root.appendingPathComponent(".red/project.json")))
     }
     func change(_ root: URL, action: Object?, redo: Bool = false) throws {
+        try change(root, actions: action.map { [$0] }, redo: redo)
+    }
+    /// Several actions are one step to undo. None at all means undo, or redo.
+    func change(_ root: URL, actions: [Object]?, redo: Bool = false) throws {
         var args: Object = ["expected_revision": revision]
-        if let action {
-            args["actions"] = [action]
+        if let actions {
+            args["actions"] = actions
             args["summary"] = "Edited in Red Cuts"
         } else {
             args["redo"] = redo
         }
         let request: Object = [
             "jsonrpc": "2.0", "id": 1, "method": "tools/call",
-            "params": ["name": action == nil ? "undo" : "edit", "arguments": args],
+            "params": ["name": actions == nil ? "undo" : "edit", "arguments": args],
         ]
         var input = try JSONSerialization.data(withJSONObject: request)
         input.append(10)

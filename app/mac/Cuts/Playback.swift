@@ -117,9 +117,10 @@ final class Library {
         let mix = AVMutableAudioMix()
         mix.inputParameters = audio
         item.audioMix = mix
+        let masked = layers.contains { $0.1.contains { $0.0.mask != nil } }
         // A single uniform track can go straight to the display without a
         // compositor. Mixed dimensions and B-roll require explicit instructions.
-        if let first = layers.first?.1.first?.1, layers.count == 1,
+        if !masked, let first = layers.first?.1.first?.1, layers.count == 1,
             layers[0].1.allSatisfy({
                 $0.1.naturalSize == first.naturalSize && $0.1.preferredTransform == first.preferredTransform
             }),
@@ -133,7 +134,22 @@ final class Library {
             video.renderSize = frame
             video.frameDuration = time(1)
             let edges = Set([0, edit.length] + layers.flatMap { $0.1.flatMap { [$0.0.start, $0.0.end] } })
-                .sorted()
+                .filter { $0 <= edit.length }.sorted()
+            if masked {
+                video.customVideoCompositorClass = MaskCompositor.self
+                video.instructions = zip(edges, edges.dropFirst()).map { lo, hi in
+                    let showing = layers.compactMap { track, clips -> MaskedStep.Layer? in
+                        guard let (clip, src) = clips.first(where: { $0.0.start <= lo && $0.0.end > lo }) else {
+                            return nil
+                        }
+                        return MaskedStep.Layer(
+                            track: track.trackID, clip: clip, turn: src.preferredTransform, size: src.naturalSize)
+                    }
+                    return MaskedStep(CMTimeRange(start: time(lo), end: time(hi)), showing)
+                }
+                item.videoComposition = video
+                return (item, simplified)
+            }
             video.instructions = zip(edges, edges.dropFirst()).map { lo, hi in
                 let step = AVMutableVideoCompositionInstruction()
                 step.timeRange = CMTimeRange(start: time(lo), end: time(hi))
