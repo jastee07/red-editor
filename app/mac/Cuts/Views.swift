@@ -1,0 +1,374 @@
+import AVFoundation
+import AppKit
+
+let accent = NSColor(srgbRed: 1, green: 0.31, blue: 0.30, alpha: 1)
+let ink = NSColor(white: 0.11, alpha: 1)
+let panelFill = NSColor(white: 0.15, alpha: 1)
+let detail = NSColor(white: 0.72, alpha: 1)
+let selection = NSColor(srgbRed: 1, green: 0.79, blue: 0.24, alpha: 1)
+
+func box(_ rect: NSRect, _ color: NSColor, _ radius: CGFloat = 0) {
+  color.setFill()
+  NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).fill()
+}
+func label(
+  _ text: String, _ x: CGFloat, _ y: CGFloat, _ width: CGFloat, _ color: NSColor = .white,
+  _ size: CGFloat = 12,
+  mono: Bool = false
+) {
+  let style = NSMutableParagraphStyle()
+  style.lineBreakMode = .byTruncatingTail
+  let font: NSFont =
+    mono
+    ? .monospacedDigitSystemFont(ofSize: size, weight: .medium)
+    : .systemFont(ofSize: size, weight: .medium)
+  (text as NSString).draw(
+    in: NSRect(x: x, y: y, width: max(0, width), height: 19),
+    withAttributes: [.foregroundColor: color, .font: font, .paragraphStyle: style])
+}
+
+class Surface: NSView {
+  override var isFlipped: Bool { true }
+  override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+    trackingAreas.forEach { removeTrackingArea($0) }
+    addTrackingArea(
+      NSTrackingArea(
+        rect: .zero,
+        options: [.inVisibleRect, .activeInKeyWindow, .mouseMoved, .mouseEnteredAndExited],
+        owner: self, userInfo: nil))
+  }
+  func point(_ e: NSEvent) -> NSPoint { convert(e.locationInWindow, from: nil) }
+}
+
+// Lock the gesture after the first deliberate movement so a scrub can
+// continue outside the strip without becoming a drop (or changing clips).
+class RangeSurface: Surface {
+  var dragToken = ""
+  var rangeFrames = 0
+  func isScrub(from start: CGPoint, to end: CGPoint) -> Bool {
+    abs(end.y - start.y) < max(3, abs(end.x - start.x) * 0.25)
+  }
+  // Both endpoints live in this window. Keep the original mouse capture
+  // through release, even for fast drops that skip the destination on drag.
+  weak var destination: Timeline?
+  private var pending: String?
+  private let badge = NSTextField(labelWithString: "")
+  func dragRange(_ e: NSEvent) {
+    guard rangeFrames > 0, !dragToken.isEmpty, let parent = window?.contentView else { return }
+    pending = dragToken
+    badge.stringValue = "  Range   \(stamp(rangeFrames))"
+    badge.backgroundColor = ink
+    badge.drawsBackground = true
+    badge.textColor = selection
+    badge.frame.size = NSSize(width: 140, height: 22)
+    parent.addSubview(badge)
+    _ = trackRange(e)
+  }
+  func trackRange(_ e: NSEvent, finish: Bool = false) -> Bool {
+    guard let pending else { return false }
+    let p = badge.superview?.convert(e.locationInWindow, from: nil) ?? .zero
+    badge.setFrameOrigin(CGPoint(x: p.x + 10, y: p.y + 10))
+    let target = destination
+    let result = target?.preview(e, token: pending)
+    if finish {
+      cancelRange()
+      if let (lane, frame) = result { target?.drop(lane, frame) }
+    }
+    return true
+  }
+  func cancelRange() {
+    pending = nil
+    badge.removeFromSuperview()
+    destination?.hint = nil
+    destination?.needsDisplay = true
+  }
+}
+
+final class Browser: RangeSurface {
+  private var down: (id: Int, origin: CGPoint, film: Bool)?
+  private var scrubbing = false
+  var markStart = 0
+  var markEnd = 0
+  var media = [Media]()
+  var selected = -1
+  var proxies = Set<Int>()
+  var choose: (Int, Double?) -> Void = { _, _ in }
+  var images = [Int: [Int: NSImage]]()
+  var hover: CGPoint?
+  let row: CGFloat = 114
+  override func draw(_ dirtyRect: NSRect) {
+    box(bounds, ink)
+    if media.isEmpty { label("Import video to begin", 16, 20, bounds.width - 24, detail) }
+    for (i, m) in media.enumerated() {
+      let y = CGFloat(i) * row
+      if !dirtyRect.intersects(NSRect(x: 0, y: y, width: bounds.width, height: row)) { continue }
+      let w = bounds.width - 24
+      if m.id == selected {
+        box(NSRect(x: 5, y: y + 3, width: w + 14, height: row - 6), panelFill, 6)
+      }
+      let rect = NSRect(x: 12, y: y + 10, width: w, height: 57)
+      box(rect, .black, 4)
+      for n in 0..<3 {
+        let cell = NSRect(x: rect.minX + w * CGFloat(n) / 3, y: rect.minY, width: w / 3, height: 57)
+        if let img = images[m.id]?[n] { img.draw(in: cell) }
+      }
+      if m.kind == "audio" { label("Audio", 20, y + 30, w - 12, detail) }
+      if m.id == selected {
+        if m.frames > 0 && (markStart > 0 || markEnd < m.frames) {
+          let start = rect.minX + w * CGFloat(markStart) / CGFloat(m.frames)
+          let end = rect.minX + w * CGFloat(markEnd) / CGFloat(m.frames)
+          box(
+            NSRect(x: rect.minX, y: rect.minY, width: start - rect.minX, height: rect.height),
+            NSColor.black.withAlphaComponent(0.45))
+          box(
+            NSRect(x: end, y: rect.minY, width: rect.maxX - end, height: rect.height),
+            NSColor.black.withAlphaComponent(0.45))
+          box(NSRect(x: start, y: rect.maxY - 5, width: max(2, end - start), height: 4), selection)
+        }
+        accent.setStroke()
+        let outline = NSBezierPath(roundedRect: rect, xRadius: 3, yRadius: 3)
+        outline.lineWidth = 2
+        outline.stroke()
+      }
+      if let h = hover, rect.contains(h) {
+        box(NSRect(x: h.x, y: rect.minY, width: 2, height: 57), .white)
+      }
+      label(m.name, 12, y + 71, w)
+      let badge = proxies.contains(m.id) ? "Proxy" : m.kind == "video" ? "\(m.h)p" : m.kind
+      label("\(stamp(m.frames))    ·    \(badge)", 12, y + 89, w, detail, 11, mono: true)
+    }
+  }
+  override func mouseExited(with e: NSEvent) {
+    hover = nil
+    needsDisplay = true
+  }
+  private func location(_ p: CGPoint) -> (Int, Bool)? {
+    let i = Int(floor(p.y / row))
+    guard media.indices.contains(i), p.x >= 12 && p.x <= bounds.width - 12 else { return nil }
+    return (media[i].id, (10...67).contains(p.y - CGFloat(i) * row))
+  }
+  private func skim(_ id: Int, _ p: CGPoint) {
+    hover = p
+    needsDisplay = true
+    choose(id, max(0, min(1, (p.x - 12) / max(1, bounds.width - 24))))
+  }
+  override func mouseDown(with e: NSEvent) {
+    down = nil
+    scrubbing = false
+    let p = point(e)
+    guard let (id, film) = location(p) else { return }
+    choose(id, nil)
+    guard selected == id else { return }
+    down = (id, p, film)
+  }
+  override func mouseMoved(with e: NSEvent) {
+    let p = point(e)
+    guard !e.modifierFlags.contains(.option), let (id, film) = location(p), film else {
+      hover = nil
+      needsDisplay = true
+      return
+    }
+    skim(id, p)
+  }
+  override func mouseUp(with e: NSEvent) {
+    if trackRange(e, finish: true) { return }
+    if let down, down.film { skim(down.id, point(e)) }
+    down = nil
+  }
+  override func mouseDragged(with e: NSEvent) {
+    if trackRange(e) { return }
+    guard let start = down else { return }
+    let p = point(e)
+    if !scrubbing {
+      guard hypot(p.x - start.origin.x, p.y - start.origin.y) >= 4 else { return }
+      if !start.film || !isScrub(from: start.origin, to: p) {
+        down = nil
+        dragRange(e)
+        return
+      }
+      scrubbing = true
+    }
+    skim(start.id, p)
+  }
+}
+
+final class Strip: RangeSurface {
+  var length = 0, frameIndex = 0, lo = 0, hi = 0
+  var source = false, handle = false
+  var change: (Int) -> Void = { _ in }
+  var focus: () -> Void = {}
+  private var dragFrom: CGPoint?
+  private func x(_ f: Int) -> CGFloat { bounds.width * CGFloat(f) / CGFloat(max(1, length)) }
+  override func draw(_ dirtyRect: NSRect) {
+    box(bounds, ink)
+    guard length > 0 else { return }
+    if handle {
+      box(bounds, selection.withAlphaComponent(0.14), 5)
+      label("⠿  Drag range", 7, 4, bounds.width - 8, selection, 11)
+      return
+    }
+    box(NSRect(x: 0, y: 6, width: bounds.width, height: 19), panelFill, 3)
+    if source {
+      let r = NSRect(x: x(lo), y: 6, width: max(2, x(hi) - x(lo)), height: 19)
+      box(r, selection.withAlphaComponent(0.20), 3)
+      selection.setStroke()
+      let line = NSBezierPath(rect: r.insetBy(dx: 0.5, dy: 0.5))
+      line.lineWidth = 1.5
+      line.stroke()
+      if r.width > 110 { label("↔ Scrub    ↓ Drag", r.midX - 49, 8, 110, selection, 11) }
+    }
+    for n in 1..<20 {
+      box(
+        NSRect(x: bounds.width * CGFloat(n) / 20, y: 27, width: 1, height: n % 5 == 0 ? 7 : 3),
+        detail)
+    }
+    box(NSRect(x: x(frameIndex), y: 1, width: 2, height: 32), .white)
+  }
+  func skim(_ e: NSEvent) {
+    guard length > 0 else { return }
+    change(Int(CGFloat(length) * point(e).x / bounds.width))
+  }
+  override func mouseMoved(with e: NSEvent) {
+    if source && !e.modifierFlags.contains(.option) { skim(e) }
+  }
+  override func scrollWheel(with e: NSEvent) {
+    let delta =
+      abs(e.scrollingDeltaX) > abs(e.scrollingDeltaY) ? e.scrollingDeltaX : -e.scrollingDeltaY
+    if delta != 0 { change(frameIndex + Int(delta.rounded(.awayFromZero))) }
+  }
+  override func mouseDown(with e: NSEvent) {
+    focus()
+    let p = point(e)
+    if (handle && length > 0)
+      || source && p.x >= x(lo) && p.x <= x(hi) && (6...25).contains(p.y) && length > 0
+    {
+      dragFrom = p
+    } else {
+      skim(e)
+    }
+  }
+  override func mouseUp(with e: NSEvent) {
+    if trackRange(e, finish: true) { return }
+    if !handle { skim(e) }
+    dragFrom = nil
+  }
+  override func mouseDragged(with e: NSEvent) {
+    if trackRange(e) { return }
+    guard let origin = dragFrom else {
+      skim(e)
+      return
+    }
+    if hypot(point(e).x - origin.x, point(e).y - origin.y) < 4 { return }
+    dragFrom = nil
+    if !handle && isScrub(from: origin, to: point(e)) {
+      skim(e)
+      return
+    }
+    dragRange(e)
+  }
+}
+
+final class Timeline: Surface {
+  var edit: Edit?
+  var lanes: [Track] { edit?.tracks.filter { $0.kind == "video" || $0.kind == "audio" } ?? [] }
+  var playhead = 0, selected = -1
+  var zoom: CGFloat = 1
+  var left = 0
+  let ruler: CGFloat = 27, row: CGFloat = 36, inset: CGFloat = 94
+  var visible: Int { max(30, Int(CGFloat(max(300, edit?.length ?? 0)) * 1.03 / zoom)) }
+  var seek: (Int) -> Void = { _ in }
+  var drop: (Int, Int) -> Void = { _, _ in }
+  var dragToken = ""
+  var hint: (Int, Int)?
+  var rangeLength = 0
+  func px(_ f: Int) -> CGFloat {
+    inset + CGFloat(f - left) / CGFloat(visible) * (bounds.width - inset)
+  }
+  func frameAt(_ x: CGFloat) -> Int {
+    max(0, left + Int(((x - inset) / (bounds.width - inset) * CGFloat(visible)).rounded()))
+  }
+  func follow() {
+    if playhead < left || playhead >= left + visible { left = max(0, playhead - visible / 4) }
+    needsDisplay = true
+  }
+  override func draw(_ dirtyRect: NSRect) {
+    box(bounds, ink)
+    guard let edit else { return }
+    for i in 0..<8 {
+      let t = left + visible * i / 8
+      label(stamp(t), px(t) + 3, 6, 82, detail, 11, mono: true)
+    }
+    for (i, lane) in lanes.enumerated() {
+      let y = ruler + CGFloat(i) * row
+      label(lane.name, 12, y + 8, inset - 16, detail)
+      let area = NSRect(x: inset, y: y, width: bounds.width - inset, height: row - 2)
+      box(area, panelFill, 3)
+      NSGraphicsContext.saveGraphicsState()
+      area.clip()
+      for c in lane.clips {
+        let rect = NSRect(
+          x: px(c.start), y: y + 1, width: max(1, px(c.end) - px(c.start) - 1), height: row - 4)
+        box(
+          rect,
+          lane.kind == "video"
+            ? NSColor(red: 0.16, green: 0.35, blue: 0.54, alpha: 1)
+            : NSColor(red: 0.1, green: 0.39, blue: 0.33, alpha: 1), 4)
+        if c.id == selected {
+          selection.setStroke()
+          let border = NSBezierPath(rect: rect.insetBy(dx: 1, dy: 1))
+          border.lineWidth = 2
+          border.stroke()
+        }
+        let start = max(inset, rect.minX) + 7
+        label(edit.media(c.media)?.name ?? "Clip", start, y + 9, rect.maxX - start - 3)
+      }
+      if let (track, f) = hint, lane.id == track {
+        box(
+          NSRect(x: px(f), y: y, width: max(4, px(f + rangeLength) - px(f)), height: row - 2),
+          selection.withAlphaComponent(0.6), 3)
+      }
+      NSGraphicsContext.restoreGraphicsState()
+    }
+    if px(playhead) >= inset {
+      box(NSRect(x: px(playhead), y: 0, width: 2, height: bounds.height), accent)
+      box(NSRect(x: px(playhead) - 4, y: 0, width: 10, height: 6), accent, 2)
+    }
+  }
+  func lane(_ p: CGPoint) -> Track? {
+    guard p.y >= ruler && p.x >= inset else { return nil }
+    let i = Int((p.y - ruler) / row)
+    return lanes.indices.contains(i) ? lanes[i] : nil
+  }
+  override func mouseDown(with e: NSEvent) {
+    let p = point(e)
+    guard p.x >= inset else { return }
+    let f = frameAt(p.x)
+    selected = lane(p)?.clips.first { $0.start <= f && f < $0.end }?.id ?? -1
+    needsDisplay = true
+    seek(f)
+  }
+  override func mouseDragged(with e: NSEvent) { seek(frameAt(point(e).x)) }
+  override func mouseUp(with e: NSEvent) { if point(e).x >= inset { seek(frameAt(point(e).x)) } }
+  override func scrollWheel(with e: NSEvent) {
+    let delta =
+      abs(e.scrollingDeltaX) > abs(e.scrollingDeltaY) ? e.scrollingDeltaX : e.scrollingDeltaY
+    left = min(
+      max(0, (edit?.length ?? 0) - visible),
+      max(0, left - Int(delta * CGFloat(visible) / bounds.width)))
+    needsDisplay = true
+  }
+  func preview(_ event: NSEvent, token: String) -> (Int, Int)? {
+    let p = point(event)
+    defer { needsDisplay = true }
+    guard token == dragToken, bounds.contains(p), let lane = lane(p) else {
+      hint = nil
+      return nil
+    }
+    var f = frameAt(p.x)
+    let edges = [0, playhead] + lane.clips.flatMap { [$0.start, $0.end] }
+    if let edge = edges.min(by: { abs($0 - f) < abs($1 - f) }), abs(px(edge) - p.x) < 7 { f = edge }
+    hint = (lane.id, f)
+    return hint
+  }
+}

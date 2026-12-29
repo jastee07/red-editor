@@ -1,0 +1,603 @@
+import AVFoundation
+import AppKit
+import UniformTypeIdentifiers
+
+final class Button: NSButton {
+  var handler: () -> Void = {}
+  init(_ text: String, _ action: @escaping () -> Void) {
+    super.init(frame: .zero)
+    title = text
+    handler = action
+    target = self
+    self.action = #selector(performAction)
+    bezelStyle = .rounded
+    font = .systemFont(ofSize: 12, weight: .medium)
+  }
+  required init?(coder: NSCoder) { fatalError() }
+  @objc func performAction() { handler() }
+}
+func textField(_ title: String, _ size: CGFloat = 12, _ color: NSColor = detail) -> NSTextField {
+  let field = NSTextField(labelWithString: title)
+  field.textColor = color
+  field.font = .systemFont(ofSize: size, weight: .medium)
+  field.lineBreakMode = .byTruncatingTail
+  return field
+}
+func place(_ view: NSView, _ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) {
+  view.frame = NSRect(x: x, y: y, width: max(w, 1), height: max(h, 1))
+}
+struct Mark {
+  var lo: Int = 0, hi: Int = 0, cursor: Int = 0
+  mutating func setIn(_ f: Int) {
+    lo = f
+    hi = max(hi, f + 1)
+  }
+  mutating func setOut(_ f: Int) {
+    hi = f + 1
+    lo = min(lo, f)
+  }
+}
+
+final class Editor: Surface {
+  let source = Monitor(), program = Monitor(), browser = Browser(), timeline = Timeline()
+  let sourceBar = Strip(), programBar = Strip(), dragHandle = Strip()
+  private let scroll = NSScrollView()
+  private let title = textField("Red   /   Cuts", 15, .white), footage = textField("FOOTAGE", 11)
+  private let leftTitle = textField("SOURCE", 12), rightTitle = textField("TIMELINE", 12)
+  private let leftTime = textField("", 12, .white), rightTime = textField("", 12, .white)
+  private let range = textField("", 12, selection),
+    note = textField("Open a Red project or create a new one.")
+  private let progress = textField("", 11), warning = textField("", 11, selection)
+  private var top = [Button](), a = [Button](), b = [Button](), tools = [Button]()
+  private var sourceMode = "", timelineMode = ""
+  private var activeSource = true
+  private var root: URL?
+  private var project: Project?
+  private var library: Library?
+  private var queue = ProxyQueue()
+  private let thumbs = DispatchQueue(label: "red.thumbnails", qos: .utility)
+  private var marks = [Int: Mark]()
+  private var selected: Media? { project?.edit.media(browser.selected) }
+  private var busy = false
+  private var active: Monitor { activeSource ? source : program }
+  private var delayedSwap = false
+  private var token = UUID().uuidString
+  private var lastError = ""
+  private var observer: Any?
+  private let help =
+    "Skim sideways   ·   I / O mark range   ·   Drag down from footage or the yellow range   ·   E append   ·   W insert   ·   Space play   ·   ← → step"
+
+  override init(frame rect: NSRect) {
+    super.init(frame: rect)
+    wantsLayer = true
+    layer?.backgroundColor = ink.cgColor
+    scroll.documentView = browser
+    scroll.hasVerticalScroller = true
+    scroll.drawsBackground = false
+    scroll.scrollerStyle = .overlay
+    for view: RangeSurface in [browser, sourceBar, dragHandle] { view.destination = timeline }
+    sourceBar.source = true
+    dragHandle.handle = true
+    leftTime.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+    rightTime.font = leftTime.font
+    top = [
+      Button("Open…") { [weak self] in self?.openPanel() },
+      Button("New…") { [weak self] in self?.newProject() },
+      Button("Import…") { [weak self] in self?.importMedia() },
+      Button("Full editor") { [weak self] in self?.classic() },
+      Button("Export…") { [weak self] in self?.export() },
+    ]
+    top.last?.bezelColor = accent
+    a = [
+      Button("Play") { [weak self] in self?.play(true) },
+      Button("In   I") { [weak self] in self?.mark("i") },
+      Button("Out   O") { [weak self] in self?.mark("o") },
+      Button("Clear") { [weak self] in self?.mark("x") },
+    ]
+    b = [
+      Button("Play") { [weak self] in self?.play(false) },
+      Button("Append   E") { [weak self] in self?.placeRange(insert: false) },
+      Button("Insert   W") { [weak self] in self?.placeRange(insert: true) },
+    ]
+    tools = [
+      Button("Undo") { [weak self] in self?.commit(nil) },
+      Button("Redo") { [weak self] in self?.commit(nil, redo: true) },
+      Button("Split   S") { [weak self] in self?.split() },
+      Button("Remove") { [weak self] in self?.removeClip() },
+      Button("−") { [weak self] in self?.zoom(0.5) },
+      Button("+") { [weak self] in self?.zoom(2) },
+    ]
+    let views: [NSView] = [
+      title, footage, leftTitle, rightTitle, leftTime, rightTime, source, program,
+      sourceBar, programBar, dragHandle, scroll, timeline, range, note, progress, warning,
+    ]
+    for view in views { addSubview(view) }
+    for button in top + a + b + tools { addSubview(button) }
+    source.clicked = { [weak self] in self?.focus(true) }
+    program.clicked = { [weak self] in self?.focus(false) }
+    source.moved = { [weak self] in self?.refreshCursor(true) }
+    program.moved = { [weak self] in self?.refreshCursor(false) }
+    sourceBar.focus = source.clicked
+    programBar.focus = program.clicked
+    sourceBar.change = { [weak self] f in self?.jump(true, f) }
+    programBar.change = { [weak self] f in self?.jump(false, f) }
+    browser.choose = { [weak self] id, pos in self?.choose(id, pos) }
+    timeline.seek = programBar.change
+    timeline.drop = { [weak self] track, at in self?.placeRange(insert: true, track: track, at: at)
+    }
+    sync()
+    observer = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
+      guard let self, self.window?.isKeyWindow == true, self.window?.attachedSheet == nil else {
+        return e
+      }
+      if e.keyCode == 53, NSEvent.pressedMouseButtons != 0 {
+        for view: RangeSurface in [self.browser, self.sourceBar, self.dragHandle] {
+          view.cancelRange()
+        }
+        return nil
+      }
+      return self.key(e) ? nil : e
+    }
+    Timer.scheduledTimer(withTimeInterval: 0.35, repeats: true) { [weak self] _ in self?.check() }
+  }
+  required init?(coder: NSCoder) { fatalError() }
+  override func layout() {
+    super.layout()
+    let w = bounds.width
+    let h = bounds.height
+    let sidebar = min(300, max(205, w * 0.20))
+    let col = floor((w - sidebar - 42) / 2)
+    let x = sidebar + 14
+    let y = x + col + 14
+    let bottom = h - max(215, CGFloat(timeline.lanes.count) * timeline.row + 62)
+    let viewer = max(130, bottom - 199)
+    place(title, 15, 13, w - 790, 24)
+    var offset: CGFloat = w - 12
+    for (button, width) in zip(top.reversed(), [85, 100, 83, 66, 75] as [CGFloat]) {
+      offset -= width
+      place(button, offset, 7, width - 4, 32)
+    }
+    place(progress, max(150, offset - 345), 15, 330, 18)
+    place(footage, 13, 54, sidebar - 24, 20)
+    place(scroll, 0, 78, sidebar, bottom - 83)
+    browser.frame = NSRect(
+      x: 0, y: 0, width: scroll.contentSize.width,
+      height: max(scroll.contentSize.height, CGFloat(browser.media.count) * browser.row))
+    for (origin, header, clock, view, bar, buttons) in [
+      (x, leftTitle, leftTime, source, sourceBar, a),
+      (y, rightTitle, rightTime, program, programBar, b),
+    ] {
+      place(header, origin, 54, col - 154, 20)
+      place(clock, origin + col - 153, 54, 153, 20)
+      place(view, origin, 78, col, viewer)
+      place(bar, origin, 78 + viewer, col, 35)
+      var dx = origin - 4
+      for button in buttons {
+        let width = max(62, button.intrinsicContentSize.width) + 4
+        place(button, dx, viewer + 117, width - 4, 30)
+        dx += width
+      }
+    }
+    place(range, x, viewer + 152, col - 97, 20)
+    place(dragHandle, x + col - 95, viewer + 148, 95, 23)
+    place(warning, y, viewer + 152, col, 20)
+    var dx: CGFloat = 8
+    for button in tools {
+      let width = max(42, button.intrinsicContentSize.width)
+      place(button, dx, bottom - 24, width - 4, 28)
+      dx += width
+    }
+    place(timeline, 0, bottom + 8, w, h - bottom - 37)
+    place(note, 14, h - 23, w - 28, 20)
+  }
+  override func draw(_ dirtyRect: NSRect) {
+    box(NSRect(x: 0, y: 0, width: bounds.width, height: 44), panelFill)
+    box(NSRect(x: 0, y: bounds.height - 29, width: bounds.width, height: 29), panelFill)
+    box(NSRect(x: 0, y: 0, width: 5, height: 44), accent)
+  }
+
+  func openPanel() {
+    let p = NSOpenPanel()
+    p.canChooseFiles = false
+    p.canChooseDirectories = true
+    p.directoryURL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Red")
+    p.prompt = "Open project"
+    if p.runModal() == .OK, let url = p.url { open(url) }
+  }
+  func newProject() {
+    let p = NSSavePanel()
+    p.title = "New Red project"
+    p.nameFieldStringValue = "Untitled video"
+    p.directoryURL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Red")
+    guard p.runModal() == .OK, let url = p.url, !FileManager.default.fileExists(atPath: url.path)
+    else {
+      return
+    }
+    do {
+      try run(engine, ["new", url.path, "youtube"])
+      open(url)
+    } catch { report(error) }
+  }
+  func open(_ folder: URL) {
+    guard !busy else { return }
+    let dir = URL(fileURLWithPath: folder.path, isDirectory: true)
+    do {
+      let p = try Project.read(dir)
+      queue.cancel()
+      queue = ProxyQueue()
+      library = Library(dir)
+      root = dir
+      sourceMode = ""
+      source.load(nil, length: 0, at: 0)
+      timelineMode = ""
+      program.load(nil, length: 0, at: 0)
+      browser.selected = -1
+      marks.removeAll()
+      browser.images.removeAll()
+      timeline.left = 0
+      timeline.zoom = 1
+      progress.stringValue = ""
+      title.stringValue = "Red   /   \(dir.lastPathComponent)"
+      window?.title = "Red Cuts  —  \(dir.lastPathComponent)"
+      UserDefaults.standard.set(dir.path, forKey: "redCutsLastProject")
+      apply(p)
+      note.stringValue = help
+    } catch { report(problem("Choose a Red project folder. \(error.localizedDescription)")) }
+  }
+  private func apply(_ p: Project) {
+    guard let root, let lib = library else { return }
+    project = p
+    token = UUID().uuidString
+    timeline.edit = p.edit
+    timeline.selected = -1
+    let media = p.edit.media.filter { $0.kind == "video" || $0.kind == "audio" }
+    browser.media = media
+    for m in media where m.eligible {
+      if let url = try? m.proxy(root), FileManager.default.fileExists(atPath: url.path) {
+        lib.proxies[m.id] = url
+      } else {
+        lib.proxies.removeValue(forKey: m.id)
+        queue.add(
+          m, root: root,
+          progress: { [weak self] message in
+            if self?.library === lib { self?.progress.stringValue = message }
+          },
+          done: { [weak self] ready in
+            guard let self, self.library === lib else { return }
+            if let ready {
+              lib.proxies[m.id] = ready
+              self.delayedSwap = true
+              self.progress.stringValue = "Proxy ready  ·  \(m.name)"
+            } else {
+              self.progress.stringValue = "Using original  ·  \(m.name)"
+            }
+          })
+      }
+    }
+    browser.proxies = Set(lib.proxies.keys)
+    for m in media where m.kind == "video" && browser.images[m.id] == nil {
+      thumbnails(m, lib)
+    }
+    if media.isEmpty {
+      browser.selected = -1
+      sourceMode = ""
+      source.load(nil, length: 0, at: 0)
+    }
+    if selected == nil,
+      let m = media.first(where: { $0.id == p.edit.main?.clips.first?.media }) ?? media.first
+    {
+      choose(m.id, nil)
+    }
+    rebuild()
+    needsLayout = true
+    browser.needsDisplay = true
+    sync()
+  }
+  private func thumbnails(_ m: Media, _ lib: Library) {
+    let asset = lib.asset(m, video: true)
+    browser.images[m.id] = [:]
+    thumbs.async {
+      let generator = AVAssetImageGenerator(asset: asset)
+      generator.maximumSize = CGSize(width: 220, height: 128)
+      generator.appliesPreferredTrackTransform = true
+      for n in 0..<3 {
+        if let img = try? generator.copyCGImage(
+          at: time(m.frames * (2 * n + 1) / 6), actualTime: nil)
+        {
+          DispatchQueue.main.async { [weak self] in
+            guard let self, self.library === lib else { return }
+            self.browser.images[m.id]?[n] = NSImage(cgImage: img, size: .zero)
+            self.browser.needsDisplay = true
+          }
+        }
+      }
+    }
+  }
+  private func rebuild() {
+    guard let edit = project?.edit, let library else { return }
+    do {
+      let (item, simple) = try library.timeline(edit)
+      warning.stringValue =
+        simple
+        ? "Cuts preview  ·  Check effects in Full editor"
+        : "Original audio  ·  Export uses originals"
+      timelineMode = library.videoLabel(item)
+      program.load(item, length: edit.length, at: program.cursorFrame)
+    } catch {
+      timelineMode = ""
+      program.load(nil, length: 0, at: 0)
+      report(error)
+    }
+  }
+  private func choose(_ id: Int, _ pos: Double?, force: Bool = false) {
+    guard let lib = library, let m = project?.edit.media(id) else { return }
+    if browser.selected != id || force {
+      do {
+        let item = try lib.source(m)
+        browser.selected = id
+        token = UUID().uuidString
+        let mark = marks[id] ?? Mark(hi: m.frames)
+        marks[id] = mark
+        sourceMode = lib.videoLabel(item)
+        source.load(item, length: m.frames, at: mark.cursor)
+        sync()
+        browser.needsDisplay = true
+      } catch {
+        report(error)
+        return
+      }
+    }
+    if let pos { jump(true, Int(pos * Double(m.frames))) } else { focus(true) }
+  }
+  private func check() {
+    if delayedSwap && !source.playing && !program.playing && NSEvent.pressedMouseButtons == 0 {
+      delayedSwap = false
+      let wasSource = activeSource
+      browser.proxies = Set(library?.proxies.keys.map { $0 } ?? [])
+      choose(browser.selected, nil, force: true)
+      rebuild()
+      focus(wasSource)
+    }
+    for monitor in [source, program] {
+      if let err = monitor.player.currentItem?.error, lastError != err.localizedDescription {
+        lastError = err.localizedDescription
+        monitor.pause()
+        report(err)
+      }
+    }
+  }
+  // A clock tick or skim should not rebuild labels, buttons, or the other viewer.
+  private func refreshCursor(_ left: Bool) {
+    let monitor = left ? source : program
+    let bar = left ? sourceBar : programBar
+    let clock = left ? leftTime : rightTime
+    let button = (left ? a : b).first
+    let action = monitor.playing ? "Pause" : "Play"
+    if button?.title != action { button?.title = action }
+    bar.length = monitor.length
+    bar.frameIndex = monitor.cursorFrame
+    bar.needsDisplay = true
+    clock.stringValue = stamp(monitor.cursorFrame) + "  /  " + stamp(monitor.length)
+    if left {
+      marks[browser.selected]?.cursor = source.cursorFrame
+    } else {
+      timeline.playhead = program.cursorFrame
+      timeline.follow()
+    }
+  }
+  private func sync() {
+    let id = browser.selected
+    let mark = marks[id] ?? Mark(hi: 0)
+    sourceBar.lo = mark.lo
+    sourceBar.hi = mark.hi
+    for view: RangeSurface in [browser, sourceBar, dragHandle] {
+      view.dragToken = token
+      view.rangeFrames = mark.hi - mark.lo
+    }
+    if browser.markStart != mark.lo || browser.markEnd != mark.hi {
+      browser.markStart = mark.lo
+      browser.markEnd = mark.hi
+      browser.needsDisplay = true
+    }
+    dragHandle.length = mark.hi - mark.lo
+    dragHandle.hi = dragHandle.length
+    dragHandle.needsDisplay = true
+    timeline.dragToken = token
+    timeline.rangeLength = mark.hi - mark.lo
+    leftTitle.stringValue = ["SOURCE", sourceMode, selected?.name ?? "Choose footage"].filter {
+      !$0.isEmpty
+    }.joined(separator: "   /   ")
+    rightTitle.stringValue = ["TIMELINE", timelineMode, project?.edit.main?.name ?? "Main"].filter {
+      !$0.isEmpty
+    }.joined(separator: "   /   ")
+    leftTitle.textColor = activeSource ? accent : detail
+    rightTitle.textColor = activeSource ? detail : accent
+    refreshCursor(true)
+    refreshCursor(false)
+    range.stringValue =
+      mark.hi > 0
+      ? "I   \(stamp(mark.lo))     O   \(stamp(mark.hi-1))     ·     \(stamp(mark.hi-mark.lo)) selected"
+      : ""
+    for button in top + tools + a + b { button.isEnabled = !busy && project != nil }
+    top[0].isEnabled = !busy
+    top[1].isEnabled = !busy
+    top[3].isEnabled = !busy
+  }
+  private func focus(_ left: Bool) {
+    activeSource = left
+    sync()
+  }
+  private func jump(_ left: Bool, _ f: Int) {
+    if activeSource != left { focus(left) }
+    let target = max(0, min(active.length - 1, f))
+    if !active.playing && active.cursorFrame == target { return }
+    active.seek(target)
+  }
+  private func play(_ left: Bool) {
+    activeSource = left
+    (left ? program : source).pause()
+    active.toggle()
+    sync()
+  }
+  private func mark(_ key: String) {
+    guard let m = selected else { return }
+    let f = source.cursorFrame
+    if key == "i" {
+      marks[m.id]?.setIn(f)
+    } else if key == "o" {
+      marks[m.id]?.setOut(f)
+    } else {
+      marks[m.id] = Mark(hi: m.frames, cursor: f)
+    }
+    token = UUID().uuidString
+    focus(true)
+  }
+  private func key(_ e: NSEvent) -> Bool {
+    let k = e.charactersIgnoringModifiers?.lowercased() ?? ""
+    if e.modifierFlags.contains(.command) {
+      switch k {
+      case "z": commit(nil, redo: e.modifierFlags.contains(.shift))
+      case "o": openPanel()
+      case "i": importMedia()
+      case "b": split()
+      default: return false
+      }
+      return true
+    }
+    if e.keyCode == 123 || e.keyCode == 124 {
+      jump(
+        activeSource,
+        active.cursorFrame + (e.keyCode == 123 ? -1 : 1)
+          * (e.modifierFlags.contains(.shift) ? 30 : 1))
+      return true
+    }
+    if e.isARepeat { return true }
+    switch k {
+    case " ": play(activeSource)
+    case "i", "o", "x": mark(k)
+    case "e", "w": placeRange(insert: k == "w")
+    case "s": split()
+    case "+", "=": zoom(2)
+    case "-": zoom(0.5)
+    case "\t": focus(!activeSource)
+    default: return false
+    }
+    return true
+  }
+  private func zoom(_ multiplier: CGFloat) {
+    timeline.zoom = min(256, max(1, timeline.zoom * multiplier))
+    timeline.left = max(0, program.cursorFrame - timeline.visible / 2)
+    if timeline.zoom == 1 { timeline.left = 0 }
+    timeline.needsDisplay = true
+  }
+  private func placeRange(insert: Bool, track: Int? = nil, at: Int? = nil) {
+    guard let edit = project?.edit, let m = selected, let mark = marks[m.id],
+      let target = edit.tracks.first(where: { $0.id == (track ?? edit.main?.id) })
+    else { return }
+    guard !target.hidden && !target.muted && target.kind == m.kind else {
+      report(problem("Choose a visible, enabled \(m.kind) track for this range."))
+      return
+    }
+    let f = at ?? (insert ? program.cursorFrame : target.clips.map(\.end).max() ?? 0)
+    let span = mark.hi - mark.lo
+    let overlap = target.clips.contains { $0.start < f + span && $0.end > f }
+    let ripple = target.id == edit.main?.id && insert && (track == nil || overlap)
+    if overlap && !ripple {
+      report(problem("Choose a free space on this track."))
+      return
+    }
+    commit(
+      [
+        "do": "place", "track": target.id, "media": m.id, "from": Double(mark.lo) / 30,
+        "to": Double(mark.hi) / 30, "start": Double(f) / 30, "insert": ripple,
+      ], at: f)
+  }
+  private func split() {
+    guard let edit = project?.edit else { return }
+    let f = program.cursorFrame
+    let clip =
+      edit.tracks.flatMap(\.clips).first { $0.id == timeline.selected }
+      ?? edit.main?.clips.first { $0.start < f && $0.end > f }
+    guard let clip, clip.start < f && f < clip.end else {
+      report(problem("Place the playhead inside the clip."))
+      return
+    }
+    commit(["do": "split", "clip": clip.id, "at": Double(f) / 30])
+  }
+  private func removeClip() {
+    guard timeline.selected >= 0 else {
+      report(problem("Select a timeline clip first."))
+      return
+    }
+    commit(["do": "remove", "clip": timeline.selected, "ripple": false])
+  }
+  private func commit(_ action: Object?, redo: Bool = false, at: Int? = nil) {
+    guard let p = project else { return }
+    work("Saving edit…", at: at) { root in try p.change(root, action: action, redo: redo) }
+  }
+  private func importMedia() {
+    guard !busy, root != nil else { return }
+    let p = NSOpenPanel()
+    p.allowsMultipleSelection = true
+    p.allowedContentTypes = [.movie, .audio]
+    if p.runModal() == .OK {
+      let paths = p.urls.map(\.path)
+      work("Importing…") { root in try run(engine, ["ingest", root.path] + paths) }
+    }
+  }
+  private func export() {
+    let p = NSSavePanel()
+    p.nameFieldStringValue = "Final.mp4"
+    p.allowedContentTypes = [.mpeg4Movie]
+    if p.runModal() == .OK, let path = p.url?.path {
+      work("Exporting original media…", success: "Exported to \(path)") { root in
+        try run(engine, ["export", root.path, path])
+      }
+    }
+  }
+  private func work(
+    _ message: String, at: Int? = nil, success: String? = nil,
+    _ task: @escaping (URL) throws -> Void
+  ) {
+    guard !busy, let root else { return }
+    source.pause()
+    program.pause()
+    busy = true
+    sync()
+    note.stringValue = message
+    DispatchQueue.global(qos: .userInitiated).async {
+      let result = Result { try task(root) }
+      let fresh = try? Project.read(root)
+      DispatchQueue.main.async {
+        self.busy = false
+        if let fresh { self.apply(fresh) }
+        switch result {
+        case .success:
+          self.note.stringValue = success ?? self.help
+          if let at { self.jump(false, at) }
+        case .failure(let error): self.report(error)
+        }
+        self.sync()
+      }
+    }
+  }
+  private func classic() {
+    guard !busy else { return }
+    let p = Process()
+    p.executableURL = engine
+    p.arguments = root.map { [$0.path] } ?? []
+    do {
+      try p.run()
+      NSApp.terminate(nil)
+    } catch { report(error) }
+  }
+  func stop() {
+    queue.cancel()
+    source.pause()
+    program.pause()
+  }
+  private func report(_ error: Error) {
+    note.stringValue = error.localizedDescription
+    note.toolTip = note.stringValue
+  }
+}

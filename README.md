@@ -30,7 +30,8 @@ You need macOS 15 or newer on Apple Silicon, and [Homebrew](https://brew.sh). Fo
 
 ```sh
 xcode-select --install
-brew install ffmpeg-full && brew link --force ffmpeg-full
+brew install ffmpeg-full
+export PATH="$(brew --prefix ffmpeg-full)/bin:$PATH"
 
 curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh && sh install.sh
 export PATH="$HOME/.blood/bin:$PATH"
@@ -59,6 +60,22 @@ tools/cloud-run.sh ./red doctor
 ```
 
 Use `tools/cloud-run.sh` for commands that need Blood or the Linux desktop build. For a CLI-only build, run `tools/cloud-run.sh blood build red.cli.main -o build/red-cli`.
+
+## Red Cuts on Mac
+
+Open the packaged Mac app to use two independent viewers. Choose **Open** for a Red project folder or **New** for a fresh one, then **Import**. The app remembers the last project. On first launch it opens the sole project in `~/Red` if there is exactly one.
+
+- Move or drag sideways across the filmstrip or source ruler to skim, even inside a marked range. Hold Option to suppress hover skimming. Scroll over a viewer ruler for small adjustments.
+- Press **I** and **O** to include the first and last frames. **X** clears the marks. Each source keeps its marks during the session. Time displays use minutes, seconds and frames on Red’s 30 fps edit clock.
+- Drag down from the filmstrip or yellow selection to a lane. You can also drag the filename or **Drag range**. Release outside a lane to cancel. **E** appends to Main. **W** inserts at the timeline playhead and shifts later edits. Use a free space for B-roll or audio.
+- Click either viewer or press Tab to switch focus. Space plays or pauses. Left and Right step one frame, Shift steps one second. Click or drag on the lower timeline to seek. Use + and − to zoom.
+- **Full editor** opens the same project in Red and closes Cuts. Use it to check effects, text, graphics, unusual framing, speed curves and final sound. Cuts previews basic video cuts, B-roll and track audio. It does not reproduce every effect. Export uses the Red engine and original paths.
+
+The viewer headers show which video is loaded. **Proxy** means every video segment uses a proxy. **Mixed** means the timeline combines proxy and original video. **Original** means the viewer uses source video.
+
+SDR footage above 1280×720 gets a local video-only H.264 proxy in `~/Library/Caches/Red/Proxies`. Source audio stays on its original clock. The app keeps using originals while encoding and switches when paused. If validation fails, it keeps the original. Quit Red before clearing this cache. Red rebuilds missing proxies.
+
+Build the Mac bundle with `app/mac/bundle_macos.sh ./red Red.app`. Use `Red.app/Contents/MacOS/red cuts FOLDER` for the two viewers and `Red.app/Contents/MacOS/red FOLDER` for the full editor. The regular build finds Homebrew tools on the Mac. The optional local packaging setting `RED_FFMPEG_PREFIX` expects the custom FFmpeg layout described in [the Mac test notes](docs/mac-cuts.md).
 
 ## Make a video
 
@@ -362,6 +379,8 @@ Run `python3 tools/test_relink.py /tmp/red-cli` to check missing media, incompat
 Run `python3 tools/test_recordings.py /tmp/red-cli` for a two-recording evaluation. It uses a local Whisper test double, real FFmpeg scene changes and an exported MP4 whose frame count is checked against the proposed edit.
 
 Run `python3 tools/test_frames.py /tmp/red-cli` to compare preview stills and the exported video against known brightness levels at every frame of a short edit with reordered shots, a gap and reused footage.
+
+Run `python3 tools/test_mic_cut.py /tmp/red-cli` to check external microphone sync through a ripple cut, undo, redo, reopen and export.
 
 Run `python3 tools/test_corrections.py /tmp/red-cli` to check corrected captions through recuts, regeneration, export and undo.
 

@@ -24,12 +24,6 @@
 	<string>Check microphone levels, record voiceovers and dictate editing instructions.</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
-	<!-- Opened from Finder, an app does not get the shell's PATH, so Homebrew's programs are named here. -->
-	<key>LSEnvironment</key>
-	<dict>
-		<key>PATH</key>
-		<string>/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
-	</dict>
 	<key>NSSupportsAutomaticGraphicsSwitching</key>
 	<true/>
 </dict>

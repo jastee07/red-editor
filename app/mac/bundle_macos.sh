@@ -62,13 +62,51 @@ sips -z 1024 1024 "$icon_png" --out "$iconset/icon_512x512@2x.png" >/dev/null
 icns="$tmpdir/AppIcon.icns"
 iconutil -c icns "$iconset" -o "$icns"
 
-rm -rf "$output_app_path"
-mkdir -p "$output_app_path/Contents/MacOS" "$output_app_path/Contents/Resources"
-cp "$info_plist" "$output_app_path/Contents/Info.plist"
-cp "$icns" "$output_app_path/Contents/Resources/AppIcon.icns"
-cp "$binary_path" "$output_app_path/Contents/MacOS/red"
-chmod +x "$output_app_path/Contents/MacOS/red"
+# Match the built binary, including Intel builds packaged on Apple Silicon.
+archs=$(lipo -archs "$binary_path")
+set --
+for arch in $archs; do
+  set -- "$@" -arch "$arch"
+done
+clang "$@" -mmacosx-version-min=15.0 -Wall -Wextra -Os "$script_dir/launcher.c" -o "$tmpdir/red"
+
+# Sign in temporary storage before Finder can add metadata to the bundle.
+bundle="$tmpdir/Red.app"
+mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
+cp -X "$info_plist" "$bundle/Contents/Info.plist"
+if [ -n "${RED_CUTS_ID:-}" ]; then
+  plutil -replace CFBundleIdentifier -string "$RED_CUTS_ID" "$bundle/Contents/Info.plist"
+  plutil -replace CFBundleName -string 'Red Cuts' "$bundle/Contents/Info.plist"
+  plutil -replace CFBundleDisplayName -string 'Red Cuts' "$bundle/Contents/Info.plist"
+fi
+cp -X "$icns" "$bundle/Contents/Resources/AppIcon.icns"
+cp -X "$binary_path" "$bundle/Contents/MacOS/red-engine"
+cp -X "$tmpdir/red" "$bundle/Contents/MacOS/red"
+chmod +x "$bundle/Contents/MacOS/red-engine"
+
+# The Mac cutting workspace shares the same project and CLI as the full editor.
+for arch in $archs; do
+  swiftc -swift-version 5 -target "$arch-apple-macosx15.0" -O -module-name RedCuts \
+    "$script_dir"/Cuts/*.swift -o "$tmpdir/cuts-$arch"
+done
+lipo -create "$tmpdir"/cuts-* -output "$bundle/Contents/MacOS/red-cuts"
+cp -X "$script_dir/proxy.sh" "$bundle/Contents/Resources/proxy.sh"
+if [ -n "${RED_FFMPEG_PREFIX:-}" ]; then
+  mkdir -p "$bundle/Contents/Helpers" "$bundle/Contents/Frameworks"
+  for tool in ffmpeg ffprobe; do
+    cp -X "$RED_FFMPEG_PREFIX/bin/$tool" "$bundle/Contents/Helpers/$tool"
+  done
+  for lib in libvidstab.1.2.dylib libzimg.2.dylib; do
+    cp -X "$RED_FFMPEG_PREFIX/lib/$lib" "$bundle/Contents/Frameworks/"
+    for tool in ffmpeg ffprobe; do
+      install_name_tool -change "@executable_path/../lib/$lib" "@executable_path/../Frameworks/$lib" "$bundle/Contents/Helpers/$tool"
+    done
+  done
+fi
 
 if command -v codesign >/dev/null 2>&1; then
-  codesign --force --deep --sign - "$output_app_path"
+  codesign --force --deep --sign - "$bundle"
 fi
+
+rm -rf "$output_app_path"
+ditto "$bundle" "$output_app_path"
