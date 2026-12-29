@@ -5,7 +5,7 @@ namespace red
 pub const PANEL: f64 = 246.0
 
 @derive(Copy, Eq)
-pub enum Knob { Brightness, Contrast, Warmth, Colour, Shadows, Highlights, Volume, Clean, Voice, Bass, Treble, Size, Zoom }
+pub enum Knob { Brightness, Contrast, Warmth, Colour, Shadows, Highlights, Volume, Clean, Voice, Bass, Treble, Size, Zoom, Across, Down }
 
 /// A knob's name, lowest and highest value, and the value that changes nothing.
 pub fn Knob.about(k: Knob) -> (str, i64, i64, i64) {
@@ -23,6 +23,8 @@ pub fn Knob.about(k: Knob) -> (str, i64, i64, i64) {
         .Treble => ("Treble", -12, 12, 0)
         .Size => ("Size", 20, 300, 100)
         .Zoom => ("Slow zoom in", 100, 150, 100)
+        .Across => ("Left or right", 0, 100, 50)
+        .Down => ("Up or down", 0, 100, 50)
     }
 }
 
@@ -41,6 +43,8 @@ pub fn Knob.of(k: Knob, c: Clip) -> i64 {
         .Treble => c.treble
         .Size => c.scale
         .Zoom => c.zoom_to
+        .Across => c.focus_x
+        .Down => c.focus_y
     }
 }
 
@@ -60,6 +64,8 @@ pub fn Knob.style(k: Knob, value: i64) -> Style {
         .Treble => Style { treble: v }
         .Size => Style { scale: v }
         .Zoom => Style { zoom_from: .Some(100), zoom_to: v }
+        .Across => Style { focus_x: v }
+        .Down => Style { focus_y: v }
     }
 }
 
@@ -78,6 +84,7 @@ pub fn Knob.word(k: Knob) -> str {
         .Bass | .Treble => "EQ"
         .Size => ""
         .Zoom => "Slow zoom"
+        .Across | .Down => ""
     }
 }
 
@@ -122,6 +129,7 @@ pub fn clip_panel(s: Model, c: Clip, kind: TrackKind, mut v: ui.View<Msg>) {
             topic_link(mut v, "textwords", "Words for text", .Text)
         }
         if kind == .Video {
+            if media is .Some(m) { framing(s, c, m, mut v) }
             group(mut v, "Picture", c.graded(), true)
             if idle { press(mut v, "color", "Fix the colour", .Plain, .Fix { what: "color" }) }
             for k in PICTURE { knob(s, c, k, mut v) }
@@ -140,6 +148,24 @@ pub fn clip_panel(s: Model, c: Clip, kind: TrackKind, mut v: ui.View<Msg>) {
             }
         }
     }
+}
+
+/// How a picture of another shape sits in the frame. It keeps its proportions either way.
+priv fn framing(s: Model, c: Clip, m: Media, mut v: ui.View<Msg>) {
+    let (fw, fh) = s.shown.format.size()
+    // Positive when the picture is wider than the frame, negative when it is taller.
+    let wider = m.w * fh - m.h * fw
+    if m.w <= 0 || m.h <= 0 || wider == 0 { return }
+    let head = v.style(ui.Style { pad: ui.Insets { left: 0.0, right: 0.0, top: 8.0, bottom: 0.0 } })
+    v.row("gframe", ui.Box { h: .Fixed(34.0), align: .Center, style: head }) { mut v =>
+        v.text("n", "Frame", words(mut v, 13.0, ui.FACE_SEMIBOLD, c_soft()))
+    }
+    press(mut v, "fill", "Fill the frame (crop)", if c.fit == .Cover { .Main } else { .Plain }, .Framing { fit: .Cover, all: false })
+    press(mut v, "bars", "Show all of it (bars)", if c.fit == .Contain { .Main } else { .Plain }, .Framing { fit: .Contain, all: false })
+    press(mut v, "blur", "Show all of it (blur)", if c.fit == .Blur { .Main } else { .Plain }, .Framing { fit: .Blur, all: false })
+    press(mut v, "every", "Use this for every clip", .Quiet, .Framing { fit: c.fit, all: true })
+    // Which part stays when cropping. A clip that follows its subject already decides that.
+    if c.fit == .Cover && c.follow.is_empty() { knob(s, c, if wider > 0 { .Across } else { .Down }, mut v) }
 }
 
 priv fn group(mut v: ui.View<Msg>, name: str, changed: bool, picture: bool) {

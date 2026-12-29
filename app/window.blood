@@ -93,6 +93,7 @@ pub enum Msg {
     Slide { knob: Knob, value: i64 }
     Slid
     Reset { picture: bool }
+    Framing { fit: Fit, all: bool }
     Fix { what: str }
     Wording { text: str }
     Reword
@@ -173,6 +174,9 @@ pub struct Model {
     /// The template that Delete was pressed on once.
     doomed: str = ""
     picture: ui.ImageId
+    /// The size of that picture, which may still be from before the shape changed.
+    picture_w: u64 = 0
+    picture_h: u64 = 0
     posters: Vec<(u64, ui.ImageId)> = []
     /// How loud each file is, frame by frame.
     levels: Vec<(u64, Vec<u8>)> = []
@@ -738,6 +742,20 @@ pub fn update(mut s: Model, move m: Msg, mut c: ui.Cmds<Msg>) needs { std.sys.Fs
             let id = s.selected
             s.look_at_clip()
             s.act(if picture { "Put the colours back" } else { "Put the sound back" }, [.Set { clip: id, style: as_shot(picture) }])
+        }
+        .Framing { fit, all } => {
+            let id = s.selected
+            s.look_at_clip()
+            let changes: Vec<Action> = []
+            for t in s.shown.tracks {
+                if t.kind != .Video { continue }
+                for c in t.clips {
+                    // Zooming in on a detail needs a filled frame, so those clips stay as they are.
+                    if c.media == 0 || c.fit == fit || (fit != .Cover && c.zoom is .Some(_)) { continue }
+                    if all || c.id == id { changes.push(.Set { clip: c.id, style: Style { fit: .Some(fit) } }) }
+                }
+            }
+            if !changes.is_empty() { s.act("Changed how the picture fills the frame", changes) }
         }
         .Fix { what } => {
             if !s.fixing.is_empty() { return }

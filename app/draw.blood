@@ -539,12 +539,30 @@ priv fn fit_in(f: Format, w: f32, h: f32) -> (f32, f32) {
     (std.f32.max(std.f32.floor(fw.to_f32() * scale), 16.0), std.f32.max(std.f32.floor(fh.to_f32() * scale), 16.0))
 }
 
+/// The size to draw a picture of `size` in a box `w` by `h`. A picture made before the shape changed
+/// keeps its own proportions, with bars, until the new one arrives.
+priv fn unsquished(size: (u64, u64), w: f32, h: f32) -> (f32, f32) {
+    let (iw, ih) = size
+    if iw == 0 || ih == 0 { return (w, h) }
+    let (iw, ih) = (iw.to_f64().to_f32(), ih.to_f64().to_f32())
+    let (across, down) = (w / iw, h / ih)
+    // Rounding a preview to whole pixels must not leave a hairline.
+    if (across / down - 1.0).abs() < 0.02 { return (w, h) }
+    let k = std.f32.min(across, down)
+    (iw * k, ih * k)
+}
+
 priv fn stage(s: Model, w: f32, h: f32, mut v: ui.View<Msg>) {
     let (pw, ph) = fit_in(s.shown.format, w - 32.0, h - 8.0)
     v.col("stage", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
         let black = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x000000, 1.0)), clip_children: true })
         v.stack("picture", ui.Box { w: .Fixed(pw), h: .Fixed(ph), style: black }) { mut v =>
-            if s.shown.length() > 0 && !s.picture.is_none() { v.image("frame", ui.Size { w: pw, h: ph }, s.picture) }
+            if s.shown.length() > 0 && !s.picture.is_none() { 
+                let (iw, ih) = unsquished((s.picture_w, s.picture_h), pw, ph)
+                v.col("framed", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                    v.image("frame", ui.Size { w: iw, h: ih }, s.picture)
+                }
+            }
             if s.shown.length() == 0 || (s.picture.is_none() && !s.notice.is_empty()) {
                 v.col("preview-help", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 10.0 }) { mut v =>
                     if s.shown.length() == 0 {

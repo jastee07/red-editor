@@ -53,6 +53,7 @@ struct Clip: Decodable {
     let id: Int, media: Int?, start: Int, len: Int, src_in: Int, speed: Int, volume: Int
     let brightness: Int, contrast: Int, saturation: Int, scale: Int, fade_in: Int, fade_out: Int
     let speed_keys: [Key]?
+    let fit: String?, focus_x: Int?, focus_y: Int?
     struct Key: Decodable {}
     var end: Int { start + len }
 }
@@ -65,6 +66,15 @@ struct Edit: Decodable {
     var length: Int {
         let main = tracks.filter { !$0.music }.flatMap(\.clips).map(\.end).max() ?? 0
         return main > 0 ? main : tracks.flatMap(\.clips).map(\.end).max() ?? 0
+    }
+    // The same shapes as Format.size in core/model.blood, at preview size.
+    var frame: CGSize {
+        switch format {
+        case "vertical": return CGSize(width: 720, height: 1280)
+        case "square": return CGSize(width: 720, height: 720)
+        case "portrait": return CGSize(width: 720, height: 900)
+        default: return CGSize(width: 1280, height: 720)
+        }
     }
     func media(_ id: Int?) -> Media? { media.first { $0.id == id } }
 }

@@ -18,7 +18,7 @@ A video editor for people who don't edit. You talk to an agent, it does the cutt
 - **Your style.** Red remembers your fonts, colours, captions, logo, music level and pace, and starts every new video with them.
 - **Motion graphics.** Counting numbers, name tags, charts, lists, titles, arrows. Ask for one, or add one from the Graphics tab. Save the ones you like and use them in every video.
 - **Layers.** Text, graphics, b-roll, main footage and music each have their own tracks.
-- **Shapes.** YouTube (16:9), Reel (9:16, also for Shorts and TikTok), Square (1:1) and Portrait (4:5). Switch at any time. Text wraps to fit; ask the agent to check the framing.
+- **Shapes.** YouTube (16:9), Reel (9:16, also for Shorts and TikTok), Square (1:1) and Portrait (4:5). Switch at any time. Footage keeps its proportions: click a clip and choose to crop it to fill the frame (the default), or show all of it with black bars or a blurred background. Text wraps to fit; ask the agent to check the framing.
 
 Red is a native app written in [Blood](https://github.com/anomalyco/blood), with its own window and no web browser inside. ffmpeg makes the pictures and the sound. The agent is your choice of [Claude Code](https://code.claude.com/docs), [Codex](https://github.com/openai/codex), [Gemini CLI](https://github.com/google-gemini/gemini-cli) or a local model through [Ollama](https://ollama.com), using your own sign-in.
 
@@ -69,7 +69,7 @@ Open the packaged Mac app to use two independent viewers. Choose **Open** for a 
 - Press **I** and **O** to include the first and last frames. **X** clears the marks. Each source keeps its marks during the session. Time displays use minutes, seconds and frames on Red’s 30 fps edit clock.
 - Drag down from the filmstrip or yellow selection to a lane. You can also drag the filename or **Drag range**. Release outside a lane to cancel. **E** appends to Main. **W** inserts at the timeline playhead and shifts later edits. Use a free space for B-roll or audio.
 - Click either viewer or press Tab to switch focus. Space plays or pauses. Left and Right step one frame, Shift steps one second. Click or drag on the lower timeline to seek. Use + and − to zoom.
-- **Full editor** opens the same project in Red and closes Cuts. Use it to check effects, text, graphics, unusual framing, speed curves and final sound. Cuts previews basic video cuts, B-roll and track audio. It does not reproduce every effect. Export uses the Red engine and original paths.
+- **Full editor** opens the same project in Red and closes Cuts. Use it to check effects, text, graphics, unusual framing, speed curves and final sound. Cuts previews basic video cuts, B-roll, track audio, the project's shape and each clip's crop or bars. It does not reproduce every effect. Export uses the Red engine and original paths.
 
 The viewer headers show which video is loaded. **Proxy** means every video segment uses a proxy. **Mixed** means the timeline combines proxy and original video. **Original** means the viewer uses source video.
 
