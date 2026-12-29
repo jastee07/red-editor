@@ -104,6 +104,8 @@ final class Editor: Surface {
       Button("Redo") { [weak self] in self?.commit(nil, redo: true) },
       Button("Split   S") { [weak self] in self?.split() },
       Button("Remove") { [weak self] in self?.removeClip() },
+      Button("+ Layer") { [weak self] in self?.addTrack("video") },
+      Button("+ Sound") { [weak self] in self?.addTrack("audio") },
       Button("−") { [weak self] in self?.zoom(0.5) },
       Button("+") { [weak self] in self?.zoom(2) },
     ]
@@ -123,6 +125,13 @@ final class Editor: Surface {
     programBar.change = { [weak self] f in self?.jump(false, f) }
     browser.choose = { [weak self] id, pos in self?.choose(id, pos) }
     timeline.seek = programBar.change
+    timeline.change = { [weak self] action, clip, why in
+      if let why {
+        self?.report(problem(why))
+      } else {
+        self?.commit(action, keep: clip)
+      }
+    }
     timeline.drop = { [weak self] track, at in self?.placeRange(insert: true, track: track, at: at)
     }
     sync()
@@ -134,6 +143,7 @@ final class Editor: Surface {
         for view: RangeSurface in [self.browser, self.sourceBar, self.dragHandle] {
           view.cancelRange()
         }
+        self.timeline.cancelDrag()
         return nil
       }
       return self.key(e) ? nil : e
@@ -531,9 +541,13 @@ final class Editor: Surface {
     }
     commit(["do": "remove", "clip": timeline.selected, "ripple": false])
   }
-  private func commit(_ action: Object?, redo: Bool = false, at: Int? = nil) {
+  private func addTrack(_ kind: String) {
+    guard let edit = project?.edit else { return }
+    commit(edit.newTrack(kind))
+  }
+  private func commit(_ action: Object?, redo: Bool = false, at: Int? = nil, keep: Int? = nil) {
     guard let p = project else { return }
-    work("Saving edit…", at: at) { root in try p.change(root, action: action, redo: redo) }
+    work("Saving edit…", at: at, keep: keep) { root in try p.change(root, action: action, redo: redo) }
   }
   private func importMedia() {
     guard !busy, root != nil else { return }
@@ -556,7 +570,7 @@ final class Editor: Surface {
     }
   }
   private func work(
-    _ message: String, at: Int? = nil, success: String? = nil,
+    _ message: String, at: Int? = nil, keep: Int? = nil, success: String? = nil,
     _ task: @escaping (URL) throws -> Void
   ) {
     guard !busy, let root else { return }
@@ -571,6 +585,8 @@ final class Editor: Surface {
       DispatchQueue.main.async {
         self.busy = false
         if let fresh { self.apply(fresh) }
+        // A dragged clip stays selected.
+        if let keep { self.timeline.selected = keep }
         switch result {
         case .success:
           self.note.stringValue = success ?? self.help

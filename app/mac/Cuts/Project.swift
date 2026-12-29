@@ -55,6 +55,11 @@ struct Clip: Decodable {
     let speed_keys: [Key]?
     let fit: String?, focus_x: Int?, focus_y: Int?
     struct Key: Decodable {}
+    let text: String?, graphic: Graphic?
+    struct Graphic: Decodable {
+        let name: String, fields: [Field]?
+        struct Field: Decodable { let value: String? }
+    }
     var end: Int { start + len }
 }
 struct Track: Decodable {
