@@ -16,13 +16,13 @@ import AppKit
     _ = NSApplication.shared
     let root = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("red-\(UUID().uuidString)")
     try run(engine, ["new", root.path, "youtube"])
-    let clips = ["a", "b"].map { root.appendingPathComponent("\($0).mp4").path }
-    for path in clips {
+    let sources = ["a", "b"].map { root.appendingPathComponent("\($0).mp4").path }
+    for path in sources {
       try run(
         URL(fileURLWithPath: "/usr/bin/env"),
         ["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=s=640x360:r=30:d=4", "-pix_fmt", "yuv420p", path])
     }
-    try run(engine, ["ingest", root.path] + clips)
+    try run(engine, ["ingest", root.path] + sources)
     for media in try Project.read(root).edit.media {
       try Project.read(root).change(root, action: ["do": "place", "media": media.id])
     }
