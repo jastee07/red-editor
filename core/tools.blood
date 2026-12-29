@@ -74,6 +74,7 @@ pub const GUIDE: str = """
     - To let sound start before its picture or run on after it, use `detach_sound`, then trim the two apart.
     - `steady` for shaky handheld shots.
     - Another shape or length of a video that is already good is a new version, not a change to it: call `versions` with a name first, then edit. Everything they had stays.
+    - When they name other versions, or want pieces of several combined, read each with `versions` and `show`. Make the mix in a new version: `versions` with `new`, cut what it replaces, then `copy_from_version` for each piece. Never overwrite a version they named.
 
     - Publishing: offer a title, a description and chapters from the transcript when a YouTube video is done (chapters start at 0:00, each at least 10 seconds). `save_cover` saves a sharp frame with a clear face or subject for the thumbnail.
 
@@ -199,7 +200,8 @@ pub fn tool_list() -> Vec<(str, str, str)> {
         ("fix_color", "Measure the picture and correct it: exposure, contrast and the colour of the light. With `like`, match the clips to that clip instead. Without `clips`, every picture. Tells you the measurements and the settings, which `edit` can change.", schema(r#""clips":{"type":"array","items":{"type":"integer"}},"like":{"type":"integer","description":"The clip to match"}"#, "")),
         ("beats", "Find the beat of a song: its tempo and the times to cut on. The times are in the video when the song is on the timeline, else in the file.", schema(r#""media":{"type":"integer"}"#, r#""media""#)),
         ("steady", "Take the shake out of a handheld clip. Takes about as long as the clip.", schema(clip, r#""clip""#)),
-        ("versions", "List the versions of this video. With `new`, copy the open one under that name and open the copy; with `open`, open another. Use it for a reel cut from a longer video.", schema(r#""new":{"type":"string","description":"A short name, such as Reel 1"},"open":{"type":"integer"}"#, "")),
+        ("versions", "List the versions of this video. With `new`, copy the open one under that name and open the copy; with `open`, open another; with `show`, read another one's timeline without opening it. Use it for a reel cut from a longer video, and to compare or mix versions.", schema(r#""new":{"type":"string","description":"A short name, such as Reel 1"},"open":{"type":"integer"},"show":{"type":"integer","description":"A version number to read"}"#, "")),
+        ("copy_from_version", "Copy a stretch of another version, with the layers and titles over it, into the open one. from and to are seconds on that version's timeline; at is seconds on the open one, default the end. What follows moves later. Music is not copied. One undo takes it back.", revision_schema(r#""version":{"type":"integer"},"from":{"type":"number"},"to":{"type":"number"},"at":{"type":"number"}"#, r#""version","from","to","expected_revision""#)),
         ("my_style", "Read or change how all of the person's videos look, now and later. With nothing, it only reads. The steps happen in the order they are listed here.", schema(BRAND_SCHEMA.replace("LETTERS", LETTER_SCHEMA), "")),
         ("dictionary", "What an editing word means, in the person's words, and how it is done here. `find` can be the word or a loose description.", schema(r#""find":{"type":"string"}"#, r#""find""#)),
         ("save_cover", "Save one moment of the video as a full-size picture beside the finished videos, for a thumbnail or cover. For words on it, make a version for the cover first.", schema(r#""at":{"type":"number","description":"Seconds"}"#, r#""at""#)),
@@ -325,7 +327,10 @@ priv struct BeatArgs { media: u64 }
 priv struct ClipArgs { clip: u64 }
 
 @derive(std.Json) @std.Json(deny_unknown_fields)
-priv struct VariantArgs { new: Option<str> = .None, open: Option<u64> = .None }
+priv struct CopyArgs { version: u64, from: f64, to: f64, at: Option<f64> = .None, expected_revision: Option<u64> = .None }
+
+@derive(std.Json) @std.Json(deny_unknown_fields)
+priv struct VariantArgs { new: Option<str> = .None, open: Option<u64> = .None, show: Option<u64> = .None }
 
 @derive(std.Json) @std.Json(deny_unknown_fields)
 priv struct ImportArgs { path: str }
@@ -538,8 +543,23 @@ pub fn call_tool(root: str, name: str, args: str) -> Reply
             steady(root, .Editor, read_args<ClipArgs>(args)?.clip)?
             .Text("The clip is steady now. It is cropped a little closer; check the edges with `see`.")
         }
+        "copy_from_version" => {
+            let a = read_args<CopyArgs>(args)?
+            let other = version_project(root, a.version)?
+            if other.version == load(root)?.version { fail Refused { why: "That version is the one that is open." } }
+            let at: Option<i64> = if a.at is .Some(s) { .Some(frames(s)) } else { .None }
+            let p = change_at(root, a.expected_revision, .Editor, "Copied from ${other.name}", { mut e =>
+                let here = at ?? e.length()
+                try e.take(other.edit, frames(a.from), frames(a.to), here)
+            })?
+            .Text("Done. Revision ${p.revision}. The video now:\n${timeline(p.edit)}")
+        }
         "versions" => {
             let a = read_args<VariantArgs>(args)?
+            if a.show is .Some(id) {
+                let other = version_project(root, id)?
+                return .Text("Version ${id} \"${other.name}\". Its clip ids are its own; bring a stretch over with copy_from_version.\n${timeline(other.edit)}")
+            }
             if a.new is .Some(name) { let _ = new_version(root, .Editor, name)? }
             else if a.open is .Some(id) { let _ = switch_version(root, id, .Editor)? }
             let p = load(root)?

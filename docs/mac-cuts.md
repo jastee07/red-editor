@@ -4,7 +4,7 @@ The Swift cutting workspace uses AVFoundation for playback and calls the bundled
 
 ## Versions
 
-The menu beside the project name shows which version is open and switches between them. New version (Command-D) copies the open one and opens the copy. Each version has its own undo history, and they all share the footage. These are the same versions as in the full editor. Renaming and deleting are not supported yet. Switching is refused if it would change a range protected in the full editor.
+The menu beside the project name shows which version is open and switches between them. New version (Command-D) copies the open one and opens the copy. Each version has its own undo history, and they all share the footage. These are the same versions as in the full editor. The Versions tab in the sidebar plays another version in the left viewer, starting at the timeline's moment. Mark a stretch with I and O, then E appends it to the open version or W inserts it at the playhead, with the layers and titles over it. Music is not copied. Your editor can read any version and copy stretches the same way. Renaming and deleting are not supported yet. Switching is refused if it would change a range protected in the full editor.
 
 ## Local test build
 

@@ -101,6 +101,11 @@ struct Project: Decodable {
     let revision: Int, edit: Edit
     let version: Int?, name: String?
     var current: Version { Version(version: version ?? 1, name: name ?? "Version 1") }
+    // Another version as it was last left. Reading it does not open it.
+    static func read(_ root: URL, version: Int) throws -> Self {
+        try JSONDecoder().decode(
+            Self.self, from: Data(contentsOf: root.appendingPathComponent(".red/variants/\(version).json")))
+    }
     // Every version, oldest first. A file that cannot be read is left off the list.
     func versions(_ root: URL) -> [Version] {
         let folder = root.appendingPathComponent(".red/variants")

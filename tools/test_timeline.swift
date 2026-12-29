@@ -192,6 +192,18 @@ import AppKit
     let edited = try mainLengths()
     precondition(edited == shorter, "The second version lost its edit")
 
+    // The Versions tab plays the other one on the left, and E brings a marked stretch of it over.
+    editor.showTab(1)
+    precondition(editor.viewed?.version.version == first.version, "The first version is not on the left")
+    precondition(editor.versionList.rows.count == 2)
+    try wait("the other version") { editor.source.length == original.reduce(0, +) }
+    editor.mark("x")
+    editor.placeRange(insert: false)
+    let whole = shorter.reduce(0, +) + original.reduce(0, +)
+    try wait("the copy") { (try? Project.read(root).edit.length) == whole }
+    let mixed = try mainLengths()
+    precondition(mixed == shorter + original, "Main is \(mixed)")
+
     RunLoop.current.run(until: Date(timeIntervalSinceNow: 2))
     editor.layoutSubtreeIfNeeded()
     let picture = editor.bitmapImageRepForCachingDisplay(in: editor.bounds)!
