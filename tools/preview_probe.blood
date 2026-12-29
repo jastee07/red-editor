@@ -66,10 +66,80 @@ pub fn main() -> u8 {
             w: if uhd { 3840 } else { 1280 }, h: if uhd { 2160 } else { 720 }
         }
         try {
-            if args.contains("play") { playback(args[0], source)? } else { run(args[0], source)? }
+            if args.contains("recovery") { recovery(args[0], args[2], source)? }
+            else if args.contains("play") { playback(args[0], source)? }
+            else { run(args[0], source)? }
             0u8
         } catch { red.Refused { why } => { red.cli.say(why); 1u8 } }
     }
+}
+
+/// The harness controls decoder output so these checks can advance playback time
+/// without depending on the speed of the machine or the FFmpeg build.
+priv fn recovery(root: str, mode: str, source: red.Media)
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { red.Refused } {
+    red.ready(root)?
+    let media = source.clone()
+    media.frames = 600
+    let e = red.Edit.start(.Youtube)
+    e.media.push(move media)
+    e.next_id = 6
+    e.apply(.Place { media: 5 })?
+    let player = red.Player.new()
+    defer player.end()
+    player.play(root, e, 0)?
+    let start = std.sys.Clock.now()
+    if first_moving(mut player, root, e, start)? != 0 {
+        fail red.Refused { why: "The initial decoder did not start at frame zero." }
+    }
+
+    let restart = start + 3_000_000_000
+    let _ = player.advance(root, e, restart)?
+    let deadline = std.sys.Clock.now() + 5_000_000_000
+    while !red.there(std.path.join(root, "waiting")) {
+        if std.sys.Clock.now() >= deadline { fail red.Refused { why: "Replacement decoder did not start." } }
+        std.time.sleep(std.time.millis(1))
+    }
+    // The old policy would already have killed the replacement at this time.
+    let late = restart + 3_000_000_000
+    let _ = player.advance(root, e, late)?
+    if mode == "recover" {
+        red.write_file(std.path.join(root, "release"), "")?
+        if first_moving(mut player, root, e, late + 500_000_000)? != 105 {
+            fail red.Refused { why: "The first replacement was cancelled or its frame was lost." }
+        }
+        return
+    }
+
+    let refused = false
+    if mode == "timeout" {
+        let _ = player.advance(root, e, restart + 7_999_999_999)?
+        try { let _ = player.advance(root, e, restart + 8_000_000_000)? } catch {
+            red.Refused { why } => { refused = why.contains("timed out") }
+        }
+    } else {
+        red.write_file(std.path.join(root, "release"), "")?
+        let exit_by = std.sys.Clock.now() + 5_000_000_000
+        while !refused && std.sys.Clock.now() < exit_by {
+            try { let _ = player.advance(root, e, late)? } catch {
+                red.Refused { why } => { refused = why.contains("could not resume") }
+            }
+            std.time.sleep(std.time.millis(1))
+        }
+    }
+    if !refused || player.playing() {
+        fail red.Refused { why: "A stalled or empty replacement must pause playback and explain the failure." }
+    }
+}
+
+priv fn first_moving(mut player: red.Player, root: str, e: red.Edit, now: u64) -> i64
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { red.Refused } {
+    let deadline = std.sys.Clock.now() + 5_000_000_000
+    while std.sys.Clock.now() < deadline {
+        if move player.advance(root, e, now)? is .Some((_, .Some(p))) { return p.frame }
+        std.time.sleep(std.time.millis(1))
+    }
+    fail red.Refused { why: "Timed out waiting for the controlled decoder's picture." }
 }
 
 /// Keep the previous linear implementations as a reference for the same

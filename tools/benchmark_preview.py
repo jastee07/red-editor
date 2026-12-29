@@ -76,6 +76,51 @@ def playback(probe, folder, env, source):
           f"player plus helpers {combined/1024:.1f} MiB.")
 
 
+def recovery(probe, folder):
+    # Each case starts with one RGBA frame and a decoder that then stops progressing.
+    # The replacement withholds its first frame until the probe releases it.
+    wrapper = folder / "ffmpeg"
+    wrapper.write_text(r"""#!/usr/bin/env python3
+import os
+from pathlib import Path
+import sys
+import time
+
+root = Path(os.environ["RED_RECOVERY_TEST_ROOT"])
+launches = root / "launches"
+first = not launches.exists()
+with launches.open("a") as record:
+    record.write("decoder\n")
+if not first:
+    (root / "waiting").touch()
+    deadline = time.monotonic() + 15
+    while not (root / "release").exists():
+        if time.monotonic() >= deadline:
+            sys.exit(1)
+        time.sleep(0.005)
+    if root.name == "exit":
+        sys.exit(0)
+sys.stdout.buffer.write(bytes(640 * 360 * 4))
+sys.stdout.buffer.flush()
+time.sleep(15)
+""")
+    wrapper.chmod(0o700)
+    for mode in ("recover", "timeout", "exit"):
+        project = folder / mode
+        project.mkdir()
+        env = dict(os.environ, PATH=str(folder) + os.pathsep + os.environ["PATH"],
+                   RED_RECOVERY_TEST_ROOT=str(project))
+        result = subprocess.run([probe, project, "recovery", mode],
+                                text=True, capture_output=True, env=env, timeout=20)
+        launched = (project / "launches").read_text().splitlines() if (project / "launches").exists() else []
+        if result.returncode:
+            raise RuntimeError(f"Recovery case {mode}, {len(launched)} decoder launches: "
+                               f"{result.stdout}{result.stderr}")
+        expected = 3 if mode == "exit" and sys.platform == "darwin" else 2
+        assert len(launched) == expected, (mode, launched)
+    print("Verified delayed replacement, recovery timeout and decoder exit without repeated launches.")
+
+
 def evaluate(probe, folder, uhd=False):
     source = "uhd" if uhd else "hd"
     size = "3840x2160" if uhd else "1280x720"
@@ -123,7 +168,12 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--probe", type=Path, help="reuse an existing probe executable")
     parser.add_argument("--uhd", action="store_true", help="decode 3840×2160 source footage")
+    parser.add_argument("--recovery", action="store_true", help="test recovery with a controlled decoder")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp)
-        evaluate(args.probe.resolve() if args.probe else build(folder), folder, args.uhd)
+        probe = args.probe.resolve() if args.probe else build(folder)
+        if args.recovery:
+            recovery(probe, folder)
+        else:
+            evaluate(probe, folder, args.uhd)

@@ -126,6 +126,20 @@ Five virtual desktop starts per fixture gave these median Play-to-submission tim
 
 Continuous playback still varied on the virtual display. In two 12-second runs after initial submission on the external-mic fixture, the regular startup submitted 97 and 58 pictures. Short startup submitted 15 and 42. The longest gaps were 7.0 s with regular startup and 9.8 s with short startup. The 9.8 s gap began after frame 138, before the first planned handoff at frame 210. The experiment remains opt-in while continuation stalls are investigated.
 
+### Decoder recovery during playback
+
+When ordinary playback falls more than 60 timeline frames behind, Red can restart the decoder ahead of the playback clock. The replacement gets time to produce a complete picture before Red considers another restart. Red pauses and reports a failure if the replacement and any software fallback exit without a picture, or if recovery reaches eight seconds. Desktop traces report `decoder_recovery_started` and `decoder_recovered` around the recovery interval.
+
+Run the controlled decoder regression after preparing the Linux build workspace:
+
+```sh
+tools/cloud-run.sh python3 tools/benchmark_preview.py --recovery
+```
+
+The regression reproduced three launches with the previous player, including a cancellation of a replacement that was still waiting. The updated player recovered with the original decoder and one replacement. The same check covers a replacement that exits early and one that reaches the deadline.
+
+In two 12-second virtual-display runs with short startup enabled on the external-mic fixture, the first replacement delivered a picture in 4.4–4.8 seconds after launch. The longest submission gaps were 4.4–5.0 seconds in those runs, compared with 6.6–8.7 seconds in two runs on the previous build. These samples capture the recovery behavior under the Cloud workload. Playback still needs continuous delivery and hardware timing checks.
+
 ## 03 / One timeline, two consumers
 
 ### Ownership and boundaries
