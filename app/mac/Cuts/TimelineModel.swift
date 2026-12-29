@@ -41,8 +41,9 @@ private func snapped(_ at: Int, _ marks: [Int], _ reach: Int) -> Int {
 
 extension Edit {
   /// The change made by dragging `part` of a clip `by` frames, with its middle over track `onto`.
-  /// Nil when nothing would change. Follows the Full editor: trimming Main closes the gap.
-  func drag(clip id: Int, part: Part, by: Int, onto: Int?, playhead: Int, reach: Int) -> Change? {
+  /// Nil when nothing would change. `pointer` is the frame under the mouse. Trimming Main closes
+  /// the gap, and moving a Main clip takes the layers that start over it along.
+  func drag(clip id: Int, part: Part, by: Int, onto: Int?, pointer: Int, playhead: Int, reach: Int) -> Change? {
     guard let source = track(of: id), let c = source.clips.first(where: { $0.id == id }) else { return nil }
     let marks = [0, playhead] + tracks.flatMap(\.clips).filter { $0.id != id }.flatMap { [$0.start, $0.end] }
     let ripple = source.id == main?.id
@@ -57,6 +58,19 @@ extension Edit {
       to = max(0, to)
       let target = tracks.first { $0.id == onto } ?? source
       if to == c.start && target.id == source.id { return nil }
+      var action: Object = ["do": "move", "clip": id, "start": Double(to) / 30, "track": target.id]
+      if ripple && target.id == source.id {
+        let others = source.clips.filter { $0.id != id }
+        // Dragged onto another Main clip: change the order, ahead of the clip the pointer is left of.
+        if others.contains(where: { $0.start < to + c.len && $0.end > to }) {
+          let before = others.first { pointer * 2 < $0.start + $0.end }
+          if before?.id == others.first(where: { $0.start > c.start })?.id { return nil }
+          var order: Object = ["do": "reorder", "clip": id]
+          if let before { order["before"] = before.id }
+          return Change(action: order, track: source.id, start: before?.start ?? others.last?.end ?? 0, len: 0)
+        }
+        action["carry"] = true
+      }
       var problem: String?
       if target.kind != source.kind {
         problem = "\(target.name) holds another kind of clip."
@@ -64,7 +78,7 @@ extension Edit {
         problem = "That space on \(target.name) is taken. Drop it on a free space or another layer."
       }
       return Change(
-        action: ["do": "move", "clip": id, "start": Double(to) / 30, "track": target.id],
+        action: action,
         track: target.id, start: to, len: c.len, problem: problem)
     case .start:
       var lowest = 0

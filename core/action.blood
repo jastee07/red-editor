@@ -53,7 +53,11 @@ pub enum Action {
     Split { clip: u64, at: f64 },
     /// New edges for a clip. `ripple` moves later clips on every track to close or open the gap.
     Trim { clip: u64, start: Option<f64> = .None, end: Option<f64> = .None, ripple: bool = false },
-    Move { clip: u64, start: f64, track: Option<u64> = .None },
+    /// `carry` also moves the layers that start over a clip of the main track, by the same time.
+    Move { clip: u64, start: f64, track: Option<u64> = .None, carry: bool = false },
+    /// Puts a clip of the main track ahead of the clip `before`, or last. The others close up, and
+    /// each takes the layers that start over it along.
+    Reorder { clip: u64, before: Option<u64> = .None },
     Remove { clip: u64, ripple: bool = false },
     /// Takes a stretch of time out of the whole video and closes the gap.
     Cut { from: f64, to: f64 },
@@ -199,16 +203,20 @@ priv fn step(mut e: Edit, a: Action) fails { Refused } {
             let _ = split(mut e, clip, frames(at))?
         }
         .Trim { clip, start, end, ripple } => trim(mut e, clip, start, end, ripple)?
-        .Move { clip, start, track } => {
+        .Move { clip, start, track, carry } => {
             let (ti, ci) = clip_at(e, clip)?
             let to = match track { .Some(id) => track_at(e, id)?, .None => ti }
             if e.tracks[to].kind != e.tracks[ti].kind {
                 fail Refused { why: "\"${e.tracks[to].name}\" holds another kind of clip than \"${e.tracks[ti].name}\"." }
             }
+            let main = is_main(e, ti)
             let c = lift(mut e, ti, ci)
+            let span = Shift { from: c.start, to: c.end(), by: frames(start) - c.start }
             c.start = frames(start)
             settle(mut e, to, move c)?
+            if carry && main && to == ti { shift_layers(mut e, ti, [span])? }
         }
+        .Reorder { clip, before } => reorder(mut e, clip, before)?
         .Remove { clip, ripple } => {
             let (ti, ci) = clip_at(e, clip)?
             let c = lift(mut e, ti, ci)
@@ -336,6 +344,67 @@ pub fn append_caption(mut e: Edit, ti: u64, text: str, start: i64, len: i64, sty
     restyle(mut c, style)?
     check_clip(e, c)?
     e.tracks[ti].clips.push(move c)
+}
+
+/// Everything that starts from `from` up to `to` moves `by` frames.
+@derive(Copy)
+priv struct Shift { from: i64, to: i64, by: i64 }
+
+priv fn shift_at(spans: Vec<Shift>, at: i64) -> i64 {
+    for s in spans { if at >= s.from && at < s.to { return s.by } }
+    0
+}
+
+/// Moves what lies over the main track `main` along with it. Music stays where it is.
+priv fn shift_layers(mut e: Edit, main: u64, spans: Vec<Shift>) fails { Refused } {
+    for ti in 0..e.tracks.len() {
+        if ti == main || e.tracks[ti].music { continue }
+        for c in mut e.tracks[ti].clips { c.start += shift_at(spans, c.start) }
+        e.tracks[ti].clips.sort_by({ a, b => a.start.cmp(b.start) })
+        for ci in 1..e.tracks[ti].clips.len() {
+            let next = e.tracks[ti].clips[ci].start
+            let c = e.tracks[ti].clips[ci - 1].clone()
+            if c.end() <= next { continue }
+            // Words that ran past their clip give way. Footage and sound are never cut to fit.
+            if c.media == 0 && c.graphic is .None && next > c.start {
+                e.tracks[ti].clips[ci - 1].len = next - c.start
+            } else {
+                fail Refused { why: "That would put two clips on top of each other on \"${e.tracks[ti].name}\" at ${clock(next)}." }
+            }
+        }
+    }
+    for q in mut e.cues { q.start += shift_at(spans, q.start) }
+}
+
+priv fn reorder(mut e: Edit, id: u64, before: Option<u64>) fails { Refused } {
+    let (ti, ci) = clip_at(e, id)?
+    if !is_main(e, ti) { fail Refused { why: "Only clips on the main track can be reordered. Move clip ${id} instead." } }
+    let old = e.tracks[ti].clips.clone()
+    let order: Vec<u64> = []
+    for i in 0..old.len() {
+        if i == ci { continue }
+        if before is .Some(b) && old[i].id == b { order.push(ci) }
+        order.push(i)
+    }
+    if order.len() < old.len() {
+        if before is .Some(b) && b != id { fail Refused { why: "Clip ${b} is not on the main track." } }
+        if before is .Some(_) { return }
+        order.push(ci)
+    }
+    // Each clip keeps the gap that follows it.
+    let spans: Vec<Shift> = []
+    let clips: Vec<Clip> = []
+    let at = old[0].start
+    for i in order {
+        let next = if i + 1 < old.len() { old[i + 1].start } else { old[i].end() }
+        spans.push(Shift { from: old[i].start, to: next, by: at - old[i].start })
+        let c = old[i].clone()
+        c.start = at
+        clips.push(move c)
+        at += next - old[i].start
+    }
+    e.tracks[ti].clips = move clips
+    shift_layers(mut e, ti, spans)?
 }
 
 /// Puts `c` on track `ti` in time order, or says what is in the way.

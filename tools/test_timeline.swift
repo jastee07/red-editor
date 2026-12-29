@@ -94,6 +94,14 @@ import AppKit
     check("Layer 3", [[30, 90]])
     check("Text", [[30, 90]])
 
+    // Back onto Main after the first clip, then ahead of it: the layers follow their own clip.
+    drag(at(60, "Layer 3"), at(150, "Main"))
+    try wait("the move back") { clips("Main").count == 2 }
+    check("Main", [[0, 90], [120, 180]])
+    drag(at(150, "Main"), at(15, "Main"))
+    try wait("the reorder") { clips("Main") == [[0, 60], [60, 150]] }
+    check("Text", [[90, 150]])
+
     RunLoop.current.run(until: Date(timeIntervalSinceNow: 2))
     editor.layoutSubtreeIfNeeded()
     let picture = editor.bitmapImageRepForCachingDisplay(in: editor.bounds)!
