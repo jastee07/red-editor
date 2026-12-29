@@ -141,14 +141,17 @@ import AppKit
     func clip() -> Clip { picture() }
     editor.setMask("rectangle")
     try wait("the mask") { clip().mask != nil }
-    precondition(try redness(960, 180) > 0.6, "The middle of the mask is not shown")
-    precondition(try redness(660, 20) < 0.2, "Outside the mask still shows")
+    let inside = try redness(960, 180)
+    let outside = try redness(660, 20)
+    precondition(inside > 0.6, "The middle of the mask is not shown: \(inside)")
+    precondition(outside < 0.2, "Outside the mask still shows: \(outside)")
 
     // Widen it from its top left corner.
     let knob = handles.knobs[0]
     pull(knob, CGPoint(x: knob.x - screen.width / 8, y: knob.y - screen.height / 8))
     try wait("the reshaped mask") { (clip().mask?.keys[0].points[0].x ?? 25) < 10 }
-    precondition(try redness(660, 20) > 0.6, "The widened mask does not show the corner")
+    let corner2 = try redness(660, 20)
+    precondition(corner2 > 0.6, "The widened mask does not show the corner: \(corner2)")
 
     // A second key makes it move.
     editor.program.seek(120)
@@ -170,9 +173,9 @@ import AppKit
 
     RunLoop.current.run(until: Date(timeIntervalSinceNow: 2))
     editor.layoutSubtreeIfNeeded()
-    let picture = editor.bitmapImageRepForCachingDisplay(in: editor.bounds)!
-    editor.cacheDisplay(in: editor.bounds, to: picture)
-    try picture.representation(using: .png, properties: [:])!.write(
+    let shot = editor.bitmapImageRepForCachingDisplay(in: editor.bounds)!
+    editor.cacheDisplay(in: editor.bounds, to: shot)
+    try shot.representation(using: .png, properties: [:])!.write(
       to: URL(fileURLWithPath: CommandLine.arguments[1]))
     print("Timeline drag and trim passed")
   }
