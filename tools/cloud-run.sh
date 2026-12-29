@@ -8,7 +8,7 @@ if [ ! -f "$prefix/usr/lib/llvm-19/bin/clang.cfg" ] || [ ! -f "$prefix/wgpu/lib/
     exit 1
 fi
 libs="$prefix/usr/lib/x86_64-linux-gnu:$prefix/wgpu/lib"
-export PATH="$prefix/usr/bin:$HOME/.blood/toolchains/v0.0.22:$PATH"
+export PATH="$prefix/usr/bin:$HOME/.blood/toolchains/v0.0.26:$PATH"
 export BLOOD_CC="$prefix/usr/lib/llvm-19/bin/clang"
 export LIBRARY_PATH="$libs${LIBRARY_PATH:+:$LIBRARY_PATH}"
 export LD_LIBRARY_PATH="$libs${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"

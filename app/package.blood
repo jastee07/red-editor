@@ -8,9 +8,9 @@ Package {
         Dep { name: "ui.app", source: .Blood, allow_ffi: true },
         Dep { name: "ui.tokens", source: .Blood },
     ]
-    // Intel Mac workarounds: see the comment at the top of each file.
+    // Intel Mac workaround: see the comment at the top of the file.
     ffi: .Some { value: Ffi {
         symbols: []
-        macos: Link { c_sources: ["mac/stat_intel.c", "mac/gpu_intel.m"] }
+        macos: Link { c_sources: ["mac/gpu_intel.m"] }
     } }
 }

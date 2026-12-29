@@ -2,5 +2,5 @@
 /// command. `core` never depends on the window, so its tests need no graphics libraries.
 Workspace {
     members: ["core", "app"]
-    toolchain: "0.0.22"
+    toolchain: "0.0.26"
 }
