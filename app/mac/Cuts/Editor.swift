@@ -73,7 +73,7 @@ final class Editor: Surface {
   private var lastError = ""
   private var observer: Any?
   private let help =
-    "Skim sideways   ·   I / O mark range   ·   Drag down from footage or the yellow range   ·   E append   ·   W insert   ·   Space play   ·   ← → step"
+    "Skim sideways   ·   I / O mark range   ·   Drag down from footage or the yellow range   ·   E append   ·   W insert   ·   J K L play, faster each press   ·   ← → step"
 
   override init(frame rect: NSRect) {
     super.init(frame: rect)
@@ -88,6 +88,8 @@ final class Editor: Surface {
     dragHandle.handle = true
     leftTime.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
     rightTime.font = leftTime.font
+    leftTime.alignment = .right
+    rightTime.alignment = .right
     top = [
       Button("Open…") { [weak self] in self?.openPanel() },
       Button("New…") { [weak self] in self?.newProject() },
@@ -218,8 +220,8 @@ final class Editor: Surface {
       (x, leftTitle, leftTime, source, sourceBar, a),
       (y, rightTitle, rightTime, program, programBar, b),
     ] {
-      place(header, origin, 54, col - 154, 20)
-      place(clock, origin + col - 153, 54, 153, 20)
+      place(header, origin, 54, col - 201, 20)
+      place(clock, origin + col - 200, 54, 200, 20)
       place(view, origin, 78, col, viewer)
       place(bar, origin, 78 + viewer, col, 35)
       var dx = origin - 4
@@ -505,7 +507,8 @@ final class Editor: Surface {
     bar.length = monitor.length
     bar.frameIndex = monitor.cursorFrame
     bar.needsDisplay = true
-    clock.stringValue = stamp(monitor.cursorFrame) + "  /  " + stamp(monitor.length)
+    let speed = monitor.playing && monitor.rate != 1 ? "\(Int(monitor.rate))×   " : ""
+    clock.stringValue = speed + stamp(monitor.cursorFrame) + "  /  " + stamp(monitor.length)
     if left {
       if let other = viewed {
         versionMarks[other.version.version]?.cursor = source.cursorFrame
@@ -631,6 +634,11 @@ final class Editor: Surface {
     active.toggle()
     sync()
   }
+  private func shuttle(_ direction: Float) {
+    (activeSource ? program : source).pause()
+    active.shuttle(direction)
+    sync()
+  }
   func mark(_ key: String) {
     guard var mark = sourceMark, let length = viewed?.edit.length ?? selected?.frames else { return }
     let f = source.cursorFrame
@@ -649,7 +657,7 @@ final class Editor: Surface {
     token = UUID().uuidString
     focus(true)
   }
-  private func key(_ e: NSEvent) -> Bool {
+  func key(_ e: NSEvent) -> Bool {
     let k = e.charactersIgnoringModifiers?.lowercased() ?? ""
     if e.modifierFlags.contains(.command) {
       switch k {
@@ -672,6 +680,11 @@ final class Editor: Surface {
     if e.isARepeat { return true }
     switch k {
     case " ": play(activeSource)
+    case "j": shuttle(-1)
+    case "k":
+      active.pause()
+      sync()
+    case "l": shuttle(1)
     case "i", "o", "x": mark(k)
     case "e", "w": placeRange(insert: k == "w")
     case "s": split()
