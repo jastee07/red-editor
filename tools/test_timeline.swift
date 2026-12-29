@@ -177,6 +177,39 @@ import AppKit
     editor.cacheDisplay(in: editor.bounds, to: shot)
     try shot.representation(using: .png, properties: [:])!.write(
       to: URL(fileURLWithPath: CommandLine.arguments[1]))
+    // J, K and L on the timeline viewer, through the same handler as the keyboard.
+    func press(_ key: String) {
+      _ = editor.key(
+        NSEvent.keyEvent(
+          with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+          context: nil, characters: key, charactersIgnoringModifiers: key, isARepeat: false, keyCode: 0)!)
+    }
+    let viewer = editor.program
+    line.seek(0)
+    try wait("the viewer") { viewer.player.currentItem?.status == .readyToPlay && viewer.cursorFrame == 0 }
+    press("j")
+    precondition(!viewer.playing, "J at the start should do nothing")
+    for speed: Float in [1, 2, 4, 8, 8] {
+      press("l")
+      precondition(viewer.playing && viewer.rate == speed, "L gave \(viewer.rate), not \(speed)")
+    }
+    press("k")
+    precondition(!viewer.playing && viewer.player.rate == 0, "K did not stop")
+    press("l")
+    press("l")
+    let began = viewer.cursorFrame
+    try wait("fast playback") { viewer.cursorFrame >= min(viewer.length - 1, began + 30) }
+    press("k")
+    line.seek(150)
+    press("j")
+    precondition(viewer.playing && viewer.rate == -1, "J gave \(viewer.rate)")
+    try wait("reverse playback") { viewer.cursorFrame <= 130 }
+    press("j")
+    precondition(viewer.rate == -2)
+    try wait("the start") { !viewer.playing }
+    precondition(viewer.cursorFrame == 0, "Reverse stopped at \(viewer.cursorFrame)")
+    print("J, K and L passed")
+
     print("Timeline drag and trim passed")
   }
 }
