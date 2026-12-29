@@ -258,7 +258,8 @@ test "saved project fields match the schema number" {
                     assert media_keys == ["id", "name", "path", "kind", "frames", "w", "h", "sound", "hdr", "steady", "of", "of_from", "take"]
                     assert edit_keys == ["format", "media", "tracks", "fonts", "badge", "cues", "next_id", "protected_ranges", "duck_ms"]
                     assert note_keys == ["id", "who", "text", "at", "media", "src", "strokes", "done", "over", "about"]
-                    assert talk_keys == ["schema", "revision", "notes", "next_id", "session", "provider"]
+                    assert talk_keys == ["chat", "chat_name", "next_chat", "saved", "schema", "revision", "notes", "next_id", "session", "provider"]
+                    assert object_keys(std.json.encode<red.Conversation>(red.Conversation { id: 1, name: "Main" })) == ["id", "name", "notes", "provider", "session", "archived"]
                 }
                 _ => { assert schema == 11 }
             }
@@ -317,7 +318,7 @@ test "files saved by a newer Red are refused and left as they are" {
             let _ = red.travel("/v", true)?
             let undone = raw(FILE)
             assert why(try red.travel("/v", false)).contains("newer Red") && raw(FILE) == undone
-            let talk = r#"{"schema":12,"notes":[]}"#
+            let talk = r#"{"schema":13,"notes":[]}"#
             red.write_file("/v/.red/talk.json", talk)?
             assert why(try red.change_talk("/v", { mut t => t.session = "s"; .Ok(()) })).contains("newer Red")
             assert raw("/v/.red/talk.json") == talk
@@ -532,5 +533,38 @@ test "a power cut at any moment of a change, an undo, a new project or a recover
         assert s.baseline() && s.edges() >= 4
         assert s.first_bad() == (0, false)
         assert s.passed()
+    }
+}
+
+test "named sessions keep legacy messages, shared comments and late replies separate" {
+    provide { std.sys.MemFs } {
+        try {
+            red.open_project("/v", .Youtube)?
+            let path = "/v/.red/talk.json"
+            red.write_file(path, r#"{"session":"legacy","notes":[{"id":1,"who":"you","text":"first"},{"id":2,"who":"you","text":"shared","at":12}],"next_id":3}"#)?
+            let fresh = red.change_talk("/v", { mut t => try t.manage(.New, "Intro") })?
+            assert fresh.schema == 12
+            assert (try red.say("/v", red.Edit.start(.Youtube), red.Note { id: 0, who: .You, text: "stale" }, 1)) is .Err(_)
+            assert fresh.chat == 2 && fresh.notes.len() == 1 && fresh.notes[0].id == 2
+            assert fresh.session_for(.Claude).is_empty()
+            let _ = red.change_talk("/v", { mut t => try t.receive(1, "claude", "continued", "late") })?
+            let _ = red.change_talk("/v", { mut t => try t.receive(2, "codex", "other", "second") })?
+            let _ = red.change_talk("/v", { mut t => try t.answer(2, "done", true) })?
+            let _ = red.change_talk("/v", { mut t => try t.manage(.Rename, "Opening") })?
+            let main = red.change_talk("/v", { mut t => try t.manage(.Open { id: 1 }, "") })?
+            assert main.session_for(.Claude) == "continued" && main.session_for(.Codex).is_empty()
+            assert main.notes.len() == 4 && main.notes[0].text == "first" && main.notes[1].done
+            assert main.notes[2].text == "late" && main.notes[3].about == 2
+            let _ = red.change_talk("/v", { mut t => try t.manage(.Archive { id: 2, archived: true }, "") })?
+            let before = raw(path)
+            assert (try red.change_talk("/v", { mut t => try t.manage(.Open { id: 2 }, "") })) is .Err(_)
+            assert (try red.change_talk("/v", { mut t => try t.manage(.New, " Opening ") })) is .Err(_)
+            assert raw(path) == before
+            let _ = red.change_talk("/v", { mut t => try t.manage(.Archive { id: 2, archived: false }, "") })?
+            let _ = red.change_talk("/v", { mut t => try t.manage(.Open { id: 2 }, "") })?
+            let back = red.load_talk("/v")?
+            assert back.chat_name == "Opening" && back.session_for(.Codex) == "other"
+            assert back.notes.len() == 3 && back.notes[1].text == "second" && back.next_id == 6
+        } catch { red.Refused { why } => { assert why == "" } }
     }
 }
