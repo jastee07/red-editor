@@ -50,7 +50,7 @@ final class Library {
         let comp = AVMutableComposition()
         var audio = [AVAudioMixInputParameters]()
         var layers = [(AVMutableCompositionTrack, [(Clip, AVAssetTrack)])]()
-        var simplified = edit.format != "youtube"
+        var simplified = false
         let length = edit.length
         for lane in edit.tracks {
             var v: AVMutableCompositionTrack?
@@ -66,7 +66,7 @@ final class Library {
                     continue
                 }
                 if c.scale != 100 || c.brightness != 100 || c.contrast != 100 || c.saturation != 100
-                    || c.fade_in != 0 || c.fade_out != 0
+                    || c.fade_in != 0 || c.fade_out != 0 || c.fit == "blur"
                 {
                     simplified = true
                 }
@@ -122,12 +122,14 @@ final class Library {
         if let first = layers.first?.1.first?.1, layers.count == 1,
             layers[0].1.allSatisfy({
                 $0.1.naturalSize == first.naturalSize && $0.1.preferredTransform == first.preferredTransform
-            })
+            }),
+            sameShape(first, edit.frame)
         {
             layers[0].0.preferredTransform = first.preferredTransform
         } else if !layers.isEmpty {
             let video = AVMutableVideoComposition()
-            video.renderSize = CGSize(width: 1280, height: 720)
+            let frame = edit.frame
+            video.renderSize = frame
             video.frameDuration = time(1)
             let edges = Set([0, edit.length] + layers.flatMap { $0.1.flatMap { [$0.0.start, $0.0.end] } })
                 .sorted()
@@ -135,14 +137,12 @@ final class Library {
                 let step = AVMutableVideoCompositionInstruction()
                 step.timeRange = CMTimeRange(start: time(lo), end: time(hi))
                 step.layerInstructions = layers.reversed().compactMap { track, clips in
-                    guard let (_, src) = clips.first(where: { $0.0.start <= lo && $0.0.end > lo }) else {
+                    guard let (clip, src) = clips.first(where: { $0.0.start <= lo && $0.0.end > lo }) else {
                         return nil
                     }
                     let layer = AVMutableVideoCompositionLayerInstruction(assetTrack: track)
                     let rect = CGRect(origin: .zero, size: src.naturalSize).applying(src.preferredTransform)
-                    let k = max(1280 / rect.width, 720 / rect.height)
-                    let fit = CGAffineTransform(
-                        a: k, b: 0, c: 0, d: k, tx: 640 - k * rect.midX, ty: 360 - k * rect.midY)
+                    let fit = place(rect, in: frame, as: clip)
                     layer.setTransform(src.preferredTransform.concatenating(fit), at: time(lo))
                     return layer
                 }
@@ -152,6 +152,26 @@ final class Library {
         }
         return (item, simplified)
     }
+}
+
+/// Whether a picture fills the frame as it is, so fit and focus change nothing.
+private func sameShape(_ src: AVAssetTrack, _ frame: CGSize) -> Bool {
+    let rect = CGRect(origin: .zero, size: src.naturalSize).applying(src.preferredTransform)
+    return abs(rect.width / rect.height - frame.width / frame.height) < 0.01
+}
+
+/// Scales a picture evenly into the frame: cropped to fill it, or whole with black around it.
+private func place(_ rect: CGRect, in frame: CGSize, as clip: Clip) -> CGAffineTransform {
+    let cover = (clip.fit ?? "cover") == "cover"
+    let across = frame.width / rect.width
+    let down = frame.height / rect.height
+    let k = cover ? max(across, down) : min(across, down)
+    let fx = cover ? CGFloat(clip.focus_x ?? 50) / 100 : 0.5
+    let fy = cover ? CGFloat(clip.focus_y ?? 50) / 100 : 0.5
+    return CGAffineTransform(
+        a: k, b: 0, c: 0, d: k,
+        tx: (frame.width - k * rect.width) * fx - k * rect.minX,
+        ty: (frame.height - k * rect.height) * fy - k * rect.minY)
 }
 
 final class Monitor: NSView {

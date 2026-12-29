@@ -179,7 +179,7 @@ fn run(move s: Model) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Pr
                     if submitted && trace.active && of == 0 && one.2.frame >= 0 && s.playing && !s.booth.live() {
                         trace.event(s, if id.is_none() { "picture_submission_failed" } else { "picture_submitted" }, one.2.frame, s.at)
                     }
-                    if of == 0 { s.picture = id } else if of == EXAMPLE { s.lesson.picture = id } else if prior is .Some(i) { s.posters[i] = (of, id) } else { s.posters.push((of, id)) }
+                    if of == 0 { s.picture = id; s.picture_w = one.2.w.to_u64(); s.picture_h = one.2.h.to_u64() } else if of == EXAMPLE { s.lesson.picture = id } else if prior is .Some(i) { s.posters[i] = (of, id) } else { s.posters.push((of, id)) }
                 }
                 if found.changed || !found.pictures.is_empty() { r.invalidate_all() }
             }
