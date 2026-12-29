@@ -1,0 +1,156 @@
+import AVFoundation
+import Foundation
+
+typealias Object = [String: Any]
+func problem(_ message: String) -> NSError {
+    NSError(domain: "Red", code: 1, userInfo: [NSLocalizedDescriptionKey: message])
+}
+func time(_ frame: Int) -> CMTime { CMTime(value: Int64(frame), timescale: 30) }
+func stamp(_ frame: Int) -> String {
+    String(format: "%02d:%02d:%02d", frame / 1800, frame / 30 % 60, frame % 30)
+}
+let bin = URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent()
+let engine = bin.appendingPathComponent("red-engine")
+let recipe = bin.deletingLastPathComponent().appendingPathComponent("Resources/proxy.sh")
+
+// Always drain the output before waiting. Large edits exceed a pipe buffer.
+@discardableResult func run(_ program: URL, _ args: [String], input: Data? = nil) throws -> Data {
+    let p = Process()
+    let output = Pipe()
+    p.executableURL = program
+    p.arguments = args
+    p.standardOutput = output
+    p.standardError = output
+    let stdin = Pipe()
+    if input != nil { p.standardInput = stdin }
+    try p.run()
+    if let data = input {
+        try stdin.fileHandleForWriting.write(contentsOf: data)
+        try stdin.fileHandleForWriting.close()
+    }
+    let data = output.fileHandleForReading.readDataToEndOfFile()
+    p.waitUntilExit()
+    guard p.terminationStatus == 0 else {
+        throw problem(String(decoding: data.suffix(500), as: UTF8.self))
+    }
+    return data
+}
+
+struct Media: Decodable {
+    let id: Int, name: String, path: String, kind: String, frames: Int
+    let w: Int, h: Int, hdr: Bool, sound: Bool
+    func file(_ root: URL) -> URL {
+        URL(fileURLWithPath: path, relativeTo: root).absoluteURL
+    }
+    func proxy(_ root: URL) throws -> URL {
+        let data = try run(URL(fileURLWithPath: "/bin/sh"), [recipe.path, file(root).path, "path"])
+        return URL(
+            fileURLWithPath: String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+    var eligible: Bool { kind == "video" && !hdr && (w > 1280 || h > 720) }
+}
+struct Clip: Decodable {
+    let id: Int, media: Int?, start: Int, len: Int, src_in: Int, speed: Int, volume: Int
+    let brightness: Int, contrast: Int, saturation: Int, scale: Int, fade_in: Int, fade_out: Int
+    let speed_keys: [Key]?
+    struct Key: Decodable {}
+    var end: Int { start + len }
+}
+struct Track: Decodable {
+    let id: Int, name: String, kind: String, hidden: Bool, muted: Bool, music: Bool, clips: [Clip]
+}
+struct Edit: Decodable {
+    let media: [Media], tracks: [Track], format: String
+    var main: Track? { tracks.first { $0.kind == "video" } }
+    var length: Int {
+        let main = tracks.filter { !$0.music }.flatMap(\.clips).map(\.end).max() ?? 0
+        return main > 0 ? main : tracks.flatMap(\.clips).map(\.end).max() ?? 0
+    }
+    func media(_ id: Int?) -> Media? { media.first { $0.id == id } }
+}
+struct Project: Decodable {
+    let revision: Int, edit: Edit
+    static func read(_ root: URL) throws -> Self {
+        try JSONDecoder().decode(
+            Self.self, from: Data(contentsOf: root.appendingPathComponent(".red/project.json")))
+    }
+    func change(_ root: URL, action: Object?, redo: Bool = false) throws {
+        var args: Object = ["expected_revision": revision]
+        if let action {
+            args["actions"] = [action]
+            args["summary"] = "Edited in Red Cuts"
+        } else {
+            args["redo"] = redo
+        }
+        let request: Object = [
+            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": ["name": action == nil ? "undo" : "edit", "arguments": args],
+        ]
+        var input = try JSONSerialization.data(withJSONObject: request)
+        input.append(10)
+        let data = try run(engine, ["mcp", root.path], input: input)
+        let response = try JSONSerialization.jsonObject(with: data) as? Object
+        guard let result = response?["result"] as? Object else { throw problem("Red could not apply this edit.") }
+        if result["isError"] as? Bool != false {
+            throw problem((result["content"] as? [Object])?.first?["text"] as? String ?? "Edit refused.")
+        }
+    }
+}
+
+// Proxy jobs never change project paths. A finished file becomes visible only
+// after the script verifies source identity, frame count and duration.
+final class ProxyQueue {
+    private let queue = DispatchQueue(label: "red.proxy", qos: .utility)
+    private var active = Set<String>()
+    private var current: Process?
+    private var stopped = false
+    func cancel() {
+        stopped = true
+        if let p = current, p.isRunning { p.terminate() }
+    }
+    func add(
+        _ m: Media, root: URL, progress: @escaping (String) -> Void,
+        done: @escaping (URL?) -> Void
+    ) {
+        let path = m.file(root).path
+        guard active.insert(path).inserted else { return }
+        queue.async {
+            let p = Process()
+            let pipe = Pipe()
+            p.executableURL = URL(fileURLWithPath: "/bin/sh")
+            p.arguments = [recipe.path, path]
+            p.standardOutput = pipe
+            p.qualityOfService = .utility
+            var ready: URL?
+            do {
+                try DispatchQueue.main.sync {
+                    guard !self.stopped else { throw problem("Cancelled") }
+                    self.current = p
+                    try p.run()
+                }
+                var last = -1
+                while true {
+                    let data = pipe.fileHandleForReading.availableData
+                    if data.isEmpty { break }
+                    for line in String(decoding: data, as: UTF8.self).split(separator: "\n")
+                    where line.hasPrefix("out_time_us=") {
+                        let pct = min(
+                            99, Int((Double(line.dropFirst(12)) ?? 0) * 0.003 / Double(max(1, m.frames))))
+                        if last != pct {
+                            last = pct
+                            DispatchQueue.main.async { progress("Proxy  ·  \(m.name)  \(pct)%") }
+                        }
+                    }
+                }
+                p.waitUntilExit()
+                if p.terminationStatus == 0 { ready = try m.proxy(root) }
+            } catch { NSLog("%@", error.localizedDescription) }
+            let result = ready
+            DispatchQueue.main.async {
+                self.active.remove(path)
+                self.current = nil
+                if !self.stopped { done(result) }
+            }
+        }
+    }
+}

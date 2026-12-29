@@ -67,6 +67,7 @@ jobs:
           set -eu
           plutil -lint Red.app/Contents/Info.plist
           codesign --verify --deep --strict Red.app
+          sh tools/test_mac_launcher.sh Red.app
           test -s Red.app/Contents/Resources/AppIcon.icns
 
       - name: Create a project with the Intel binary (runs under Rosetta)
