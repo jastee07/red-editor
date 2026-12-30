@@ -39,6 +39,16 @@ struct Mark {
 }
 
 final class Editor: Surface {
+  /// The three views of the one window. The project, the timeline and the playhead stay as they are.
+  enum Page: Int { case edit, color, sound }
+  /// What the sidebar shows. The transcript (words) and the versions are reached from the menus.
+  enum Tab: Int { case footage, graphics, sounds, words, versions }
+  private(set) var page = Page.edit
+  private(set) var tab = Tab.footage
+  let pages = NSSegmentedControl(labels: ["Edit", "Color", "Sound"], trackingMode: .selectOne, target: nil, action: nil)
+  let panel = ClipPanel()
+  let graphics = GraphicsList()
+  private var templates = [(name: String, about: String)]()
   let source = Monitor(), program = Monitor(), browser = Browser(), timeline = Timeline()
   let handles = Handles()
   let titles = TitleLayer()
@@ -52,9 +62,10 @@ final class Editor: Surface {
   let welcome = Welcome()
   private let steps = StepBar()
   private lazy var shortcuts = ShortcutsWindow()
+  private(set) lazy var dictionary = DictionaryWindow()
   private let scroll = NSScrollView()
   private let title = textField("Red   /   Cuts", 15, .white)
-  let tabs = NSSegmentedControl(labels: ["Footage", "Versions", "Words"], trackingMode: .selectOne, target: nil, action: nil)
+  let tabs = NSSegmentedControl(labels: ["Footage", "Graphics", "Sounds"], trackingMode: .selectOne, target: nil, action: nil)
   let versionList = VersionList()
   // The other version in the left viewer, if it is showing one instead of footage.
   private(set) var viewed: (version: Version, edit: Edit)?
@@ -71,10 +82,12 @@ final class Editor: Surface {
   private lazy var reveal = Button("Show in Finder") { [weak self] in self?.showExport() }
   private lazy var deleteTool = Button("Delete") { [weak self] in self?.removeClip() }
   lazy var adjustTool = Button("Adjust") { [weak self] in self?.adjust() }
-  private var maskTool: Button!
   private lazy var zoomOut = Button("−") { [weak self] in self?.zoom(0.5) }
   private lazy var zoomIn = Button("+") { [weak self] in self?.zoom(2) }
   private var exported: URL?
+  var keysChanged: () -> Void = {}
+  var recording: Recording?
+  private var trimmed = false
   private var sourceMode = "", timelineMode = ""
   private var activeSource = true
   private(set) var root: URL?
@@ -116,7 +129,6 @@ final class Editor: Surface {
     rightTime.alignment = .right
     top = [
       Button("Videos") { [weak self] in self?.showWelcome() },
-      Button("Full editor") { [weak self] in self?.classic() },
       Button("Export…") { [weak self] in self?.export() },
     ]
     top.last?.bezelColor = accent
@@ -130,24 +142,14 @@ final class Editor: Surface {
     ]
     a[4].bezelColor = accent
     b = [Button("Play") { [weak self] in self?.play(false) }]
-    let masks = Button("Mask ▾") {}
-    masks.handler = { [weak self, weak masks] in if let masks { self?.maskMenu(from: masks) } }
-    let tracks = Button("Add track ▾") {}
-    tracks.handler = { [weak self, weak tracks] in if let tracks { self?.trackMenu(from: tracks) } }
-    let words = Button("Text ▾") {}
-    words.handler = { [weak self, weak words] in if let words { self?.textMenu(from: words) } }
     let fixes = Button("Fix ▾") {}
     fixes.handler = { [weak self, weak fixes] in if let fixes { self?.fixMenu(from: fixes) } }
-    maskTool = masks
     tools = [
       Button("Undo") { [weak self] in self?.commit(nil) },
       Button("Redo") { [weak self] in self?.commit(nil, redo: true) },
       Button("Split") { [weak self] in self?.split() },
       deleteTool,
       adjustTool,
-      masks,
-      tracks,
-      words,
       fixes,
       zoomOut,
       zoomIn,
@@ -171,6 +173,7 @@ final class Editor: Surface {
     chat.send = { [weak self] text in self?.ask(text) }
     chat.stop = { [weak self] in self?.chatRun?.stop() }
     chat.fresh = { [weak self] in self?.newChat() }
+    chat.failed = { [weak self] error in self?.report(error) }
     // A click anywhere else gives the keys back to the editor.
     clicks = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] e in
       guard let self, let window = self.window, e.window == window, window.firstResponder is NSTextView
@@ -180,9 +183,27 @@ final class Editor: Surface {
       }
       return e
     }
+    // Each name takes the room its own word needs.
+    tabs.controlSize = .small
+    tabs.font = .systemFont(ofSize: 11, weight: .medium)
+    tabs.segmentDistribution = .fillProportionally
     tabs.selectedSegment = 0
     tabs.target = self
     tabs.action = #selector(chooseTab)
+    pages.selectedSegment = 0
+    pages.target = self
+    pages.action = #selector(choosePage)
+    pages.segmentStyle = .rounded
+    addSubview(pages)
+    panel.isHidden = true
+    addSubview(panel)
+    panel.change = { [weak self] style, every in self?.restyle(style, everyClip: every) }
+    panel.improve = { [weak self] in
+      guard let self, let clip = self.panel.clip else { return }
+      if self.page == .color { self.fixColor(clip.id) } else { self.fixSound(clip.id) }
+    }
+    panel.separate = { [weak self] in self?.separateSound() }
+    panel.record = { [weak self] in self?.toggleRecording() }
     versionList.choose = { [weak self] id in self?.view(version: id) }
     phrases.choose = { [weak self] f in self?.jump(false, f) }
     phrases.cut = { [weak self] phrase in self?.cut(phrase) }
@@ -198,7 +219,10 @@ final class Editor: Surface {
     welcome.refresh()
     steps.run = { [weak self] action in self?.take(action) }
     steps.hide = { [weak self] in self?.toggleSteps() }
-    Keymap.shared.changed = { [weak self] in self?.sync() }
+    Keymap.shared.changed = { [weak self] in
+      self?.sync()
+      self?.keysChanged()
+    }
     source.clicked = { [weak self] in self?.focus(true) }
     program.clicked = { [weak self] in self?.focus(false) }
     source.moved = { [weak self] in self?.refreshCursor(true) }
@@ -274,26 +298,37 @@ final class Editor: Surface {
     let w = bounds.width - side
     let h = bounds.height
     place(chat, w, 44, side, h - 73)
-    let sidebar = min(300, max(205, w * 0.20))
-    let col = floor((w - sidebar - 42) / 2)
+    // Edit has the footage and both viewers. Color and Sound have the video, large, and its settings.
+    let editing = page == .edit
+    let sidebar = editing ? min(300, max(240, w * 0.20)) : 0
+    let settings = editing ? 0 : min(340, max(290, floor(w * 0.24)))
+    let col = editing ? floor((w - sidebar - 42) / 2) : w - settings - 28
     let x = sidebar + 14
-    let y = x + col + 14
+    let y = editing ? x + col + 14 : 14
     let bottom = h - max(215, CGFloat(timeline.lanes.count) * timeline.row + 62)
-    let viewer = max(130, bottom - 211)
-    let titleWidth = max(60, min(bounds.width - 640, title.intrinsicContentSize.width + 4))
+    let viewer = max(130, editing ? bottom - 211 : bottom - 175)
+    let titleWidth = max(60, min(bounds.width - 860, title.intrinsicContentSize.width + 4))
     place(title, 15, 13, titleWidth, 24)
-    place(versionMenu, 25 + titleWidth, 9, 200, 28)
+    place(versionMenu, 25 + titleWidth, 9, 180, 28)
     var offset: CGFloat = bounds.width - 12
-    for (button, width) in zip(top.reversed(), [95, 100, 80] as [CGFloat]) {
+    for (button, width) in zip(top.reversed(), [95, 80] as [CGFloat]) {
       offset -= width
       place(button, offset, 7, width - 4, 32)
     }
     offset -= 88
     place(chatButton, offset, 7, 84, 32)
-    let progressX = max(versionMenu.frame.maxX + 8, offset - 345)
+    let switcher: CGFloat = 228
+    let middle = min(max(versionMenu.frame.maxX + 12, floor((bounds.width - switcher) / 2)), offset - switcher - 8)
+    place(pages, middle, 10, switcher, 24)
+    let progressX = max(pages.frame.maxX + 8, offset - 345)
     place(progress, progressX, 15, min(330, offset - progressX - 6), 18)
-    place(tabs, 12, 50, sidebar - 24, 24)
-    let listTop: CGFloat = tabs.selectedSegment == 0 ? 112 : 78
+    let editOnly: [NSView] = [tabs, scroll, source, sourceBar, leftTitle, leftTime, range]
+    for view in editOnly { view.isHidden = !editing }
+    addButton.isHidden = !editing || (tab != .footage && tab != .sounds)
+    panel.isHidden = editing
+    for (i, button) in a.enumerated() { button.isHidden = !editing || (i == 3 && !trimmed) }
+    place(tabs, 6, 51, sidebar - 12, 22)
+    let listTop: CGFloat = tab == .footage || tab == .sounds ? 112 : 80
     place(addButton, 10, 78, sidebar - 20, 30)
     place(scroll, 0, listTop, sidebar, bottom - 32 - listTop)
     browser.frame = NSRect(
@@ -304,6 +339,8 @@ final class Editor: Surface {
     versionList.frame = NSRect(
       x: 0, y: 0, width: scroll.contentSize.width,
       height: max(scroll.contentSize.height, CGFloat(versionList.rows.count + 1) * versionList.row))
+    graphics.frame = NSRect(
+      x: 0, y: 0, width: scroll.contentSize.width, height: max(scroll.contentSize.height, graphics.height))
     for (origin, header, clock, view, bar, buttons) in [
       (x, leftTitle, leftTime, source, sourceBar, a),
       (y, rightTitle, rightTime, program, programBar, b),
@@ -329,7 +366,12 @@ final class Editor: Surface {
     place(handles, y, 78, col, viewer)
     titles.needsDisplay = true
     place(range, add + 8, viewer + 156, x + col - add - 8, 18)
-    place(warning, y, viewer + 152, col, 20)
+    if editing {
+      place(warning, y, viewer + 152, col, 20)
+    } else {
+      place(warning, y + 74, viewer + 122, col - 74, 20)
+    }
+    place(panel, w - settings, 46, settings, bottom - 46 - 28)
     var dx: CGFloat = 8
     for button in tools where !button.isHidden {
       // A little more than the button asks for, or its title is cut short.
@@ -377,6 +419,7 @@ final class Editor: Surface {
   }
   func showWelcome() {
     guard !busy && !chatting else { return }
+    stopRecording(keep: false)
     source.pause()
     program.pause()
     welcome.refresh()
@@ -387,6 +430,18 @@ final class Editor: Surface {
     needsLayout = true
   }
   func showShortcuts() { shortcuts.show() }
+  func showDictionary() {
+    loadDictionary()
+    dictionary.show()
+  }
+  /// The words are the same for every video, so they are asked for once.
+  func loadDictionary() {
+    guard let root, dictionary.terms.isEmpty else { return }
+    DispatchQueue.global(qos: .userInitiated).async {
+      let reply = (try? Project.call(root, "dictionary", ["find": ""])) ?? ""
+      DispatchQueue.main.async { [weak self] in self?.dictionary.terms = Term.read(reply) }
+    }
+  }
   var stepsHidden: Bool { UserDefaults.standard.bool(forKey: "redCutsHideSteps") }
   func toggleSteps() {
     UserDefaults.standard.set(!stepsHidden, forKey: "redCutsHideSteps")
@@ -404,6 +459,7 @@ final class Editor: Surface {
   }
   func open(_ folder: URL) {
     guard !busy && !chatting else { return }
+    stopRecording(keep: false)
     let dir = URL(fileURLWithPath: folder.path, isDirectory: true)
     do {
       let p = try Project.read(dir)
@@ -424,8 +480,12 @@ final class Editor: Surface {
       popover?.close()
       heardRevision = -1
       phrases.rows = []
+      templates = []
+      tab = .footage
       tabs.selectedSegment = 0
       scroll.documentView = browser
+      page = .edit
+      pages.selectedSegment = 0
       marks.removeAll()
       browser.images.removeAll()
       timeline.left = 0
@@ -444,6 +504,7 @@ final class Editor: Surface {
       rememberProject(dir)
       sync()
       needsLayout = true
+      loadTemplates()
     } catch { report(problem("Choose a Red project folder. \(error.localizedDescription)")) }
   }
   private func apply(_ p: Project) {
@@ -455,8 +516,9 @@ final class Editor: Surface {
     titles.edit = p.edit
     timeline.selected = -1
     listVersions()
-    let media = p.edit.media.filter { $0.kind == "video" || $0.kind == "audio" }
-    browser.media = media
+    let media = p.edit.media.filter { ["video", "audio", "image"].contains($0.kind) }
+    for m in media where m.kind == "image" { still(m, root, lib) }
+    listMedia()
     for m in media where m.eligible {
       if let url = try? m.proxy(root), FileManager.default.fileExists(atPath: url.path) {
         lib.proxies[m.id] = url
@@ -479,7 +541,7 @@ final class Editor: Surface {
           })
       }
     }
-    browser.proxies = Set(lib.proxies.keys)
+    browser.proxies = Set(media.filter { $0.kind == "video" && lib.proxies[$0.id] != nil }.map(\.id))
     for m in media where m.kind == "video" && browser.images[m.id] == nil {
       thumbnails(m, lib)
     }
@@ -495,10 +557,21 @@ final class Editor: Surface {
     }
     refreshVersions()
     rebuild()
-    if tabs.selectedSegment == 2 { loadWords() }
+    if tab == .words { loadWords() }
     needsLayout = true
     browser.needsDisplay = true
     sync()
+  }
+  private func still(_ m: Media, _ root: URL, _ lib: Library) {
+    guard lib.proxies[m.id] == nil else { return }
+    let movie = root.appendingPathComponent(".red/cache/still-\(m.id).mp4")
+    do {
+      try Stills.movie(m.file(root), to: movie)
+      lib.proxies[m.id] = movie
+      if let picture = Stills.picture(m.file(root), max: 220) {
+        browser.images[m.id] = [1: NSImage(cgImage: picture, size: .zero)]
+      }
+    } catch { report(error) }
   }
   private func thumbnails(_ m: Media, _ lib: Library) {
     let asset = lib.asset(m, video: true)
@@ -524,7 +597,7 @@ final class Editor: Surface {
     guard let edit = project?.edit, let library else { return }
     do {
       let (item, simple) = try library.timeline(edit)
-      warning.stringValue = simple ? "Some effects only show in the Full editor and the export." : ""
+      warning.stringValue = simple ? "Some effects only show in the exported video." : ""
       timelineMode = library.videoLabel(item)
       program.load(item, length: edit.length, at: program.cursorFrame)
     } catch {
@@ -534,24 +607,141 @@ final class Editor: Surface {
     }
   }
   @objc private func chooseTab() {
-    switch tabs.selectedSegment {
-    case 0:
+    if let picked = Tab(rawValue: tabs.selectedSegment) { showTab(picked) }
+  }
+  func showTab(_ next: Tab) {
+    if page != .edit { show(.edit) }
+    tab = next
+    tabs.selectedSegment = next == .versions || next == .words ? -1 : next.rawValue
+    switch next {
+    case .footage, .sounds:
       scroll.documentView = browser
       showFootage()
-    case 1:
-      scroll.documentView = versionList
-      refreshVersions()
-    default:
+      listMedia()
+      addButton.title = next == .sounds ? "+  Add sound" : "+  Add footage"
+    case .graphics:
+      scroll.documentView = graphics
+      showFootage()
+      listGraphics()
+    case .words:
       scroll.documentView = phrases
       showFootage()
       loadWords()
+    case .versions:
+      scroll.documentView = versionList
+      refreshVersions()
     }
-    addButton.isHidden = tabs.selectedSegment != 0
     needsLayout = true
   }
-  func showTab(_ index: Int) {
-    tabs.selectedSegment = index
-    chooseTab()
+  // Footage lists what is seen, Sounds what is only heard.
+  private func listMedia() {
+    let kinds: Set = tab == .sounds ? ["audio"] : ["video", "image"]
+    browser.media = project?.edit.media.filter { kinds.contains($0.kind) } ?? []
+    browser.empty = tab == .sounds ? "Your sounds and music show here." : "Your footage shows here."
+    browser.needsDisplay = true
+  }
+  private func loadTemplates() {
+    guard let root else { return }
+    DispatchQueue.global(qos: .utility).async {
+      let reply = (try? Project.call(root, "templates", [:])) ?? ""
+      DispatchQueue.main.async { [weak self] in
+        guard let self, self.root == root else { return }
+        self.templates = GraphicsList.templates(reply)
+        self.listGraphics()
+        self.needsLayout = true
+      }
+    }
+  }
+  private func listGraphics() {
+    func entry(_ title: String, _ about: String = "", _ run: (() -> Void)? = nil) -> GraphicsList.Entry {
+      GraphicsList.Entry(title: title, about: about, run: run)
+    }
+    var entries = [entry("Text")]
+    for (name, about, look) in [
+      ("Title", "Large, in the middle", "title"), ("Hook", "Big opening words", "hook"),
+      ("Name label", "Who or where", "label"), ("Caption", "One line, low", "caption"),
+    ] {
+      entries.append(entry(name, about) { [weak self] in self?.addText(look) })
+    }
+    entries.append(entry("Caption everything said", "Red listens and writes them") { [weak self] in self?.addCaptions() })
+    if !templates.isEmpty {
+      entries.append(entry("Motion graphics"))
+      for template in templates {
+        entries.append(entry(template.name, template.about) { [weak self] in self?.addGraphic(template.name) })
+      }
+    }
+    graphics.entries = entries
+  }
+  /// Puts a motion graphic at the playhead.
+  func addGraphic(_ name: String) {
+    guard let project, !chatting else { return }
+    let before = Set(project.edit.tracks.flatMap(\.clips).map(\.id))
+    let at = program.cursorFrame
+    work(
+      "Adding the graphic…", at: at, success: "Added “\(name)”. Motion graphics show in the export, not in this preview.",
+      done: { [weak self] in
+        guard let self, let edit = self.project?.edit else { return }
+        self.timeline.selected = edit.tracks.flatMap(\.clips).first { !before.contains($0.id) }?.id ?? -1
+        // Its words are the template's until they are changed.
+        self.adjust()
+      }
+    ) { root in try project.change(root, actions: [["do": "graphic", "template": name, "start": Double(at) / 30]]) }
+  }
+  @objc private func choosePage() {
+    if let next = Page(rawValue: pages.selectedSegment) { show(next) }
+  }
+  /// Moves between Edit, Color and Sound. The video, the timeline and the playhead do not change.
+  func show(_ next: Page) {
+    guard project != nil else { return }
+    pages.selectedSegment = next.rawValue
+    guard next != page else { return }
+    popover?.close()
+    page = next
+    if next != .edit {
+      source.pause()
+      focus(false)
+      panel.build(color: next == .color)
+      refreshPanel()
+    }
+    needsLayout = true
+    sync()
+  }
+  /// The clip the Color or Sound panel is about: the selected one, else the one at the playhead.
+  var panelClip: Clip? {
+    guard let edit = project?.edit else { return nil }
+    func fits(_ clip: Clip, _ track: Track) -> Bool {
+      guard let media = edit.media(clip.media) else { return false }
+      return page == .color ? track.kind == "video" && media.kind != "audio" : track.kind != "text" && media.sound
+    }
+    if let track = edit.track(of: timeline.selected),
+      let clip = track.clips.first(where: { $0.id == timeline.selected }), fits(clip, track)
+    {
+      return clip
+    }
+    let at = program.cursorFrame
+    guard let main = edit.main else { return nil }
+    return main.clips.first { $0.start <= at && $0.end > at && fits($0, main) }
+  }
+  private func refreshPanel() {
+    guard page != .edit, NSEvent.pressedMouseButtons == 0 else { return }
+    let clip = panelClip
+    panel.show(clip, named: project?.edit.media(clip?.media)?.name ?? "")
+  }
+  /// Saves a change made in a panel: to its clip, or the same to every picture.
+  private func restyle(_ style: Object, everyClip: Bool) {
+    guard let edit = project?.edit, let clip = panel.clip, !chatting else { return }
+    let ids =
+      everyClip
+      ? edit.tracks.filter { $0.kind == "video" }.flatMap(\.clips).filter { edit.media($0.media) != nil }.map(\.id)
+      : [clip.id]
+    let keep = timeline.selected >= 0 ? timeline.selected : nil
+    guard !busy, let project else { return }
+    let actions: [Object] = ids.map { ["do": "set", "clip": $0, "style": style] }
+    work("Saving edit…", keep: keep) { root in try project.change(root, actions: actions) }
+  }
+  func separateSound() {
+    guard let clip = panel.clip ?? panelClip, !chatting else { return }
+    commit(["do": "detach_sound", "clip": clip.id])
   }
   private func showFootage() {
     guard viewed != nil else { return }
@@ -575,7 +765,7 @@ final class Editor: Surface {
       return (version, other.edit.length)
     }
     versionList.needsDisplay = true
-    guard tabs.selectedSegment == 1 else { return }
+    guard tab == .versions else { return }
     if viewed == nil || viewed?.version.version == current {
       if let next = versionList.rows.first(where: { $0.version.version != current }) {
         view(version: next.version.version)
@@ -610,10 +800,10 @@ final class Editor: Surface {
         let item = try lib.source(m)
         browser.selected = id
         token = UUID().uuidString
-        let mark = marks[id] ?? Mark(hi: m.frames)
+        let mark = marks[id] ?? Mark(hi: m.length)
         marks[id] = mark
         sourceMode = lib.videoLabel(item)
-        source.load(item, length: m.frames, at: mark.cursor)
+        source.load(item, length: m.length, at: mark.cursor)
         sync()
         browser.needsDisplay = true
       } catch {
@@ -621,7 +811,7 @@ final class Editor: Surface {
         return
       }
     }
-    if let pos { jump(true, Int(pos * Double(m.frames))) } else { focus(true) }
+    if let pos { jump(true, Int(pos * Double(m.length))) } else { focus(true) }
   }
   private func check() {
     follow()
@@ -629,7 +819,7 @@ final class Editor: Surface {
     if delayedSwap && !source.playing && !program.playing && NSEvent.pressedMouseButtons == 0 {
       delayedSwap = false
       let wasSource = activeSource
-      browser.proxies = Set(library?.proxies.keys.map { $0 } ?? [])
+      browser.proxies = Set(browser.media.filter { $0.kind == "video" && library?.proxies[$0.id] != nil }.map(\.id))
       if let other = viewed {
         view(version: other.version.version)
       } else {
@@ -671,6 +861,7 @@ final class Editor: Surface {
       titles.frameIndex = program.cursorFrame
       phrases.playhead = program.cursorFrame
       timeline.follow()
+      if page != .edit && panelClip?.id != panel.clip?.id { refreshPanel() }
     }
   }
   private func sync() {
@@ -700,24 +891,25 @@ final class Editor: Surface {
     rightTitle.textColor = activeSource ? detail : accent
     refreshCursor(true)
     refreshCursor(false)
-    let length = viewed?.edit.length ?? selected?.frames ?? 0
+    let length = viewed?.edit.length ?? selected?.length ?? 0
     let trimmed = mark.hi > 0 && (mark.lo > 0 || mark.hi < length)
+    self.trimmed = trimmed
     range.stringValue =
       trimmed ? String(format: "%.1f s selected", Double(mark.hi - mark.lo) / 30) : ""
     range.toolTip = trimmed ? "\(stamp(mark.lo)) to \(stamp(mark.hi - 1))" : nil
-    if a[3].isHidden == trimmed {
+    if a[3].isHidden == trimmed && page == .edit {
       a[3].isHidden = !trimmed
       needsLayout = true
     }
     for button in top + tools + a + b + [addButton] { button.isEnabled = !busy && project != nil }
     top[0].isEnabled = !busy && !chatting
-    // Leaving the project or the version would move the AI's edits somewhere else.
-    if chatting { top[1].isEnabled = false }
-    top[2].isEnabled = !busy && (project?.edit.length ?? 0) > 0
+    top[1].isEnabled = !busy && (project?.edit.length ?? 0) > 0
     chatButton.isEnabled = project != nil
+    pages.isEnabled = project != nil
     versionMenu.isEnabled = !busy && !chatting && project != nil
     hints()
     selectionChanged()
+    refreshPanel()
     let hideSteps = stepsHidden || project == nil || !welcome.isHidden
     if steps.isHidden != hideSteps {
       steps.isHidden = hideSteps
@@ -731,7 +923,7 @@ final class Editor: Surface {
     let named: [(Button, Command)] = [
       (a[0], .Play), (a[1], .MarkIn), (a[2], .MarkOut), (a[3], .ClearMarks), (a[4], .AppendClip),
       (a[5], .InsertClip), (b[0], .Play), (tools[0], .Undo), (tools[1], .Redo), (tools[2], .Split),
-      (deleteTool, .Delete), (zoomOut, .ZoomOut), (zoomIn, .ZoomIn), (top[2], .Export), (addButton, .Import),
+      (deleteTool, .Delete), (zoomOut, .ZoomOut), (zoomIn, .ZoomIn), (top[1], .Export), (addButton, .Import),
       (chatButton, .CutsChat),
     ]
     for (button, command) in named {
@@ -743,11 +935,7 @@ final class Editor: Surface {
     let clip = project?.edit.tracks.flatMap(\.clips).first { $0.id == timeline.selected }
     deleteTool.isEnabled = !busy && clip != nil
     adjustTool.isEnabled = !busy && !chatting && clip != nil
-    let picture = clip.map { project?.edit.track(of: $0.id)?.kind == "video" } ?? false
-    if maskTool.isHidden == picture {
-      maskTool.isHidden = !picture
-      needsLayout = true
-    }
+    if page != .edit { refreshPanel() }
   }
   // The menu's title says which version is open. The tick marks it in the list.
   private func listVersions() {
@@ -769,9 +957,13 @@ final class Editor: Surface {
     let new = NSMenuItem(title: "New version…", action: #selector(newVersion), keyEquivalent: "")
     new.target = self
     menu.addItem(new)
+    let compare = NSMenuItem(title: "Compare versions", action: #selector(compareVersions), keyEquivalent: "")
+    compare.target = self
+    menu.addItem(compare)
   }
   @objc private func chooseVersion(_ item: NSMenuItem) { openVersion(item.tag) }
-  @objc private func newVersion() {
+  @objc func compareVersions() { showTab(.versions) }
+  @objc func newVersion() {
     guard !busy, !chatting, let project, let root else { return }
     let names = Set(project.versions(root).map(\.name))
     var number = names.count + 1
@@ -813,6 +1005,11 @@ final class Editor: Surface {
     if !active.playing && active.cursorFrame == target { return }
     active.seek(target)
   }
+  func togglePlayback() { play(false) }
+  func recordingChanged() {
+    panel.recording = recording != nil
+    needsDisplay = true
+  }
   private func play(_ left: Bool) {
     activeSource = left
     (left ? program : source).pause()
@@ -825,7 +1022,7 @@ final class Editor: Surface {
     sync()
   }
   func mark(_ key: String) {
-    guard var mark = sourceMark, let length = viewed?.edit.length ?? selected?.frames else { return }
+    guard var mark = sourceMark, let length = viewed?.edit.length ?? selected?.length else { return }
     let f = source.cursorFrame
     if key == "i" {
       mark.setIn(f)
@@ -858,6 +1055,11 @@ final class Editor: Surface {
     }
     // Holding a key down repeats only the steps above.
     if e.isARepeat { return true }
+    // While recording, the play key ends the take.
+    if recording != nil && (command == .Play || command == .Stop) {
+      stopRecording()
+      return true
+    }
     switch command {
     case .Play: play(activeSource)
     case .Back: shuttle(-1)
@@ -881,13 +1083,14 @@ final class Editor: Surface {
     case .CutsNew: newProject()
     case .CutsOpen: openPanel()
     case .CutsNewVersion: newVersion()
-    case .CutsSwitchViewer: focus(!activeSource)
+    case .CutsSwitchViewer:
+      if page == .edit { focus(!activeSource) }
     case .CutsChat: toggleChat()
     case .FrameBack, .FrameForward, .SecondBack, .SecondForward: break
     }
     return true
   }
-  private func zoom(_ multiplier: CGFloat) {
+  func zoom(_ multiplier: CGFloat) {
     timeline.zoom = min(256, max(1, timeline.zoom * multiplier))
     timeline.left = max(0, program.cursorFrame - timeline.visible / 2)
     if timeline.zoom == 1 { timeline.left = 0 }
@@ -919,7 +1122,7 @@ final class Editor: Surface {
       report(problem("Pick a clip on the left first."))
       return
     }
-    guard !target.hidden && !target.muted && target.kind == m.kind else {
+    guard !target.hidden && !target.muted && target.kind == (m.kind == "audio" ? "audio" : "video") else {
       report(problem("Choose a visible, enabled \(m.kind) track for this range."))
       return
     }
@@ -937,7 +1140,7 @@ final class Editor: Surface {
         "to": Double(mark.hi) / 30, "start": Double(f) / 30, "insert": ripple,
       ], at: f)
   }
-  private func split() {
+  func split() {
     guard let edit = project?.edit else { return }
     let f = program.cursorFrame
     let clip =
@@ -949,7 +1152,7 @@ final class Editor: Surface {
     }
     commit(["do": "split", "clip": clip.id, "at": Double(f) / 30])
   }
-  private func removeClip() {
+  func removeClip() {
     guard timeline.selected >= 0 else {
       report(problem("Select a timeline clip first."))
       return
@@ -958,17 +1161,41 @@ final class Editor: Surface {
     let ripple = project?.edit.main?.clips.contains { $0.id == timeline.selected } ?? false
     commit(["do": "remove", "clip": timeline.selected, "ripple": ripple])
   }
-  private func trackMenu(from button: NSView) {
-    let menu = NSMenu()
-    for (title, action) in [("Picture layer", #selector(addLayer)), ("Sound track", #selector(addSound))] {
-      let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
-      item.target = self
-      menu.addItem(item)
-    }
-    menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.height + 4), in: button)
+  /// Moves in on the picture at the playhead for two seconds, or takes that away.
+  func zoomPicture(_ clip: Clip, percent: Int) {
+    let at = min(max(program.cursorFrame, clip.start), clip.end - 3)
+    let long = min(60, clip.end - at)
+    commit(
+      [
+        "do": "zoom", "clip": clip.id, "at": Double(at) / 30, "percent": percent, "duration": Double(long) / 30,
+        "ramp": min(0.4, Double(long) / 90),
+      ], keep: clip.id)
   }
-  @objc private func addLayer() { addTrack("video") }
-  @objc private func addSound() { addTrack("audio") }
+  func steady(_ clip: Clip) {
+    work("Steadying the shake. This takes about as long as the clip…", keep: clip.id, success: "Steadied. Undo takes it back.") {
+      root in try Project.call(root, "steady", ["clip": clip.id])
+    }
+  }
+  /// Asks where each file that has gone missing is now.
+  func findMovedFiles() {
+    guard let root, let edit = project?.edit, !busy, !chatting else { return }
+    let missing = edit.media.filter { !$0.path.isEmpty && !FileManager.default.fileExists(atPath: $0.file(root).path) }
+    if missing.isEmpty {
+      say("Every file is where Red left it.")
+      return
+    }
+    var found = [(Int, String)]()
+    for m in missing {
+      let p = NSOpenPanel()
+      p.message = "Where is “\(m.name)” now?"
+      p.prompt = "Use this file"
+      if p.runModal() == .OK, let url = p.url { found.append((m.id, url.path)) }
+    }
+    guard !found.isEmpty else { return }
+    work("Reconnecting…", success: "Reconnected. Check the picture and sound.") { root in
+      for (id, path) in found { try run(engine, ["relink", root.path, String(id), path]) }
+    }
+  }
   func addTrack(_ kind: String) {
     guard let edit = project?.edit else { return }
     commit(edit.newTrack(kind))
@@ -988,9 +1215,10 @@ final class Editor: Surface {
   }
   func importMedia() {
     guard !busy, root != nil else { return }
+    show(.edit)
     let p = NSOpenPanel()
     p.allowsMultipleSelection = true
-    p.allowedContentTypes = [.movie, .audio]
+    p.allowedContentTypes = [.movie, .audio, .image]
     if p.runModal() == .OK {
       let paths = p.urls.map(\.path)
       work("Importing…") { root in try run(engine, ["ingest", root.path] + paths) }
@@ -1018,6 +1246,12 @@ final class Editor: Surface {
         }
       }
     }
+  }
+  func showFootageFolder() {
+    guard let root else { return }
+    let folder = root.appendingPathComponent("footage")
+    try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    NSWorkspace.shared.open(folder)
   }
   private func showExport() {
     if let exported { NSWorkspace.shared.activateFileViewerSelecting([exported]) }
@@ -1050,16 +1284,6 @@ final class Editor: Surface {
         self.sync()
       }
     }
-  }
-  private func classic() {
-    guard !busy && !chatting else { return }
-    let p = Process()
-    p.executableURL = engine
-    p.arguments = root.map { [$0.path] } ?? []
-    do {
-      try p.run()
-      NSApp.terminate(nil)
-    } catch { report(error) }
   }
   // The chat panel: hidden until asked for, so it does not crowd the editor.
   func toggleChat() {

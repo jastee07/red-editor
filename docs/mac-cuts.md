@@ -4,20 +4,28 @@ The Swift cutting workspace uses AVFoundation for playback and calls the bundled
 
 ## Versions
 
-The menu beside the project name shows which version is open and switches between them. New version (Command-D) copies the open one and opens the copy. Each version has its own undo history, and they all share the footage. These are the same versions as in the full editor. The Versions tab in the sidebar plays another version in the left viewer, starting at the timeline's moment. Mark a stretch with I and O, then E appends it to the open version or W inserts it at the playhead, with the layers and titles over it. Music is not copied. Your editor can read any version and copy stretches the same way. Renaming and deleting are not supported yet. Switching is refused if it would change a range protected in the full editor.
+The menu beside the project name shows which version is open and switches between them. New version (Command-D) copies the open one and opens the copy. Each version has its own undo history, and they all share the footage. These are the same versions as in the full editor. **Compare versions** (in that menu, or the Version menu at the top of the screen) plays another version in the left viewer, starting at the timeline's moment. Mark a stretch with I and O, then E appends it to the open version or W inserts it at the playhead, with the layers and titles over it. Music is not copied. Your editor can read any version and copy stretches the same way. Renaming and deleting are not supported yet. Switching is refused if it would change a protected range.
 
 ## Start screen, next step and shortcuts
 
 With no video open the window offers a new one (16:9, 9:16 or 1:1), a folder, or a recent one. The footer's next step is worked out from the video each time and is not saved. Shortcuts are kept in `~/.red/settings.json` under `keys`, in the format of `core/keymap.blood`. Command names starting with `Cuts` are only used here, and the full editor leaves them alone.
 
+## Views, tabs and menus
+
+The switcher at the top moves between **Edit**, **Color** and **Sound** (⌘1, ⌘2, ⌘3). They share the video, the timeline and the playhead. Color and Sound show the video large with the settings of the selected clip, or of the one at the playhead. Each change is one Undo. The preview shows the colour as the export will. Fades, noise, voice, bass and treble are only heard in the export.
+
+Above the footage, **Footage** lists pictures, **Graphics** puts words and motion graphics at the playhead, and **Sounds** lists sound files. **View ▸ Transcript** lists what is said, and **Help ▸ Editing Dictionary** opens the words of editing in a window of their own. What is used now and then, such as masks, new tracks, speed and pause removal, is in the menu bar.
+
+Photos sit with the footage and go in for five seconds. **Record voiceover** (in the Sound view) records while the video plays with its speakers muted, then puts your voice on the Voice track. A motion graphic's words and numbers are changed with **Adjust**. **Clip** also has a zoom at the playhead and steadying, and **File ▸ Find Moved Files…** reconnects footage that was moved.
+
 ## Titles, captions, sound and fixes
 
-- **Text ▾** adds a title, hook, name label or caption at the playhead, or captions everything that is said. The viewer draws the words as it plays. Motion graphics still show only in the Full editor and the export.
-- **Adjust** (or double-click a clip) changes the words, style, position, size, volume and fades.
+- The **Graphics** tab and the **Text** menu add a title, hook, name label or caption at the playhead, or caption everything that is said. The viewer draws the words as it plays. Motion graphics show only in the export.
+- **Adjust** (or double-click a clip) changes the words, style, position and size, or a clip's framing, speed, dissolve, volume and fades, and separates its sound.
 - **Fix ▾** removes pauses or ums, improves sound or colour on the selected clip (or all), and checks the video for gaps, missing files and badly placed words.
-- The **Words** tab lists what is said. Click a line to go there; right-click to cut it.
+- **View ▸ Transcript** lists what is said. Click a line to go there; right-click to cut it.
 
-Captions, Words and pause removal listen with `whisper-cli`. Exporting words needs an ffmpeg that has `drawtext` (ffmpeg-full).
+Captions, the transcript and pause removal listen with `whisper-cli`. Exporting words needs an ffmpeg that has `drawtext` (ffmpeg-full).
 
 ## Footage from other tools
 
@@ -25,7 +33,7 @@ A video, sound or picture saved into the open project's `footage/` folder is add
 
 ## Chat
 
-Chat (Command-K) opens a panel on the right. It is hidden until asked for. It sends each message to the AI chosen in the full editor, through `red chat`, and shares its conversation with the full editor. The AI is told where the playhead is, which clip is selected, the names of the versions and what is marked in a version shown on the left, so pieces of several can be asked for by name. Edits appear as they are made. Switching versions or projects waits until it has finished or been stopped. Drawing on the picture, dictation, Ask and Suggest modes and choosing the AI are only in the full editor.
+Chat (Command-K) opens a panel on the right. It is hidden until asked for. Pick the AI (Claude Code, Codex, Gemini or a local model) and its model from the menu at the top of the panel. It sends each message through `red chat`. The AI is told where the playhead is, which clip is selected, the names of the versions and what is marked in a version shown on the left, so pieces of several can be asked for by name. Edits appear as they are made. Switching versions or projects waits until it has finished or been stopped. Drawing on the picture, dictation and Ask and Suggest modes are not in Cuts.
 
 ## Local test build
 
@@ -43,7 +51,7 @@ stage=$(mktemp -d)
 mkdir -p "$stage/MacOS" "$stage/Resources"
 cp "$app/Contents/MacOS/red-engine" "$stage/MacOS/"
 cp app/mac/proxy.sh "$stage/Resources/"
-swiftc -swift-version 5 app/mac/Cuts/{Chat,Compositor,Editor,Guide,Handles,Inspector,Keymap,Masking,Playback,Project,Shortcuts,TimelineModel,Titles,Tools,Transcript,Views,Welcome}.swift tools/test_mac_cuts.swift -o "$stage/MacOS/test-cuts"
+swiftc -swift-version 5 app/mac/Cuts/{Chat,Compositor,Dictionary,Editor,Grade,Guide,Handles,Inspector,Keymap,Masking,Menus,Panels,Playback,Project,Shortcuts,Stills,TimelineModel,Titles,Tools,Transcript,Views,Voice,Welcome}.swift tools/test_mac_cuts.swift -o "$stage/MacOS/test-cuts"
 PATH="$app/Contents/Helpers:$PATH" "$stage/MacOS/test-cuts" "$project"
 swiftc -D LAYOUT_TEST -swift-version 5 app/mac/Cuts/*.swift -o "$stage/MacOS/test-startup"
 "$stage/MacOS/test-startup" "$project"

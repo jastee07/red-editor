@@ -77,11 +77,18 @@ struct Media: Decodable {
             fileURLWithPath: String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines))
     }
     var eligible: Bool { kind == "video" && !hdr && (w > 1280 || h > 720) }
+    // A photo has no length of its own. It goes in for five seconds, as the engine places it.
+    var length: Int { kind == "image" && frames == 0 ? 150 : frames }
 }
 struct Clip: Decodable {
     let id: Int, media: Int?, start: Int, len: Int, src_in: Int, speed: Int, volume: Int
     let brightness: Int, contrast: Int, saturation: Int, scale: Int, fade_in: Int, fade_out: Int
     let speed_keys: [Key]?
+    let zoom: Punch?
+    struct Punch: Decodable { let percent: Int? }
+    let warmth: Int?, tint: Int?, shadows: Int?, highlights: Int?
+    let level: Int?, clean: Int?, voice: Int?, bass: Int?, treble: Int?
+    let dissolve: Int?
     let fit: String?, focus_x: Int?, focus_y: Int?
     let x: Int?, y: Int?
     let mask: Mask?
@@ -97,7 +104,7 @@ struct Clip: Decodable {
     let text: String?, graphic: Graphic?
     struct Graphic: Decodable {
         let name: String, fields: [Field]?
-        struct Field: Decodable { let value: String? }
+        struct Field: Decodable { let name: String?, value: String? }
     }
     var end: Int { start + len }
 }

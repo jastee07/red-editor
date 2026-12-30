@@ -99,7 +99,7 @@ jobs:
           mkdir -p stage/MacOS stage/Resources
           cp Red.app/Contents/MacOS/red-engine stage/MacOS/
           cp app/mac/proxy.sh stage/Resources/
-          swiftc -swift-version 5 app/mac/Cuts/{Chat,Compositor,Editor,Guide,Handles,Inspector,Keymap,Masking,Playback,Project,Shortcuts,TimelineModel,Titles,Tools,Transcript,Views,Welcome}.swift tools/test_timeline.swift -o stage/MacOS/test-timeline
+          swiftc -swift-version 5 app/mac/Cuts/{Chat,Compositor,Dictionary,Editor,Grade,Guide,Handles,Inspector,Keymap,Masking,Menus,Panels,Playback,Project,Shortcuts,Stills,TimelineModel,Titles,Tools,Transcript,Views,Voice,Welcome}.swift tools/test_timeline.swift -o stage/MacOS/test-timeline
           stage/MacOS/test-timeline "$PWD/timeline.png"
       - uses: actions/upload-artifact@v4
         if: always()

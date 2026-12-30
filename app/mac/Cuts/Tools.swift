@@ -19,17 +19,6 @@ extension Editor {
     }
     menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.height + 4), in: button)
   }
-  func textMenu(from button: NSView) {
-    popUp(
-      [
-        ("Title", { [weak self] in self?.addText("title") }),
-        ("Hook (big opening words)", { [weak self] in self?.addText("hook") }),
-        ("Name label", { [weak self] in self?.addText("label") }),
-        ("One caption", { [weak self] in self?.addText("caption") }),
-        nil,
-        ("Caption everything that is said", { [weak self] in self?.addCaptions() }),
-      ], from: button)
-  }
   func fixMenu(from button: NSView) {
     popUp(
       [
@@ -115,8 +104,12 @@ extension Editor {
   private var chosenClips: Object {
     timeline.selected >= 0 ? ["clips": [timeline.selected]] : [:]
   }
-  func fixSound() { fix("Measuring and cleaning the sound…", "fix_sound", chosenClips) }
-  func fixColor() { fix("Measuring and correcting colour…", "fix_color", chosenClips) }
+  func fixSound(_ clip: Int? = nil) {
+    fix("Measuring and cleaning the sound…", "fix_sound", clip.map { ["clips": [$0]] } ?? chosenClips)
+  }
+  func fixColor(_ clip: Int? = nil) {
+    fix("Measuring and correcting colour…", "fix_color", clip.map { ["clips": [$0]] } ?? chosenClips)
+  }
 
   func checkVideo() {
     let reply = Reply()
@@ -146,10 +139,18 @@ extension Editor {
     popover?.close()
     let words = clip.graphic == nil && !(clip.text ?? "").isEmpty
     let heard = !track.muted && edit.media(clip.media)?.sound == true
-    let panel = Inspector(clip, words: words, heard: heard)
-    panel.apply = { [weak self] action in
-      self?.popover?.close()
-      self?.commit(action, keep: clip.id)
+    let media = edit.media(clip.media)
+    let moves = media.map { $0.kind != "image" } ?? false
+    let panel = Inspector(
+      clip, words: words, heard: heard,
+      pictured: track.kind == "video" && media != nil,
+      timed: moves && clip.speed_keys?.isEmpty != false,
+      follows: track.kind == "video" && track.clips.contains { $0.start + $0.len == clip.start },
+      separable: heard && track.kind == "video" && clip.volume > 0)
+    panel.apply = { [weak self] actions in
+      guard let self, let project = self.project else { return }
+      self.popover?.close()
+      self.work("Saving edit…", keep: clip.id) { root in try project.change(root, actions: actions) }
     }
     inspector = panel
     let popover = NSPopover()

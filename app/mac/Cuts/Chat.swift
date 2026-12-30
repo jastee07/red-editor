@@ -10,19 +10,29 @@ struct Talk: Decodable {
   }
 }
 
-// The AI chosen in the full editor's settings.
-func assistantName() -> String {
-  let env = ProcessInfo.processInfo.environment
-  let path =
-    env["RED_SETTINGS_FILE"]
-    ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".red/settings.json").path
-  struct Settings: Decodable { let provider: String? }
-  let data = try? Data(contentsOf: URL(fileURLWithPath: path))
-  switch data.flatMap({ try? JSONDecoder().decode(Settings.self, from: $0) })?.provider {
-  case "Codex": return "Codex"
-  case "Gemini": return "Gemini"
-  case "Ollama": return "Local model"
-  default: return "Claude Code"
+// Which AI edits, kept in ~/.red/settings.json as core/settings.blood reads it. `model` is the
+// chosen AI's model; each AI's own is kept beside it for when it is chosen again.
+enum Assistant {
+  static let all = [
+    ("Claude", "Claude Code", "claude_model"), ("Codex", "Codex", "codex_model"),
+    ("Gemini", "Gemini", "gemini_model"), ("Ollama", "Local model", "local_model"),
+  ]
+  static var current: (String, String, String) {
+    let chosen = Keymap.settings()["provider"] as? String
+    return all.first { $0.0 == chosen } ?? all[0]
+  }
+  static var model: String { Keymap.settings()["model"] as? String ?? "" }
+  static func choose(_ provider: String) throws {
+    guard let next = all.first(where: { $0.0 == provider }) else { return }
+    try Keymap.save(current.2, model)
+    let kept = Keymap.settings()[next.2] as? String ?? ""
+    try Keymap.save("provider", next.0)
+    try Keymap.save("model", kept)
+  }
+  static func use(model: String) throws {
+    let name = model.trimmingCharacters(in: .whitespacesAndNewlines)
+    try Keymap.save(current.2, name)
+    try Keymap.save("model", name)
   }
 }
 
@@ -104,7 +114,9 @@ final class ChatPanel: Surface, NSTextFieldDelegate {
   var send: (String) -> Void = { _ in }
   var stop: () -> Void = {}
   var fresh: () -> Void = {}
-  private let heading = words("AI EDITOR", 12, .white), who = words("", 11, detail)
+  private let heading = words("AI EDITOR", 12, .white)
+  let who = NSPopUpButton(frame: .zero, pullsDown: true)
+  var failed: (Error) -> Void = { _ in }
   private let status = words("", 11, selection)
   private let scroll = NSTextView.scrollableTextView()
   private var transcript: NSTextView { scroll.documentView as! NSTextView }
@@ -126,6 +138,9 @@ final class ChatPanel: Surface, NSTextFieldDelegate {
     field.cell?.isScrollable = false
     field.font = .systemFont(ofSize: 13)
     field.delegate = self
+    who.isBordered = false
+    who.font = .systemFont(ofSize: 11, weight: .medium)
+    listAssistants()
     for view in [heading, who, newChat, scroll, status, field, action] as [NSView] { addSubview(view) }
   }
   required init?(coder: NSCoder) { fatalError() }
@@ -133,7 +148,7 @@ final class ChatPanel: Surface, NSTextFieldDelegate {
     super.layout()
     let w = bounds.width, h = bounds.height
     place(heading, 12, 10, w - 110, 18)
-    place(who, 12, 29, w - 110, 16)
+    place(who, 7, 27, w - 105, 20)
     place(newChat, w - 92, 10, 82, 28)
     place(scroll, 4, 52, w - 8, h - 172)
     place(status, 12, h - 116, w - 24, 18)
@@ -167,10 +182,48 @@ final class ChatPanel: Surface, NSTextFieldDelegate {
     self.working = working
     action.title = working ? "Stop" : "Send"
     newChat.isEnabled = !working
+    who.isEnabled = !working
     status.stringValue = doing
   }
+  // The title says which AI and model are in use. The list changes them.
+  private func listAssistants() {
+    let current = Assistant.current, model = Assistant.model
+    who.removeAllItems()
+    who.addItem(withTitle: model.isEmpty ? current.1 : "\(current.1)  ·  \(model)")
+    for one in Assistant.all {
+      let item = NSMenuItem(title: one.1, action: #selector(chooseAssistant), keyEquivalent: "")
+      item.target = self
+      item.representedObject = one.0
+      item.state = one.0 == current.0 ? .on : .off
+      who.menu?.addItem(item)
+    }
+    who.menu?.addItem(.separator())
+    let other = NSMenuItem(title: "Model…", action: #selector(chooseModel), keyEquivalent: "")
+    other.target = self
+    who.menu?.addItem(other)
+  }
+  @objc func chooseAssistant(_ item: NSMenuItem) {
+    guard !working, let provider = item.representedObject as? String else { return }
+    do { try Assistant.choose(provider) } catch { failed(error) }
+    listAssistants()
+  }
+  @objc private func chooseModel() {
+    guard !working else { return }
+    let alert = NSAlert()
+    alert.messageText = "Model for \(Assistant.current.1)"
+    alert.informativeText = "Leave it empty for the usual one. A local model needs a name, such as the one you pulled with Ollama."
+    let field = NSTextField(string: Assistant.model)
+    field.frame = NSRect(x: 0, y: 0, width: 260, height: 24)
+    alert.accessoryView = field
+    alert.addButton(withTitle: "Use")
+    alert.addButton(withTitle: "Cancel")
+    alert.window.initialFirstResponder = field
+    guard alert.runModal() == .alertFirstButtonReturn else { return }
+    do { try Assistant.use(model: field.stringValue) } catch { failed(error) }
+    listAssistants()
+  }
   func load(_ notes: [Talk.Note]) {
-    who.stringValue = "\(assistantName())  ·  set in Full editor"
+    listAssistants()
     let text = NSMutableAttributedString()
     let body = NSMutableParagraphStyle()
     body.paragraphSpacing = 10

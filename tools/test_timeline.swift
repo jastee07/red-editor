@@ -182,7 +182,7 @@ import AppKit
     let copied = try mainLengths()
     precondition(copied == original, "The new version is not a copy")
     precondition(
-      editor.versionMenu.itemTitles == ["Version: Tighter intro", first.name, "Tighter intro", "", "New version…"],
+      editor.versionMenu.itemTitles == ["Version: Tighter intro", first.name, "Tighter intro", "", "New version…", "Compare versions"],
       "Menu is \(editor.versionMenu.itemTitles)")
     let clip = try Project.read(root).edit.main!.clips[0].id
     try Project.read(root).change(root, action: ["do": "remove", "clip": clip, "ripple": true])
@@ -198,7 +198,7 @@ import AppKit
     precondition(edited == shorter, "The second version lost its edit")
 
     // The Versions tab plays the other one on the left, and E brings a marked stretch of it over.
-    editor.showTab(1)
+    editor.showTab(.versions)
     precondition(editor.viewed?.version.version == first.version, "The first version is not on the left")
     precondition(editor.versionList.rows.count == 2)
     try wait("the other version") { editor.source.length == originalLength }
@@ -317,7 +317,7 @@ import AppKit
     precondition(line.selected == hook.id && hook.len == 90, "The hook is not selected: \(line.selected)")
     precondition(TitleLayer.shown(line.edit!, at: 0).contains { $0.id == hook.id }, "The hook is not drawn")
     let panel = editor.inspector!
-    precondition(panel.change == nil, "An untouched panel would change \(panel.change!)")
+    precondition(panel.changes.isEmpty, "An untouched panel would change \(panel.changes)")
     panel.text.stringValue = "Watch this first"
     panel.fadeIn.doubleValue = 0.5
     panel.position.selectItem(at: 2)
@@ -326,6 +326,28 @@ import AppKit
       words().contains { $0.text == "Watch this first" && $0.fade_in == 15 && $0.y == 80 } && !editor.saving
     }
 
+    // Speed and framing on a picture clip. The next Main clip stays joined to it.
+    func onMain() -> [Clip] { (try? Project.read(root).edit.main?.clips) ?? [] }
+    let fast = onMain()[0]
+    line.selected = fast.id
+    editor.adjust()
+    let shape = editor.inspector!
+    precondition(shape.changes.isEmpty, "An untouched panel would change \(shape.changes)")
+    shape.speed.selectItem(at: Inspector.speeds.firstIndex(of: 200)!)
+    shape.framing.selectItem(at: 1)
+    shape.done()
+    try wait("the speed") { onMain().first?.speed == 200 && !editor.saving }
+    precondition(onMain()[0].fit == "contain" && onMain()[0].len == fast.len / 2, "Clip is \(onMain()[0].len)")
+    precondition(onMain().count < 2 || onMain()[1].start == onMain()[0].end, "Speed left a gap")
+
+    // The AI is chosen here, and each one keeps its own model.
+    try Assistant.use(model: "opus")
+    try Assistant.choose("Codex")
+    precondition(Assistant.current.1 == "Codex" && Assistant.model.isEmpty)
+    try Assistant.choose("Claude")
+    precondition(Assistant.model == "opus", "Claude's model was lost: \(Assistant.model)")
+    try Assistant.use(model: "")
+
     // The check names what is wrong and takes the playhead there.
     editor.checkVideo()
     try wait("the check") { !editor.saving }
@@ -333,7 +355,7 @@ import AppKit
 
     let heard = Phrase.parse("[0.00-1.50] Hello there\n[2.00-3.25] and welcome\nPhrases 2. Showing 1-2.\n")
     precondition(heard.map(\.text) == ["Hello there", "and welcome"] && heard[1].from == 2)
-    editor.showTab(2)
+    editor.showTab(.words)
     try wait("the transcript") { !editor.phrases.message.hasPrefix("Listening") }
     editor.phrases.rows = heard
     editor.phrases.message = ""
@@ -346,19 +368,118 @@ import AppKit
     try picture(editor.inspector!.view, "adjust")
     print("Titles and adjust passed")
 
+    // The menu bar, and the Color and Sound views on the same clip and playhead.
+    let menus = MenuBar(editor)
+    let bar = menus.build()
+    precondition(
+      bar.items.map(\.title) == ["Red Cuts", "File", "Edit", "Clip", "Text", "Fix", "Version", "View", "Help"],
+      "Menus are \(bar.items.map(\.title))")
+    line.selected = -1
+    editor.show(.color)
+    editor.layoutSubtreeIfNeeded()
+    precondition(editor.source.isHidden && !editor.panel.isHidden, "Color did not take over")
+    precondition(editor.program.cursorFrame == 30, "The playhead moved to \(editor.program.cursorFrame)")
+    guard let graded = editor.panel.clip else { fatalError("No clip to colour") }
+    editor.panel.slider("warmth")!.doubleValue = 60
+    editor.panel.commit("warmth")
+    func colour() -> Int? { (try? Project.read(root).edit.main?.clips.first { $0.id == graded.id }?.warmth) ?? nil }
+    try wait("the warmth") { colour() == 60 && !editor.saving }
+    precondition(editor.panel.slider("warmth")!.doubleValue == 60, "The panel lost the warmth")
+    precondition(
+      editor.program.player.currentItem?.videoComposition?.customVideoCompositorClass != nil,
+      "The preview does not show the colour")
+    RunLoop.current.run(until: Date(timeIntervalSinceNow: 1))
+    try picture(editor, "color")
+    editor.show(.sound)
+    editor.layoutSubtreeIfNeeded()
+    precondition(editor.panel.slider("treble") != nil && editor.panel.slider("warmth") == nil)
+    try picture(editor, "sound")
+    editor.show(.edit)
+    editor.showTab(.graphics)
+    try wait("the templates") { editor.graphics.entries.contains { $0.title == "Lower third" } }
+    try picture(editor, "graphics")
+    // A motion graphic goes on from its tab, and its words are changed in Adjust.
+    func graphics() -> [Clip] {
+      (try? Project.read(root).edit.tracks.flatMap(\.clips).filter { $0.graphic != nil }) ?? []
+    }
+    editor.inspector = nil
+    editor.addGraphic("Lower third")
+    try wait("the graphic") { graphics().count == 1 && editor.inspector != nil && !editor.saving }
+    let words2 = editor.inspector!
+    precondition(words2.changes.isEmpty, "An untouched graphic would change \(words2.changes)")
+    precondition(words2.fields.map(\.name).contains("name"), "Fields are \(words2.fields.map(\.name))")
+    words2.fields.first { $0.name == "name" }!.box.stringValue = "Sam Lee"
+    words2.done()
+    try wait("the name") {
+      graphics().first?.graphic?.fields?.contains { $0.value == "Sam Lee" } == true && !editor.saving
+    }
+
+    // A photo is listed with the footage, plays in the viewer and goes on the timeline.
+    let photo = root.appendingPathComponent("footage/photo.png")
+    let paint = NSImage(size: NSSize(width: 640, height: 360), flipped: false) { rect in
+      NSColor.orange.setFill()
+      rect.fill()
+      return true
+    }
+    let pixels = NSBitmapImageRep(data: paint.tiffRepresentation!)!
+    try pixels.representation(using: .png, properties: [:])!.write(to: photo)
+    try wait("the photo") { editor.browser.media.contains { $0.kind == "image" } && !editor.saving }
+    let added = editor.browser.media.first { $0.kind == "image" }!
+    editor.browser.choose(added.id, nil)
+    precondition(editor.source.length == 150, "A photo is \(editor.source.length) frames")
+    let mainBefore = onMain().count
+    editor.placeRange(insert: false)
+    try wait("the photo on Main") { onMain().count == mainBefore + 1 && !editor.saving }
+    precondition(onMain().last?.len == 150 && editor.program.player.currentItem != nil, "The photo is not on Main")
+
+    // A recording lands on the voice track.
+    let voice = root.appendingPathComponent("recordings/Voice 1.wav")
+    try FileManager.default.createDirectory(
+      at: voice.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try run(
+      URL(fileURLWithPath: "/usr/bin/env"),
+      [
+        "ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i",
+        "aevalsrc=0.4*sin(2*PI*220*t)*gt(mod(t\\,0.6)\\,0.2):d=2:s=48000", voice.path,
+      ])
+    editor.land("Voice 1", at: 0, frames: 60)
+    try wait("the voiceover") {
+      (try? Project.read(root).edit.tracks.contains { $0.name == "Voice" && !$0.clips.isEmpty }) == true
+        && !editor.saving
+    }
+    editor.show(.sound)
+    editor.layoutSubtreeIfNeeded()
+    try picture(editor, "voice")
+    editor.show(.edit)
+    editor.showTab(.footage)
+    try picture(editor, "photo")
+
+    editor.showTab(.sounds)
+    precondition(editor.browser.media.allSatisfy { $0.kind == "audio" }, "Sounds lists pictures")
+    editor.loadDictionary()
+    try wait("the dictionary") { editor.dictionary.terms.count > 20 }
+    precondition(editor.dictionary.text.contains("Jump cut"), "The dictionary does not list its words")
+    editor.dictionary.find("see the next shot")
+    editor.dictionary.find("J-cut")
+    precondition(
+      editor.dictionary.text.contains("J-cut") && !editor.dictionary.text.contains("Jump cut"), "Search did not narrow")
+    editor.dictionary.find("")
+    try picture(editor.dictionary.window.contentView!, "dictionary")
+    print("Menus and views passed")
+
     // Pictures of the start screen and the shortcuts list, for a person to look at.
     // Another program saves a file into footage, then edits the project. Both show by themselves.
-    editor.showTab(0)
+    editor.showTab(.footage)
     let count = editor.browser.media.count
     try FileManager.default.copyItem(
       atPath: sources[0], toPath: root.appendingPathComponent("footage/from-outside.mp4").path)
     try wait("the new footage") { editor.browser.media.contains { $0.name == "from-outside.mp4" } }
     precondition(editor.browser.media.count == count + 1, "Footage was added twice")
-    let outside = words().count
+    let stillWords = words().count
     try Project.read(root).change(
       root, actions: [["do": "add_track", "name": "Outside", "kind": "text"]])
     try wait("the outside edit") { names().contains("Outside") }
-    precondition(words().count == outside)
+    precondition(words().count == stillWords)
     print("Outside changes passed")
 
     editor.showWelcome()

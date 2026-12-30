@@ -78,6 +78,8 @@ pub enum Action {
     },
     /// Puts a clip's sound on a track of its own, so it can be cut apart from the picture.
     DetachSound { clip: u64 },
+    /// Changes a clip's speed. On the main track what follows moves with its new end.
+    Retime { clip: u64, percent: i64 },
     /// The logo in this video only.
     Logo { show: Option<bool> = .None, corner: Option<Corner> = .None, size: Option<i64> = .None },
     /// Puts another recording of the same place in the place of the one that is heard.
@@ -240,6 +242,7 @@ priv fn step(mut e: Edit, a: Action) fails { Refused } {
             if b <= a { fail Refused { why: "Nothing to cut between ${clock(frames(from))} and ${clock(frames(to))}." } }
             cut(mut e, a, b)
         }
+        .Retime { clip, percent } => e.retime(clip, percent)?
         .DetachSound { clip } => {
             let (ti, ci) = clip_at(e, clip)?
             let c = e.tracks[ti].clips[ci].clone()
