@@ -1,0 +1,110 @@
+namespace red
+
+/// Decode terminal events only. Intermediate messages can repeat cumulative
+/// usage. Never persist raw provider output, paths, prompts or error text.
+@derive(std.Json)
+priv struct Counts {
+    input_tokens: Option<u64> = .None
+    output_tokens: Option<u64> = .None
+    input: Option<u64> = .None
+    output: Option<u64> = .None
+}
+
+@derive(std.Json)
+priv struct FinalUsage {
+    usage: Counts = Counts {}
+    stats: Counts = Counts {}
+    total_cost_usd: Option<f64> = .None
+}
+
+@derive(std.Json)
+pub struct RunUsage {
+    pub chat: u64
+    pub provider: str
+    pub model: str
+    pub status: str
+    pub elapsed_ms: u64
+    pub input: Option<u64> = .None
+    pub output: Option<u64> = .None
+    pub usd: Option<f64> = .None
+}
+
+pub fn run_usage(chat: u64, provider: Provider, model: str, status: str, elapsed_ms: u64, line: str) -> RunUsage {
+    let run = RunUsage { chat, provider: provider.key(), model: model.clone(), status: status.clone(), elapsed_ms }
+    let info = try { std.json.decode<FinalUsage>(line)? } catch { std.json.Bad { .. } => return run }
+    if provider == .Gemini {
+        run.input = info.stats.input
+        run.output = info.stats.output
+    } else {
+        run.input = info.usage.input_tokens
+        run.output = info.usage.output_tokens
+    }
+    if provider == .Claude { run.usd = info.total_cost_usd }
+    run
+}
+
+priv fn usage_file(root: str) -> str { std.path.join(red_dir(root), "usage.json") }
+
+pub fn usage_log(root: str) -> Vec<RunUsage> needs { std.sys.Fs } fails { Refused } {
+    if !there(usage_file(root)) { return [] }
+    read_file<Vec<RunUsage>>(usage_file(root))?
+}
+
+pub fn record_usage(root: str, run: RunUsage) needs { std.sys.Fs } fails { Refused } {
+    let turn = take_turn(root)?
+    defer std.sys.Fs.close_quiet(move turn)
+    let all = usage_log(root)?
+    all.push(run.clone())
+    write_file(usage_file(root), std.json.encode<Vec<RunUsage>>(all))?
+}
+
+@derive(std.Json)
+pub struct UsageTotals {
+    pub attempts: u64 = 0
+    pub failed: u64 = 0
+    pub cancelled: u64 = 0
+    pub retried: u64 = 0
+    pub elapsed_ms: u64 = 0
+    pub input: u64 = 0
+    pub output: u64 = 0
+    pub reported_usd: f64 = 0.0
+    pub missing_tokens: u64 = 0
+    pub missing_cost: u64 = 0
+}
+
+pub fn usage_totals(all: Vec<RunUsage>, chat: u64) -> UsageTotals {
+    let t = UsageTotals {}
+    for r in all {
+        if chat != 0 && chat != r.chat { continue }
+        t.attempts += 1
+        t.elapsed_ms += r.elapsed_ms
+        if r.status == "failed" { t.failed += 1 }
+        if r.status == "cancelled" { t.cancelled += 1 }
+        if r.status == "retry" { t.retried += 1 }
+        if r.input is .Some(n) { t.input += n }
+        if r.output is .Some(n) { t.output += n }
+        if r.input is .None || r.output is .None { t.missing_tokens += 1 }
+        if r.usd is .Some(n) { t.reported_usd += n } else { t.missing_cost += 1 }
+    }
+    t
+}
+
+test "provider usage is optional, isolated by chat and free of provider messages" {
+    provide { std.sys.MemFs } {
+        try {
+            open_project("/v", .Youtube)?
+            record_usage("/v", run_usage(1, .Claude, "a", "ok", 200, r#"{"result":"SECRET","usage":{"input_tokens":5,"output_tokens":2},"total_cost_usd":0.03}"#))?
+            record_usage("/v", run_usage(1, .Codex, "b", "retry", 90, "partial"))?
+            record_usage("/v", run_usage(1, .Codex, "b", "ok", 50, r#"{"usage":{"input_tokens":12,"output_tokens":3}}"#))?
+            record_usage("/v", run_usage(2, .Ollama, "local", "cancelled", 40, ""))?
+            record_usage("/v", run_usage(2, .Gemini, "", "failed", 10, r#"{"stats":{"input":3,"output":1}}"#))?
+            let all = usage_log("/v")?
+            assert !std.json.encode<Vec<RunUsage>>(all).contains("SECRET")
+            let t = usage_totals(all, 1)
+            assert t.input == 17 && t.output == 5 && t.retried == 1 && t.elapsed_ms == 340
+            assert t.reported_usd == 0.03 && t.missing_cost == 2 && t.missing_tokens == 1
+            let p = usage_totals(all, 0)
+            assert p.attempts == 5 && p.cancelled == 1 && p.failed == 1 && p.input == 20 && p.output == 6
+        } catch { Refused { why } => { assert why == "" } }
+    }
+}

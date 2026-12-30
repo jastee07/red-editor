@@ -130,6 +130,22 @@ Pick **Claude**, **Codex**, **Gemini** or **Local** on the start screen or under
 
 The editor can change your video only through Red's tools. Claude has no other tools. Codex and Gemini run with their shell turned off and file changes refused. A local model needs a large context window (set `OLLAMA_CONTEXT_LENGTH=32000` before starting Ollama), must see images to check its own work, and is slow on an Intel Mac. Switching the AI starts a fresh provider conversation. Messages remain visible in Red.
 
+### Agent settings
+
+In the full editor, select a provider under **Talk**, then open **Agent**. For Claude, Codex or Gemini, enter a model ID supported by your CLI or leave it blank for the provider default. Choose installed Ollama models directly under Talk. Red remembers the last model for each provider. Installation hints are based on executables found when opening the project. Sign-in and model eligibility are checked by the provider when it runs.
+
+Choose **General** for no preset, or edit the instructions for Story, Pacing, Sound or Creative. The selected preset and preferences apply across projects on this device. Project instructions stay in `.red/editorial.json` and take priority over the shared preferences and preset. Clear a field and save to remove it. Nothing is learned from edits automatically.
+
+**Save settings** is explicit. The active guidance goes to the selected provider with each request and counts toward Red's context limit. A different model or guidance starts a fresh provider conversation. The local chat and session brief remain available. Presets do not change tool permissions or remove timeline protections.
+
+### Usage
+
+**Talk → Agent** shows session and project totals. Each completed attempt, including failed starts, retries and cancellations, adds a record in `.red/usage.json`. The log contains the session number, provider, requested model ID (blank for provider default), elapsed milliseconds, status and any reported token counts or USD cost. It omits prompts, responses, media paths and provider session IDs.
+
+Tokens reflect the provider's input and output fields. Cache and reasoning accounting can differ between providers. Costs include only reported amounts, with coverage shown next to the total. Missing prices are unavailable, including for local models. No cost is inferred from the token count. The display is not a billing statement.
+
+On Linux, `tools/cloud-run.sh python3 tools/test_agent_controls.py "$PWD/red"` drives the window on an isolated virtual display using a local Claude fixture.
+
 ### Editing sessions
 
 In the full editor, open **Talk** and click **Sessions · Main**. Type a name such as “Opening ideas” and choose **New session**. Click a saved session to return to it. Use **Rename current** to change its name. Switch away before archiving a session. **Restore** makes it available again.
