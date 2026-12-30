@@ -20,6 +20,7 @@ struct Crew {
     resumed: bool = false
     chat: u64 = 1
     generation: u64 = 0
+    access: AgentAccess = AgentAccess {}
     tick_ns: u64 = 0
     started_ns: u64 = 0
     /// The words and the conversation it has named so far.
@@ -328,7 +329,7 @@ fn tend(mut s: Model, mut c: Crew, mut trace: PlaybackTrace, now: u64) -> Found
     let cut: Option<CutWordsArgs> = if s.cut_preview is .Some(p) { .Some(p.cut.clone()) } else { .None }
     if s.starting {
         if c.player.playing() { c.player.pause() }
-        if c.player.mixed(s.root, s.version, c.me, cut, source)? {
+        if c.player.mixed(s.root, s.version, c.me, cut, source, s.choices.selected)? {
             if trace.active {
                 trace.pending = .None
                 trace.event(s, if c.player.has_mix() { "mix_ready" } else { "mix_unavailable" }, s.at, s.at)
@@ -354,6 +355,13 @@ fn tend(mut s: Model, mut c: Crew, mut trace: PlaybackTrace, now: u64) -> Found
                 found.changed = true
             }
             .Some((at, new)) => {
+                if s.choices.open && s.choices.playing_until > 0 && at >= s.choices.playing_until {
+                    c.player.pause()
+                    s.playing = false
+                    s.at = s.choices.playing_until - 1
+                    found.changed = true
+                    return found
+                }
                 if at != s.at { s.at = at; found.changed = true }
                 if move new is .Some(p) {
                     if trace.active {
@@ -378,7 +386,7 @@ fn tend(mut s: Model, mut c: Crew, mut trace: PlaybackTrace, now: u64) -> Found
     if move c.player.still_of(s.root, s.shown, s.version, s.at)? is .Some(p) { found.pictures.push((s.picture, 0, move p)) }
     // Once the edit has been left alone for a moment, get its sound ready, so Play starts at once.
     if c.version != s.version { c.version = s.version; c.calm_at = now + 1_500_000_000 }
-    if now >= c.calm_at && s.shown.length() > 0 && s.hold is .None && !s.sliding { let _ = c.player.mixed(s.root, s.version, c.me, cut, source)? }
+    if now >= c.calm_at && s.shown.length() > 0 && s.hold is .None && !s.sliding { let _ = c.player.mixed(s.root, s.version, c.me, cut, source, s.choices.selected)? }
     if move next_poster(mut s, mut c)? is .Some(found_poster) { found.pictures.push(move found_poster) }
     found
 }
@@ -438,7 +446,8 @@ fn grant(mut s: Model, mut c: Crew, move w: Want) needs { std.sys.Env, std.sys.F
             } catch { Refused { why } => s.notice = why.clone() }
         }
         .Browse => browse(mut s, mut c)?
-        .Agent { text, chat, session, generation } => {
+        .Agent { text, chat, session, generation, access } => {
+            c.access = move access
             c.generation = generation
             c.chat = chat
             c.asked = text.clone()
@@ -618,8 +627,9 @@ fn start_agent(mut s: Model, mut c: Crew, said: str, session: str) needs { std.s
     c.resumed = !session.is_empty()
     try {
         if not_ready(s) is .Some(why) { fail Refused { why } }
+        if provider == .Gemini && c.access.mode != .Edit { fail Refused { why: "Gemini requires Edit mode." } }
         agent_setup(provider, s.root, c.me)?
-        c.agent.start(agent_command(s.settings, s.root, c.me, session), agent_input(provider, session, said), true)?
+        c.agent.start(agent_command(s.settings, s.root, c.me, session, c.access), agent_input(provider, session, said), true)?
     } catch {
         Refused { why } => {
             s.busy = ""
@@ -680,7 +690,7 @@ fn hear_agent(mut s: Model, mut c: Crew) -> bool needs { std.sys.Fs, std.sys.Pro
                 let kept = if session.is_empty() { c.session.clone() } else { session.clone() }
                 let words = if failed { "Something went wrong: ${said}" } else if said.is_empty() { "Done." } else { said.clone() }
                 if failed && sign_in_trouble(c.provider, said) is .Some(how) { words = how }
-                reply(mut s, c.chat, c.generation, words, if failed { "" } else { kept })?
+                reply(mut s, c.chat, c.generation, words, if failed || c.access.mode != .Edit { "" } else { kept })?
                 return true
             }
         }

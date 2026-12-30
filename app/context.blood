@@ -1,0 +1,52 @@
+namespace red
+
+fn context_panel(s: Model, mut v: ui.View<Msg>) {
+    let extra = s.draft_context()
+    let history = if s.next_session().is_empty() { "Fresh provider conversation" } else { "Resumes the provider conversation" }
+    let access = match s.mode {
+        .Ask => "Ask · project inspection"
+        .Suggest => "Suggest · project and transcript inspection, proposals within your selection"
+        .Edit => "Edit · direct project changes"
+    }
+    v.scroll("context", ui.Box { w: .Fill, h: .Fill, gap: 10.0, style: v.style(ui.Style { pad: ui.Insets.all(14.0) }) }) { mut v =>
+        press(mut v, "back", "Back to sessions", .Quiet, .InspectContext)
+        v.text("access", access, words(mut v, 13.0, ui.FACE_MEDIUM, c_ink()))
+        v.text("history", history, words(mut v, 12.0, ui.FACE_REGULAR, c_soft()))
+        v.text("help", "Red adds the text below to your draft. This count excludes your own words, provider history, system instructions and tool traffic.", words(mut v, 12.0, ui.FACE_REGULAR, c_soft()))
+        included_row(s, mut v)
+        if s.attached_words is .Some(_) { press(mut v, "detach", "Remove transcript passage", .Plain, .DetachWords) }
+        if s.pointed() is .Some(_) { press(mut v, "clear", "Clear timeline selection", .Plain, .Point { what: .Clear }) }
+        if !s.strokes.is_empty() { press(mut v, "wipe", "Clear drawing", .Plain, .Wipe) }
+        let color = if extra.len > CONTEXT_BYTES { c_grease() } else { c_ink() }
+        v.text("count", "Added context · ${extra.len} / ${CONTEXT_BYTES} bytes", words(mut v, 13.0, ui.FACE_MEDIUM, color))
+        v.text("extra", extra, words(mut v, 12.0, ui.FACE_REGULAR, c_soft()))
+    }
+}
+
+test "reviewed context matches the outgoing message and never includes remote handles" {
+    provide { std.sys.MemFs } {
+        try {
+            open_project("/v", .Youtube)?
+            let p = change("/v", .You, "Title", { mut e => try e.apply(.Text { text: "A", start: 0.0, duration: 2.0 }) })?
+            let s = Model.open("/v", p, Talk {}, "/templates")
+            s.talk.session = "private-id"
+            s.talk.brief = "Keep the intro"
+            s.instructions = "Use short titles"
+            let cmds = ui.Cmds.new<Msg>()
+            s.choose(p.edit.tracks[2].clips[0].id)
+            update(mut s, .Mode { mode: .Ask }, mut cmds)
+            update(mut s, .Draft { text: "Review" }, mut cmds)
+            update(mut s, .Chats, mut cmds)
+            update(mut s, .InspectContext, mut cmds)
+            assert s.show_context && s.draft_context().contains("clicked clip")
+            update(mut s, .Point { what: .Clear }, mut cmds)
+            let extra = s.draft_context()
+            assert !extra.contains("clicked clip") && !extra.contains("private-id") && extra.contains("Keep the intro") && extra.contains("Use short titles")
+            update(mut s, .Chats, mut cmds)
+            assert !s.show_context && s.draft == "Review"
+            update(mut s, .Send, mut cmds)
+            let .Agent { text, session, .. } = s.wants[0] else { assert false; return }
+            assert session.is_empty() && text == "Review${extra}"
+        } catch { Refused { why } => { assert why == "" } }
+    }
+}

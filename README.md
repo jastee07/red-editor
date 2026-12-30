@@ -181,6 +181,16 @@ Pick **Claude**, **Codex**, **Gemini** or **Local** on the start screen or under
 
 The editor can change your video only through Red's tools. Claude has no other tools. Codex and Gemini run with their shell turned off and file changes refused. A local model needs a large context window (set `OLLAMA_CONTEXT_LENGTH=32000` before starting Ollama), must see images to check its own work, and is slow on an Intel Mac. Switching the AI starts a fresh provider conversation. Messages remain visible in Red.
 
+### Choose how Talk can help
+
+- **Ask** answers questions using project inspection tools. It cannot save proposals or change the cut. For a standalone inspection server use `red ask FOLDER`.
+- **Suggest** needs a selected clip, timeline highlight or attached transcript passage. Click the option count to cycle between one and three. Ask for alternatives, then open **Choices**. Preview each version, play the original or go back to Talk to leave the cut unchanged. **Apply** becomes available after selecting a preview. Undo restores the previous cut.
+- **Edit** starts selected and allows direct edits with the existing protections.
+
+Ask and Suggest start fresh provider conversations. They include your session brief, active guidance and current request context. They leave the Edit conversation available for later. Both modes work with Claude, Codex and Ollama. Gemini uses shared tool settings and requires Edit mode.
+
+Suggest allows project-wide inspection through `look` and `transcript`. The selection limits changes. A transcript passage targets the tracks containing its words. Include whole clips in your selection because crossing a boundary or shifting material outside it will be refused. Choices shows options for the current version and revision. Preview shows the affected tracks, clip counts and total duration before and after the edit. **Hide** sets an option aside until you restore it with **Show hidden** or reopen Choices. Each preview plays the selected passage with up to one second on either side.
+
 ### Agent settings
 
 In the full editor, select a provider under **Talk**, then open **Agent**. For Claude, Codex or Gemini, enter a model ID supported by your CLI or leave it blank for the provider default. Choose installed Ollama models directly under Talk. Red remembers the last model for each provider. Installation hints are based on executables found when opening the project. Sign-in and model eligibility are checked by the provider when it runs.
@@ -193,21 +203,35 @@ Choose **General** for no preset, or edit the instructions for Story, Pacing, So
 
 **Talk → Agent** shows session and project totals. Each completed attempt, including failed starts, retries and cancellations, adds a record in `.red/usage.json`. The log contains the session number, provider, requested model ID (blank for provider default), elapsed milliseconds, status and any reported token counts or USD cost. It omits prompts, responses, media paths and provider session IDs.
 
+The five most recent attempts in this session appear newest first. A dash marks an unreported token count. A reported zero stays visible. Incomplete attempts lack at least one of the two counts.
+
 Tokens reflect the provider's input and output fields. Cache and reasoning accounting can differ between providers. Costs include only reported amounts, with coverage shown next to the total. Missing prices are unavailable, including for local models. No cost is inferred from the token count. The display is not a billing statement.
 
 On Linux, `tools/cloud-run.sh python3 tools/test_agent_controls.py "$PWD/red"` drives the window on an isolated virtual display using a local Claude fixture.
 
 ### Editing sessions
 
-In the full editor, open **Talk** and click **Sessions · Main**. Type a name such as “Opening ideas” and choose **New session**. Click a saved session to return to it. Use **Rename current** to change its name. Switch away before archiving a session. **Restore** makes it available again.
+In the full editor, open **Talk** and click **Sessions · Main**. Type a name such as “Opening ideas” and choose **New session**. Click a saved session to return to it. Use **Rename** to change its name. Switch away before archiving a session. **Restore** makes it available again.
 
 Each session has its own messages and remembers the last provider conversation. The timeline, pinned comments, drawings and comment replies are shared. Switching sessions does not undo edits or create another cut. Finish or stop the current request and send or clear any draft before switching. The active session is shared across windows for the project. Creating or renaming sessions upgrades `.red/talk.json` to format 12. Older builds cannot open that chat history. The timeline format stays unchanged.
+
+To explore another direction, enter a new session name and click **Branch**. The new session copies your local messages and saved brief. It starts a fresh provider conversation and sends only the brief and normal request context. Comments on the timeline remain shared. Branching a chat keeps the same video timeline. Use **New version** to branch the cut itself.
 
 ### Compact a conversation
 
 In **Talk → Sessions**, write the decisions you want to carry forward, then click **Compact session**. For example, enter “Keep the closing shot and the original voiceover.” Red saves your messages locally and starts a fresh provider conversation on the next request. The brief travels with this session when you change providers. Leave the field empty and compact to clear the brief. This does not delete history stored by your provider or change timeline protections. Compacting upgrades the chat file to format 13. Older builds cannot read it.
 
-**Added context** counts the bytes Red adds to the next message for the saved brief, selection, playhead, drawing reference and attached transcript. Red limits that text to 8,192 bytes, including up to 1,200 bytes for the brief. This excludes your typed message, provider history, tool definitions and tool results. Large passages use exact word numbers and transcript pages. If a selection still exceeds the limit, Red keeps the draft and asks you to narrow the selection.
+In **Talk → Sessions**, choose **Review added context** to see the text Red will append, whether the provider conversation will resume and what the agent can do. Clear a selection, drawing or transcript attachment here to see the change before sending. The display counts the bytes Red adds to the next message for the saved brief, selection, playhead, drawing reference and attached transcript. Red limits that text to 8,192 bytes, including up to 1,200 bytes for the brief. This excludes your typed message, provider history, tool definitions and tool results. Large passages use exact word numbers and transcript pages. If a selection still exceeds the limit, Red keeps the draft and asks you to narrow the selection.
+
+### Save sections of the current cut
+
+Select a clip or highlight a timeline range, open **Talk → Sessions** and give it a section name. Click **Save section**. Select a saved name to return to that range and its tracks. This preserves your draft and moves the playhead without asking the agent to do anything.
+
+To work on separated passages together, choose **Suggest** before opening Sessions. Click **Include** next to each saved section, then return to Talk. This replaces the current timeline selection for one request. **Review added context** shows the exact frame and track limits. The agent can inspect the project, but a proposal that also changes a gap between sections is rejected. Use **Remove** on one name or **Clear** on the group to change your selection.
+
+Section names and boundaries live in `.red/sections.json` and are shared across sessions. They apply only to the current version and revision. After an edit, Undo or a version change, select the passages again.
+
+On Linux, `tools/cloud-run.sh python3 tools/test_saved_sections.py "$PWD/red"` checks the opening and ending of a sample cut through the window and verifies the tool permissions sent to a local provider fixture.
 
 ### Try alternatives without changing the cut
 
@@ -219,7 +243,7 @@ Use `red propose FOLDER SCOPE` as the command for a separate MCP server. Pass SC
 
 Frame numbers start at zero and exclude the end frame. Use track IDs, not row numbers. Select whole clips. An edit that changes a clip crossing a boundary, ripples other clips outside the windows, changes track settings or touches a protected range is refused.
 
-The agent can use `look` to see the project overview, including timeline text, media names and comments. Add `"transcript":true` to allow the transcript tool across the project. To keep this workflow proposal-only, give the agent just this server with no shell, file writes or regular Red MCP connection. The normal Talk window and `red mcp` retain their usual editing permissions.
+The agent can use `look` to see the project overview, including timeline text, media names and comments. Add `"transcript":true` to allow the transcript tool across the project. To keep this workflow proposal-only, give the agent just this server with no shell, file writes or regular Red MCP connection. Talk in Edit mode and `red mcp` retain their usual editing permissions.
 
 Ask for three openings. The agent can dry-run each action list with `plan_edit` and save it with `propose_edit`, using a distinct summary for each. Each completed proposal survives a stopped agent in `.red/proposals.json`. The original timeline and undo history stay untouched.
 

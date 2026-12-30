@@ -7,6 +7,7 @@ struct ControlPanel {
     defaults: Editorial = Editorial {}
     session: UsageTotals = UsageTotals {}
     all: UsageTotals = UsageTotals {}
+    recent: Vec<RunUsage> = []
 }
 
 fn Model.controls(mut s: Model) needs { std.sys.Fs } {
@@ -19,6 +20,7 @@ fn Model.controls(mut s: Model) needs { std.sys.Fs } {
         let log = usage_log(s.root)?
         s.panel.session = usage_totals(log, s.talk.chat)
         s.panel.all = usage_totals(log, 0)
+        s.panel.recent = recent_usage(log, s.talk.chat)
     } catch { Refused { why } => s.notice = why.clone() }
 }
 
@@ -51,11 +53,17 @@ fn Model.save_controls(mut s: Model) needs { std.sys.Fs } {
     } catch { Refused { why } => s.notice = why.clone() }
 }
 
+priv fn token_line(t: UsageTotals) -> str {
+    if t.input_reports == 0 && t.output_reports == 0 { return "Tokens unavailable" }
+    let sent = if t.input_reports > 0 { "${t.input}" } else { "—" }
+    let received = if t.output_reports > 0 { "${t.output}" } else { "—" }
+    "${sent} in · ${received} out · ${t.missing_tokens} incomplete"
+}
+
 priv fn usage_row(mut v: ui.View<Msg>, key: str, label: str, t: UsageTotals) {
     let price = if t.missing_cost == t.attempts { "Cost unavailable" }
         else { "USD ${decimal(t.reported_usd, 5)} reported for ${t.attempts - t.missing_cost}/${t.attempts}" }
-    let tokens = if t.missing_tokens == t.attempts && t.input == 0 && t.output == 0 { "Tokens unavailable" }
-        else { "${t.input} in · ${t.output} out · ${t.missing_tokens} incomplete" }
+    let tokens = token_line(t)
     let unit = if t.attempts == 1 { "attempt" } else { "attempts" }
     v.text(key, "${label} · ${t.attempts} ${unit} · ${decimal(t.elapsed_ms.to_f64() / 1000.0, 2)} s\n${t.failed} failed · ${t.cancelled} cancelled · ${t.retried} retried\n${tokens}\n${price}", words(mut v, 12.0, ui.FACE_REGULAR, c_soft()))
 }
@@ -91,6 +99,16 @@ fn agent_panel(s: Model, mut v: ui.View<Msg>) {
         press(mut v, "save", "Save settings", .Main, .SaveControls)
         usage_row(mut v, "session-usage", "This session", p.session)
         usage_row(mut v, "project-usage", "This project", p.all)
+        if !p.recent.is_empty() {
+            v.text("recent", "Recent attempts · this session", words(mut v, 13.0, ui.FACE_MEDIUM, c_ink()))
+            for i in 0..p.recent.len() {
+                let r = p.recent[i]
+                let model = if r.model.is_empty() { "default" } else { short(r.model, 24) }
+                let cost = if r.usd is .Some(n) { "USD ${decimal(n, 5)}" } else { "Cost unavailable" }
+                let tokens = token_line(usage_totals([r.clone()], 0))
+                v.text("attempt${i}", "${r.provider} · ${model}\n${r.status} · ${decimal(r.elapsed_ms.to_f64() / 1000.0, 2)} s · ${cost}\n${tokens}", words(mut v, 12.0, ui.FACE_REGULAR, c_soft()))
+            }
+        }
     }
 }
 
@@ -152,4 +170,10 @@ test "invalid model input leaves both files alone and cleared preferences stay c
             assert loaded.editorial.guidance(project_instructions("/v")?).is_empty()
         } catch { Refused { why } => { assert why == "" } }
     }
+}
+
+test "missing token directions are never presented as measured zeros" {
+    assert token_line(UsageTotals {}) == "Tokens unavailable"
+    assert token_line(UsageTotals { input_reports: 1, missing_tokens: 1 }) == "0 in · — out · 1 incomplete"
+    assert token_line(UsageTotals { output_reports: 1, output: 7, missing_tokens: 1 }) == "— in · 7 out · 1 incomplete"
 }

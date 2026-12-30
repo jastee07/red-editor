@@ -1,0 +1,226 @@
+namespace red
+
+/// A proposal ID of zero denotes the saved edit. Keep the original playhead
+/// separately so auditioning several cuts never overwrites the return point.
+struct Alternatives {
+    open: bool = false
+    saved: Vec<Proposal> = []
+    selected: u64 = 0
+    compared: u64 = 0
+    details: str = ""
+    hidden: Vec<u64> = []
+    show_hidden: bool = false
+    return_at: i64 = 0
+    playing_until: i64 = 0
+}
+
+fn Model.close_choices(mut s: Model) {
+    if !s.choices.open { return }
+    s.at = s.choices.return_at
+    s.choices = Alternatives {}
+    s.shown = s.project.edit.clone()
+    s.version += 1
+    s.playing = false
+    s.starting = false
+}
+
+fn Model.open_choices(mut s: Model) needs { std.sys.Fs } {
+    if s.choices.open { s.close_choices(); return }
+    if !s.busy.is_empty() || s.hold is .Some(_) || s.sliding { s.notice = "Finish the current edit before comparing."; return }
+    try {
+        let saved = proposals(s.root)?
+        s.choices = Alternatives { open: true, saved: move saved, return_at: s.at }
+        s.panel.open = false
+        s.source = .None
+        s.check = .None
+        s.show_chats = false
+        s.playing = false
+        s.starting = false
+        s.notice = ""
+    } catch { Refused { why } => s.notice = why.clone() }
+}
+
+fn Model.play_choice(mut s: Model, id: u64) {
+    if !s.choices.open || id > s.choices.saved.len() { return }
+    try {
+        let e = s.project.edit.clone()
+        let start = s.choices.return_at
+        let end = e.length()
+        let compare = if id == 0 { s.choices.compared } else { id }
+        if compare > 0 {
+            let a = s.choices.saved[compare - 1]
+            if id != 0 { e = a.candidate(s.project)? }
+            start = e.length()
+            end = 0
+            for w in a.scope.windows {
+                start = std.num.min<i64>(start, w.from)
+                end = std.num.max<i64>(end, w.to)
+            }
+            start = std.num.max<i64>(0, start - FPS)
+            end = std.num.min<i64>(e.length(), end + FPS)
+        }
+        if e.length() == 0 { fail Refused { why: "Nothing to play." } }
+        if id != 0 {
+            s.choices.compared = id
+            s.choices.details = change_summary(s.project, e)
+        }
+        s.shown = move e
+        s.choices.selected = id
+        s.choices.playing_until = end
+        s.version += 1
+        s.at = std.num.clamp<i64>(start, 0, s.shown.length() - 1)
+        s.rate = 1
+        s.playing = false
+        s.starting = true
+        s.notice = ""
+    } catch { Refused { why } => s.notice = why.clone() }
+}
+
+fn Model.keep_choice(mut s: Model, id: u64) needs { std.sys.Fs } {
+    if !s.choices.open || id == 0 || id != s.choices.selected { return }
+    try {
+        let a = s.choices.saved[id - 1].clone()
+        let p = accept_proposal(s.root, id, .Some(s.shown.clone()))?
+        s.close_choices()
+        s.take(move p)
+        s.notice = "Applied ${a.name}. Undo restores your previous cut."
+    } catch { Refused { why } => { s.close_choices(); s.notice = why.clone() } }
+}
+
+priv fn change_summary(p: Project, e: Edit) -> str {
+    let r = plan_clip_changes(p.edit, e, p.revision, "")
+    let tracks: Vec<str> = []
+    for t in p.edit.tracks {
+        if e.find_track(t.id) is .Some(i) && e.tracks[i] != t { tracks.push(t.name.clone()) }
+    }
+    let names = std.text.join(tracks, ", ")
+    "Cut length · ${decimal(r.duration_before, 2)} s → ${decimal(r.duration_after, 2)} s\nClips · ${r.changed_clips.len()} changed · ${r.added_clips.len()} added · ${r.removed_clips.len()} removed\nTracks · ${names}"
+}
+
+fn Model.hide_choice(mut s: Model, id: u64) {
+    if !s.choices.open || id == 0 || id > s.choices.saved.len() { return }
+    if s.choices.hidden.contains(id) {
+        s.choices.hidden.retain({ n => n != id })
+        return
+    }
+    s.choices.hidden.push(id)
+    if s.choices.selected == id { s.play_choice(0) }
+}
+
+fn choices_panel(s: Model, mut v: ui.View<Msg>) {
+    v.scroll("choices", ui.Box { w: .Fill, h: .Fill, gap: 10.0, style: v.style(ui.Style { pad: ui.Insets.all(14.0) }) }) { mut v =>
+        notice(s, mut v)
+        let id = s.choices.selected
+        press(mut v, "original", "Play original", if id == 0 { .Plain } else { .Quiet }, .PlayChoice { id: 0 })
+        let found = false
+        for i in 0..s.choices.saved.len() {
+            let a = s.choices.saved[i]
+            if a.scope.revision != s.project.revision || a.scope.version != s.project.version { continue }
+            found = true
+            let n = i + 1
+            if s.choices.hidden.contains(n) {
+                if s.choices.show_hidden { press(mut v, "restore${n}", "Restore ${n} · ${short(a.name, 24)}", .Quiet, .HideChoice { id: n }) }
+                continue
+            }
+            v.text("name${n}", "${n} · ${a.name}", words(mut v, 13.0, ui.FACE_MEDIUM, c_ink()))
+            if !a.scope.windows.is_empty() {
+                let w = a.scope.windows[0]
+                let where = if a.scope.windows.len() == 1 && s.project.edit.find_track(w.track) is .Some(ti) {
+                    "${s.project.edit.tracks[ti].name} · ${clock(w.from)} – ${clock(w.to)}"
+                } else { "${a.scope.windows.len()} track ranges" }
+                v.text("scope${n}", where, words(mut v, 12.0, ui.FACE_REGULAR, c_soft()))
+            }
+            v.row("option${n}", ui.Box { gap: 8.0 }) { mut v =>
+                press(mut v, "play", if id == n { "Replay" } else { "Preview" }, .Plain, .PlayChoice { id: n })
+                if id == n { press(mut v, "apply", "Apply", .Main, .KeepChoice { id: n }) }
+                press(mut v, "hide", "Hide", .Quiet, .HideChoice { id: n })
+            }
+            if id == n {
+                v.text("details${n}", s.choices.details, words(mut v, 12.0, ui.FACE_REGULAR, c_soft()))
+            }
+        }
+        if !s.choices.hidden.is_empty() {
+            press(mut v, "hidden", if s.choices.show_hidden { "Collapse hidden" } else { "Show hidden · ${s.choices.hidden.len()}" }, .Quiet, .ShowHidden)
+        }
+        if !found {
+            v.text("empty", "No alternatives for this revision. Select a clip or range and choose Suggest in Talk.", words(mut v, 13.0, ui.FACE_REGULAR, c_soft()))
+        }
+    }
+}
+
+fn mode_picker(s: Model, mut v: ui.View<Msg>) {
+    v.row("mode", ui.Box { gap: 4.0, align: .Center }) { mut v =>
+        for mode in [AgentMode.Ask, .Suggest, .Edit] {
+            let name = match mode { .Ask => "Ask", .Suggest => "Suggest", .Edit => "Edit" }
+            press(mut v, name, name, if s.mode == mode { .Plain } else { .Quiet }, .Mode { mode })
+        }
+        if s.mode == .Suggest {
+            v.space()
+            press(mut v, "count", if s.option_count == 1 { "1 option" } else { "${s.option_count} options" }, .Quiet, .CountOptions)
+        }
+    }
+}
+
+test "Talk suggests only inside an explicit selection and Choices previews and applies one edit" {
+    provide { std.sys.MemFs } {
+        try {
+            open_project("/v", .Youtube)?
+            let p = change("/v", .You, "Title", { mut e => try e.apply(.Text { text: "Original", start: 0.0, duration: 2.0 }) })?
+            let s = Model.open("/v", p, Talk {}, "/templates")
+            let cmds = ui.Cmds.new<Msg>()
+            update(mut s, .Mode { mode: .Suggest }, mut cmds)
+            update(mut s, .Draft { text: "Alternatives" }, mut cmds)
+            update(mut s, .Send, mut cmds)
+            assert s.wants.is_empty() && s.draft == "Alternatives" && s.talk.notes.is_empty()
+            let clip = p.edit.tracks[2].clips[0].id
+            s.choose(clip)
+            update(mut s, .Send, mut cmds)
+            let .Agent { access, session, .. } = s.wants[0] else { assert false; return }
+            let .Some(scope) = access.scope else { assert false; return }
+            assert access.mode == .Suggest && session.is_empty() && scope.limit == 3
+            let _ = offer("/v", scope, EditArgs { summary: "Option", actions: [.Set { clip, text: .Some("New") }] }, true)?
+            s.busy = ""
+            s.at = 24
+            update(mut s, .Choices, mut cmds)
+            update(mut s, .PlayChoice { id: 1 }, mut cmds)
+            assert s.shown.tracks[2].clips[0].text == "New" && s.starting
+            assert s.choices.details.contains("1 changed") && s.choices.details.contains("Text")
+            update(mut s, .HideChoice { id: 1 }, mut cmds)
+            assert s.shown == p.edit && s.choices.hidden == [1] && s.choices.selected == 0
+            update(mut s, .HideChoice { id: 1 }, mut cmds)
+            assert s.choices.hidden.is_empty()
+            update(mut s, .PlayChoice { id: 1 }, mut cmds)
+            update(mut s, .Remove, mut cmds)
+            assert load("/v")? == p && s.project == p
+            update(mut s, .PlayChoice { id: 0 }, mut cmds)
+            assert s.shown == p.edit
+            update(mut s, .Choices, mut cmds)
+            assert s.at == 24 && !s.choices.open
+            update(mut s, .Choices, mut cmds)
+            update(mut s, .PlayChoice { id: 1 }, mut cmds)
+            update(mut s, .KeepChoice { id: 1 }, mut cmds)
+            assert !s.choices.open && s.project.revision == p.revision + 1 && s.at == 24
+            update(mut s, .Undo, mut cmds)
+            assert s.shown == p.edit && load("/v")?.edit == p.edit
+        } catch { Refused { why } => { assert why == "" } }
+    }
+}
+
+test "comparing alternatives puts the source viewer and the check away" {
+    provide { std.sys.MemFs } {
+        try {
+            open_project("/v", .Youtube)?
+            let p = change("/v", .You, "Set up", { mut e =>
+                e.media.push(Media { id: 50, name: "a.mp4", path: "footage/a.mp4", kind: .Video, frames: 90, w: 16, h: 9, sound: true })
+                e.next_id = 51
+                .Ok(())
+            })?
+            let s = Model.open("/v", p, Talk {}, "")
+            let cmds = ui.Cmds.new<Msg>()
+            update(mut s, .Source { what: .Open { media: 50 } }, mut cmds)
+            update(mut s, .CheckVideo, mut cmds)
+            update(mut s, .Choices, mut cmds)
+            assert s.choices.open && s.source is .None && s.check is .None
+        } catch { Refused { why } => { assert why == "" } }
+    }
+}

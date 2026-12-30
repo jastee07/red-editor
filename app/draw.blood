@@ -20,19 +20,22 @@ pub fn draw(s: Model, mut v: ui.View<Msg>) {
         side(s, h, mut v)
         v.col("work", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             top(s, mut v)
-            if !s.steps_hidden { step_bar(s, mut v) }
+            if !s.steps_hidden && !s.choices.open { step_bar(s, mut v) }
             let many = s.versions.len() > 1
             if many { version_row(s, mut v) }
             let reading = s.booth.open && !s.shown.cues.is_empty()
-            let high = h - 46.0 - 44.0 - EDIT_BAR - (if s.steps_hidden { 0.0 } else { STEPS_HIGH }) - bench_height(s) - (if many { 34.0 } else { 0.0 }) - (if reading { PROMPT.to_f32() } else { 0.0 })
+            // While alternatives are compared, the picture gets the room and nothing else edits.
+            let comparing = s.choices.open
+            let high = h - 46.0 - 44.0 - EDIT_BAR - (if s.steps_hidden || comparing { 0.0 } else { STEPS_HIGH }) - bench_height(s) - (if many { 34.0 } else { 0.0 }) - (if reading { PROMPT.to_f32() } else { 0.0 })
             let picked = s.shown.find_clip(s.selected)
-            let room = w - SIDE.to_f32() - (if s.booth.open || s.check is .Some(_) || picked is .Some(_) { PANEL.to_f32() } else { 0.0 })
+            let panel = !comparing && (s.booth.open || s.check is .Some(_) || picked is .Some(_))
+            let room = w - SIDE.to_f32() - (if panel { PANEL.to_f32() } else { 0.0 })
             // With a recording open, it and the video share the room.
-            let source = if s.source is .Some(_) && !s.booth.open { std.f32.floor(room / 2.0) } else { 0.0 }
+            let source = if s.source is .Some(_) && !s.booth.open && !comparing { std.f32.floor(room / 2.0) } else { 0.0 }
             v.row("middle", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                 if source > 0.0 { source_panel(s, source, high, mut v) }
                 stage(s, room - source, high, mut v)
-                if s.booth.open { voice_panel(s, mut v) } else if s.check is .Some(report) { check_panel(s, report, mut v) } else if picked is .Some((ti, ci)) {
+                if s.booth.open { voice_panel(s, mut v) } else if comparing {} else if s.check is .Some(report) { check_panel(s, report, mut v) } else if picked is .Some((ti, ci)) {
                     clip_panel(s, s.shown.tracks[ti].clips[ci], s.shown.tracks[ti].kind, mut v)
                 }
             }
@@ -141,15 +144,21 @@ priv fn side(s: Model, h: f32, mut v: ui.View<Msg>) {
             press(mut v, "words", "Words", if s.tab == WORDS_TAB { .Plain } else { .Quiet }, .Tab { choice: WORDS_TAB })
         }
         if s.tab == WORDS_TAB { words_tab(s, mut v) } else if s.tab == 5 { script_tab(s, mut v); notice(s, mut v) } else if s.tab == 6 { style_tab(s, mut v); notice(s, mut v) } else if s.tab == 1 { footage(s, mut v) } else if s.tab == 2 { graphics(s, mut v) } else if s.tab == 3 { transcript_panel(s, mut v) } else {
-            let title = short(s.talk.chat_name, 14)
+            if s.choices.open {
+                press(mut v, "back-to-talk", "Back to Talk", .Plain, .Choices)
+                choices_panel(s, mut v)
+                return
+            }
+            let title = short(s.talk.chat_name, 9)
             v.row("talk-options", ui.Box { gap: 4.0 }) { mut v =>
                 press(mut v, "session", if s.show_chats { "Back to ${title}" } else { "Sessions · ${title}" }, .Quiet, .Chats)
                 v.space()
+                press(mut v, "choices", "Choices", .Quiet, .Choices)
                 press(mut v, "agent", if s.panel.open { "Cancel" } else { "Agent" }, .Plain, .Controls)
             }
             if s.panel.open { agent_panel(s, mut v); return }
             if s.show_chats { sessions(s, mut v); return }
-            feed(s, h - 120.0 - 184.0 - (if s.pointed() is .Some(_) { 76.0 } else { 0.0 }) - (if s.settings.provider == .Ollama { 62.0 } else { 0.0 }), mut v)
+            feed(s, h - 160.0 - 184.0 - (if s.pointed() is .Some(_) { 76.0 } else { 0.0 }) - (if s.settings.provider == .Ollama { 62.0 } else { 0.0 }), mut v)
             if s.source_preview is .Some(_) {
                 v.text("preview-help", "Playing the recording. Choose another take or return to your draft.", words(mut v, 13.0, ui.FACE_REGULAR, c_soft()))
             } else { composer(s, mut v) }
@@ -165,22 +174,22 @@ priv fn note_height(n: Note) -> f64 {
 }
 
 priv fn sessions(s: Model, mut v: ui.View<Msg>) {
+    if s.show_context { context_panel(s, mut v); return }
     v.scroll("sessions", ui.Box { w: .Fill, h: .Fill, gap: 10.0, style: v.style(ui.Style { pad: ui.Insets.all(14.0) }) }) { mut v =>
         notice(s, mut v)
         let field = typing(s.chat_title.is_empty(), mut v)
         v.field("title", "Session name", s.chat_title, ui.FieldSpec { w: .Fill, h: .Fixed(38.0), style: field }, |move text| .ChatTitle { text: move text })
         v.row("actions", ui.Box { gap: 8.0 }) { mut v =>
             press(mut v, "new", "New session", .Main, .ManageChat { action: .New })
-            press(mut v, "rename", "Rename current", .Plain, .ManageChat { action: .Rename })
+            press(mut v, "branch", "Branch", .Plain, .ManageChat { action: .Branch })
+            press(mut v, "rename", "Rename", .Plain, .ManageChat { action: .Rename })
         }
-        let passage = if s.attached_words is .Some(a) { a.context.clone() } else { "" }
-        let drawing = if s.strokes.is_empty() { 0 } else { s.talk.next_id }
-        let used = request_context(s.project.edit, s.talk.brief, passage, s.at, s.selected, drawing, s.pointed()).len + s.settings.editorial.guidance(s.instructions).len
-        v.text("usage", "Added context · ${used} / ${CONTEXT_BYTES} bytes", words(mut v, 13.0, ui.FACE_MEDIUM, c_ink()))
+        press(mut v, "context", "Review added context · ${s.draft_context().len} / ${CONTEXT_BYTES} bytes", .Plain, .InspectContext)
         v.text("help", "Compact starts a fresh AI conversation. Keep decisions below. Red saves the chat.", words(mut v, 12.0, ui.FACE_REGULAR, c_soft()))
         let brief = typing(s.brief_draft.is_empty(), mut v)
         v.field("brief", "Decisions to keep (optional)", s.brief_draft, ui.FieldSpec { w: .Fill, h: .Fixed(38.0), style: brief }, |move text| .Brief { text: move text })
         press(mut v, "compact", "Compact session", .Plain, .ManageChat { action: .Compact })
+        section_controls(s, mut v)
         for a in s.talk.saved {
             v.row("chat${a.id}", ui.Box { gap: 6.0, align: .Center }) { mut v =>
                 if a.archived { v.text("name", short(a.name, 18), words(mut v, 13.0, ui.FACE_REGULAR, c_soft())) }
@@ -321,7 +330,9 @@ priv fn composer(s: Model, mut v: ui.View<Msg>) {
     let area = v.style(ui.Style { pad: ui.Insets.all(14.0) })
     v.col("composer", ui.Box { gap: 9.0, style: area }) { mut v =>
         notice(s, mut v)
+        mode_picker(s, mut v)
         ai_picker(s, mut v)
+        included_row(s, mut v)
         pointing_card(s, mut v)
         if !s.strokes.is_empty() {
             v.text("drawn", "Your drawing at ${clock(s.at)} goes with this.", words(mut v, 12.0, ui.FACE_REGULAR, c_grease()))
@@ -750,7 +761,7 @@ priv fn edit_bar(s: Model, mut v: ui.View<Msg>) {
     let bar = v.style(ui.Style { pad: ui.Insets.xy(16.0, 3.0) })
     v.col("edit", ui.Box { w: .Fill, h: .Fixed(EDIT_BAR), style: bar }) { mut v =>
     v.row("tools", ui.Box { w: .Fill, h: .Fixed(29.0), align: .Center, gap: 4.0 }) { mut v =>
-        if s.source_preview is .Some(_) || s.cut_preview is .Some(_) { return }
+        if s.source_preview is .Some(_) || s.cut_preview is .Some(_) || s.choices.open { return }
         let picked = s.selected != 0
         if s.shown.length() > 0 {
             press(mut v, "split", "Split", .Plain, .Split)
@@ -771,7 +782,7 @@ priv fn edit_bar(s: Model, mut v: ui.View<Msg>) {
         press(mut v, "sound-track", "+ Sound track", .Quiet, .NewTrack { kind: .Audio })
     }
     v.row("more", ui.Box { w: .Fill, h: .Fixed(29.0), align: .Center, gap: 4.0 }) { mut v =>
-        if s.source_preview is .Some(_) || s.cut_preview is .Some(_) { return }
+        if s.source_preview is .Some(_) || s.cut_preview is .Some(_) || s.choices.open { return }
         press(mut v, "mark", "Marker", .Quiet, .Mark)
         press(mut v, "snap", if s.snap_off { "Snapping off" } else { "Snapping on" }, .Quiet, .Snap)
         press(mut v, "sounds", "Sound effects", if s.sounds { .Plain } else { .Quiet }, .Sounds)
