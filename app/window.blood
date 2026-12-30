@@ -518,7 +518,7 @@ pub fn update(mut s: Model, move m: Msg, mut c: ui.Cmds<Msg>) needs { std.sys.Fs
             let expected = s.talk.chat
             let title = if action is .Compact { s.brief_draft.clone() } else { s.chat_title.clone() }
             let stay = action is .Archive { .. }
-            if (action is .New || action is .Open { .. }) && (!s.draft.is_empty() || !s.strokes.is_empty() || s.attached_words is .Some(_)) {
+            if (action is .New || action is .Branch || action is .Open { .. }) && (!s.draft.is_empty() || !s.strokes.is_empty() || s.attached_words is .Some(_)) {
                 s.notice = "Go back and send or clear your draft before switching."
                 return
             }
@@ -1052,6 +1052,9 @@ test "Talk switches sessions locally and protects a draft or running request" {
             update(mut s, .Draft { text: "Unsent" }, mut cmds)
             update(mut s, .Chats, mut cmds)
             update(mut s, .ManageChat { action: .Open { id: 1 } }, mut cmds)
+            assert s.show_chats && s.talk.chat == 2 && s.draft == "Unsent"
+            update(mut s, .ChatTitle { text: "Other" }, mut cmds)
+            update(mut s, .ManageChat { action: .Branch }, mut cmds)
             assert s.show_chats && s.talk.chat == 2 && s.draft == "Unsent"
             update(mut s, .Chats, mut cmds)
             update(mut s, .Send, mut cmds)

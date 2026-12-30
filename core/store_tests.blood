@@ -598,3 +598,31 @@ test "compaction keeps only the chosen brief in a fresh provider prompt" {
         } catch { red.Refused { why } => { assert why == "" } }
     }
 }
+
+test "branch isolates local messages and provider handles but shares timed discussion" {
+    provide { std.sys.MemFs } {
+        try {
+            red.open_project("/v", .Youtube)?
+            let _ = red.change_talk("/v", { mut t =>
+                t.generation = 1
+                t.brief = "Keep the intro"
+                t.notes.push(red.Note { id: 1, who: .You, text: "shared", at: .Some(10) })
+                t.next_id = 2
+                try t.receive(1, "claude", "source", "Original chat")
+            })?
+            let _ = red.change_talk("/v", { mut t => try t.answer(1, "reply", false) })?
+            let fork = red.change_talk("/v", { mut t => try t.manage(.Branch, "Alternative") })?
+            assert fork.chat == 2 && fork.generation == 0 && fork.brief == "Keep the intro"
+            assert fork.session.is_empty() && fork.provider.is_empty()
+            assert fork.notes.len() == 3 && fork.notes[0].id == 1 && fork.notes[1].about == 1
+            assert fork.notes[2].id == 4 && fork.notes[2].text == "Original chat" && fork.next_id == 5
+            let _ = red.change_talk("/v", { mut t => try t.receive(1, "claude", "late", "Source only", 1) })?
+            let _ = red.change_talk("/v", { mut t => try t.receive(2, "codex", "fork", "Branch only") })?
+            let main = red.change_talk("/v", { mut t => try t.manage(.Open { id: 1 }, "") })?
+            assert main.notes.len() == 4 && main.notes[1].id == 2 && main.notes[3].text == "Source only"
+            assert main.session == "late"
+            let back = red.change_talk("/v", { mut t => try t.manage(.Open { id: 2 }, "") })?
+            assert back.session == "fork" && back.notes.len() == 4 && back.notes[3].text == "Branch only"
+        } catch { red.Refused { why } => { assert why == "" } }
+    }
+}

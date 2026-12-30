@@ -510,7 +510,7 @@ pub struct Conversation {
 }
 
 pub enum ChatAction {
-    Compact, New, Rename, Open { id: u64 }, Archive { id: u64, archived: bool }
+    Compact, New, Branch, Rename, Open { id: u64 }, Archive { id: u64, archived: bool }
 }
 
 pub fn Talk.manage(mut t: Talk, action: ChatAction, title: str) fails { Refused } {
@@ -534,7 +534,7 @@ pub fn Talk.manage(mut t: Talk, action: ChatAction, title: str) fails { Refused 
             let .Some(i) = t.saved.find_index({ a => a.id == id && !a.archived }) else { fail Refused { why: "That session is unavailable." } }
             next = t.saved.try_remove(i) ?? next.clone()
         }
-        .New | .Rename => {
+        .New | .Branch | .Rename => {
             if name.is_empty() || name.len > 48 || name.contains("\n") {
                 fail Refused { why: "Use a short session name on one line (up to 48 bytes)." }
             }
@@ -542,6 +542,18 @@ pub fn Talk.manage(mut t: Talk, action: ChatAction, title: str) fails { Refused 
                 fail Refused { why: "That name is already in use." }
             }
             if action is .Rename { t.chat_name = name.clone(); return }
+            if action is .Branch {
+                // Fork the visible history without sharing provider state. Project
+                // comments and replies are carried over once below with stable IDs.
+                next.brief = t.brief.clone()
+                for n in t.notes {
+                    if n.at is .Some(_) || n.about != 0 { continue }
+                    let copy = n.clone()
+                    copy.id = t.next_id
+                    t.next_id += 1
+                    next.notes.push(move copy)
+                }
+            }
             t.next_chat += 1
         }
     }
