@@ -175,7 +175,8 @@ priv fn sessions(s: Model, mut v: ui.View<Msg>) {
         v.field("title", "Session name", s.chat_title, ui.FieldSpec { w: .Fill, h: .Fixed(38.0), style: field }, |move text| .ChatTitle { text: move text })
         v.row("actions", ui.Box { gap: 8.0 }) { mut v =>
             press(mut v, "new", "New session", .Main, .ManageChat { action: .New })
-            press(mut v, "rename", "Rename current", .Plain, .ManageChat { action: .Rename })
+            press(mut v, "branch", "Branch", .Plain, .ManageChat { action: .Branch })
+            press(mut v, "rename", "Rename", .Plain, .ManageChat { action: .Rename })
         }
         let passage = if s.attached_words is .Some(a) { a.context.clone() } else { "" }
         let over: Option<Pointed> = if s.mode == .Suggest && s.attached_words is .Some(a) { .Some(a.point.clone()) } else { s.pointed() }

@@ -160,9 +160,11 @@ On Linux, `tools/cloud-run.sh python3 tools/test_agent_controls.py "$PWD/red"` d
 
 ### Editing sessions
 
-In the full editor, open **Talk** and click **Sessions · Main**. Type a name such as “Opening ideas” and choose **New session**. Click a saved session to return to it. Use **Rename current** to change its name. Switch away before archiving a session. **Restore** makes it available again.
+In the full editor, open **Talk** and click **Sessions · Main**. Type a name such as “Opening ideas” and choose **New session**. Click a saved session to return to it. Use **Rename** to change its name. Switch away before archiving a session. **Restore** makes it available again.
 
 Each session has its own messages and remembers the last provider conversation. The timeline, pinned comments, drawings and comment replies are shared. Switching sessions does not undo edits or create another cut. Finish or stop the current request and send or clear any draft before switching. The active session is shared across windows for the project. Creating or renaming sessions upgrades `.red/talk.json` to format 12. Older builds cannot open that chat history. The timeline format stays unchanged.
+
+To explore another direction, enter a new session name and click **Branch**. The new session copies your local messages and saved brief. It starts a fresh provider conversation and sends only the brief and normal request context. Comments on the timeline remain shared. Branching a chat keeps the same video timeline. Use **New version** to branch the cut itself.
 
 ### Compact a conversation
 
