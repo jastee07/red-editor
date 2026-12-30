@@ -83,6 +83,7 @@ final class Editor: Surface {
   private lazy var chatButton = Button("Chat") { [weak self] in self?.toggleChat() }
   private var chatRun: ChatRun?
   var chatting: Bool { chatRun != nil }
+  var saving: Bool { busy }
   private var seen: Date?
 
   override init(frame rect: NSRect) {

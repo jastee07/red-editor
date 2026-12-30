@@ -205,7 +205,7 @@ import AppKit
     editor.mark("x")
     editor.placeRange(insert: false)
     let whole = shorterLength + originalLength
-    try wait("the copy") { (try? Project.read(root).edit.length) == whole }
+    try wait("the copy") { (try? Project.read(root).edit.length) == whole && !editor.saving }
     let mixed = try mainLengths()
     precondition(mixed == shorter + original, "Main is \(mixed)")
 
@@ -283,7 +283,7 @@ import AppKit
       NSEvent.keyEvent(
         with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
         context: nil, characters: "\u{7f}", charactersIgnoringModifiers: "\u{7f}", isARepeat: false, keyCode: 51)!)
-    try wait("the delete") { (try? mainLengths()) == Array(before.dropFirst()) }
+    try wait("the delete") { (try? mainLengths()) == Array(before.dropFirst()) && !editor.saving }
     let after2 = try Project.read(root).edit.length
     precondition(after2 == total - gone.len, "Delete left a gap: \(after2)")
 
