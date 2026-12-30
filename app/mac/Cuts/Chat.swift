@@ -170,7 +170,7 @@ final class ChatPanel: Surface, NSTextFieldDelegate {
     status.stringValue = doing
   }
   func load(_ notes: [Talk.Note]) {
-    who.stringValue = "\(assistantName())  ·  change it in Full editor"
+    who.stringValue = "\(assistantName())  ·  set in Full editor"
     let text = NSMutableAttributedString()
     let body = NSMutableParagraphStyle()
     body.paragraphSpacing = 10

@@ -59,6 +59,8 @@ final class Library {
             var volume: AVMutableAudioMixInputParameters?
             for c in lane.clips.sorted(by: { $0.start < $1.start }) {
                 if c.start >= length { continue }
+                // Words are drawn over the viewer by TitleLayer.
+                if lane.kind == "text" && c.graphic == nil { continue }
                 guard let m = edit.media(c.media), ["video", "audio"].contains(m.kind),
                     c.speed > 0, c.speed_keys?.isEmpty != false
                 else {

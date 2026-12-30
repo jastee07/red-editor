@@ -312,6 +312,8 @@ final class Timeline: Surface {
   var drop: (Int, Int) -> Void = { _, _ in }
   /// A finished drag: the edit, the clip it moved, and why it cannot be made, if it cannot.
   var change: (Object, Int, String?) -> Void = { _, _, _ in }
+  /// A clip was double-clicked.
+  var opened: (Int) -> Void = { _ in }
   var dragToken = ""
   var hint: (Int, Int)?
   var rangeLength = 0
@@ -423,6 +425,10 @@ final class Timeline: Surface {
     let hit = grab(p)
     selected = hit?.0 ?? -1
     needsDisplay = true
+    if e.clickCount == 2, let hit {
+      opened(hit.0)
+      return
+    }
     // Pressing a clip leaves the playhead where it is, so the clip can be dragged onto it.
     if let (clip, part) = hit { held = (clip, part, p) } else { seek(frameAt(p.x)) }
   }
