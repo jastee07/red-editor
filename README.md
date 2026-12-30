@@ -176,6 +176,8 @@ To work on separated passages together, choose **Suggest** before opening Sessio
 
 Section names and boundaries live in `.red/sections.json` and are shared across sessions. They apply only to the current version and revision. After an edit, Undo or a version change, select the passages again.
 
+On Linux, `tools/cloud-run.sh python3 tools/test_saved_sections.py "$PWD/red"` checks the opening and ending of a sample cut through the window and verifies the tool permissions sent to a local provider fixture.
+
 ### Try alternatives without changing the cut
 
 Use `red propose FOLDER SCOPE` as the command for a separate MCP server. Pass SCOPE as one JSON argument. Read the current `version` and `revision` from `.red/project.json`. This example permits changes to the first second of the Text track and to seconds four through six of Main.
