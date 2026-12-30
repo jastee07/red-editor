@@ -39,6 +39,8 @@ extension Clip.Mask {
 final class MaskedStep: NSObject, AVVideoCompositionInstructionProtocol {
   struct Layer {
     let track: CMPersistentTrackID, clip: Clip, turn: CGAffineTransform, size: CGSize
+    // The clip's colour, when it was changed.
+    var cube: Data? = nil
   }
   let timeRange: CMTimeRange
   let layers: [Layer]
@@ -83,7 +85,11 @@ final class MaskCompositor: NSObject, AVVideoCompositing {
     var out = CIImage(color: .black).cropped(to: frame)
     for layer in step.layers {
       guard let buffer = request.sourceFrame(byTrackID: layer.track) else { continue }
-      let source = CIImage(cvPixelBuffer: buffer)
+      var source = CIImage(cvPixelBuffer: buffer)
+      if let cube = layer.cube {
+        source = source.applyingFilter(
+          "CIColorCube", parameters: ["inputCubeDimension": Grade.side, "inputCubeData": cube])
+      }
       let rect = CGRect(origin: .zero, size: layer.size).applying(layer.turn)
       let spot = Placement(rect.size, in: size, as: layer.clip)
       let fit = CGAffineTransform(

@@ -182,7 +182,7 @@ import AppKit
     let copied = try mainLengths()
     precondition(copied == original, "The new version is not a copy")
     precondition(
-      editor.versionMenu.itemTitles == ["Version: Tighter intro", first.name, "Tighter intro", "", "New version…"],
+      editor.versionMenu.itemTitles == ["Version: Tighter intro", first.name, "Tighter intro", "", "New version…", "Compare versions"],
       "Menu is \(editor.versionMenu.itemTitles)")
     let clip = try Project.read(root).edit.main!.clips[0].id
     try Project.read(root).change(root, action: ["do": "remove", "clip": clip, "ripple": true])
@@ -198,7 +198,7 @@ import AppKit
     precondition(edited == shorter, "The second version lost its edit")
 
     // The Versions tab plays the other one on the left, and E brings a marked stretch of it over.
-    editor.showTab(1)
+    editor.showTab(.versions)
     precondition(editor.viewed?.version.version == first.version, "The first version is not on the left")
     precondition(editor.versionList.rows.count == 2)
     try wait("the other version") { editor.source.length == originalLength }
@@ -355,7 +355,7 @@ import AppKit
 
     let heard = Phrase.parse("[0.00-1.50] Hello there\n[2.00-3.25] and welcome\nPhrases 2. Showing 1-2.\n")
     precondition(heard.map(\.text) == ["Hello there", "and welcome"] && heard[1].from == 2)
-    editor.showTab(2)
+    editor.showTab(.words)
     try wait("the transcript") { !editor.phrases.message.hasPrefix("Listening") }
     editor.phrases.rows = heard
     editor.phrases.message = ""
@@ -368,9 +368,43 @@ import AppKit
     try picture(editor.inspector!.view, "adjust")
     print("Titles and adjust passed")
 
+    // The menu bar, and the Color and Sound views on the same clip and playhead.
+    let menus = MenuBar(editor)
+    let bar = menus.build()
+    precondition(
+      bar.items.map(\.title) == ["Red Cuts", "File", "Edit", "Clip", "Text", "Fix", "Version", "View"],
+      "Menus are \(bar.items.map(\.title))")
+    line.selected = -1
+    editor.show(.color)
+    editor.layoutSubtreeIfNeeded()
+    precondition(editor.source.isHidden && !editor.panel.isHidden, "Color did not take over")
+    precondition(editor.program.cursorFrame == 30, "The playhead moved to \(editor.program.cursorFrame)")
+    guard let graded = editor.panel.clip else { fatalError("No clip to colour") }
+    editor.panel.slider("warmth")!.doubleValue = 60
+    editor.panel.commit("warmth")
+    func colour() -> Int? { (try? Project.read(root).edit.main?.clips.first { $0.id == graded.id }?.warmth) ?? nil }
+    try wait("the warmth") { colour() == 60 && !editor.saving }
+    precondition(editor.panel.slider("warmth")!.doubleValue == 60, "The panel lost the warmth")
+    precondition(
+      editor.program.player.currentItem?.videoComposition?.customVideoCompositorClass != nil,
+      "The preview does not show the colour")
+    RunLoop.current.run(until: Date(timeIntervalSinceNow: 1))
+    try picture(editor, "color")
+    editor.show(.sound)
+    editor.layoutSubtreeIfNeeded()
+    precondition(editor.panel.slider("treble") != nil && editor.panel.slider("warmth") == nil)
+    try picture(editor, "sound")
+    editor.show(.edit)
+    editor.showTab(.graphics)
+    try wait("the templates") { editor.graphics.entries.contains { $0.title == "Lower third" } }
+    try picture(editor, "graphics")
+    editor.showTab(.sounds)
+    precondition(editor.browser.media.allSatisfy { $0.kind == "audio" }, "Sounds lists pictures")
+    print("Menus and views passed")
+
     // Pictures of the start screen and the shortcuts list, for a person to look at.
     // Another program saves a file into footage, then edits the project. Both show by themselves.
-    editor.showTab(0)
+    editor.showTab(.footage)
     let count = editor.browser.media.count
     try FileManager.default.copyItem(
       atPath: sources[0], toPath: root.appendingPathComponent("footage/from-outside.mp4").path)

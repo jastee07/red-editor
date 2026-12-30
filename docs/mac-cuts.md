@@ -4,15 +4,21 @@ The Swift cutting workspace uses AVFoundation for playback and calls the bundled
 
 ## Versions
 
-The menu beside the project name shows which version is open and switches between them. New version (Command-D) copies the open one and opens the copy. Each version has its own undo history, and they all share the footage. These are the same versions as in the full editor. The Versions tab in the sidebar plays another version in the left viewer, starting at the timeline's moment. Mark a stretch with I and O, then E appends it to the open version or W inserts it at the playhead, with the layers and titles over it. Music is not copied. Your editor can read any version and copy stretches the same way. Renaming and deleting are not supported yet. Switching is refused if it would change a protected range.
+The menu beside the project name shows which version is open and switches between them. New version (Command-D) copies the open one and opens the copy. Each version has its own undo history, and they all share the footage. These are the same versions as in the full editor. **Compare versions** (in that menu, or the Version menu at the top of the screen) plays another version in the left viewer, starting at the timeline's moment. Mark a stretch with I and O, then E appends it to the open version or W inserts it at the playhead, with the layers and titles over it. Music is not copied. Your editor can read any version and copy stretches the same way. Renaming and deleting are not supported yet. Switching is refused if it would change a protected range.
 
 ## Start screen, next step and shortcuts
 
 With no video open the window offers a new one (16:9, 9:16 or 1:1), a folder, or a recent one. The footer's next step is worked out from the video each time and is not saved. Shortcuts are kept in `~/.red/settings.json` under `keys`, in the format of `core/keymap.blood`. Command names starting with `Cuts` are only used here, and the full editor leaves them alone.
 
+## Views, tabs and menus
+
+The switcher at the top moves between **Edit**, **Color** and **Sound** (⌘1, ⌘2, ⌘3). They share the video, the timeline and the playhead. Color and Sound show the video large with the settings of the selected clip, or of the one at the playhead. Each change is one Undo. The preview shows the colour as the export will. Fades, noise, voice, bass and treble are only heard in the export.
+
+Above the footage, **Footage** lists pictures, **Graphics** puts words and motion graphics at the playhead, **Sounds** lists sound files and **Words** lists what is said. What is used now and then, such as masks, new tracks, speed and pause removal, is in the menu bar.
+
 ## Titles, captions, sound and fixes
 
-- **Text ▾** adds a title, hook, name label or caption at the playhead, or captions everything that is said. The viewer draws the words as it plays. Motion graphics show only in the export.
+- The **Graphics** tab and the **Text** menu add a title, hook, name label or caption at the playhead, or caption everything that is said. The viewer draws the words as it plays. Motion graphics show only in the export.
 - **Adjust** (or double-click a clip) changes the words, style, position and size, or a clip's framing, speed, dissolve, volume and fades, and separates its sound.
 - **Fix ▾** removes pauses or ums, improves sound or colour on the selected clip (or all), and checks the video for gaps, missing files and badly placed words.
 - The **Words** tab lists what is said. Click a line to go there; right-click to cut it.
@@ -43,7 +49,7 @@ stage=$(mktemp -d)
 mkdir -p "$stage/MacOS" "$stage/Resources"
 cp "$app/Contents/MacOS/red-engine" "$stage/MacOS/"
 cp app/mac/proxy.sh "$stage/Resources/"
-swiftc -swift-version 5 app/mac/Cuts/{Chat,Compositor,Editor,Guide,Handles,Inspector,Keymap,Masking,Playback,Project,Shortcuts,TimelineModel,Titles,Tools,Transcript,Views,Welcome}.swift tools/test_mac_cuts.swift -o "$stage/MacOS/test-cuts"
+swiftc -swift-version 5 app/mac/Cuts/{Chat,Compositor,Editor,Grade,Guide,Handles,Inspector,Keymap,Masking,Menus,Panels,Playback,Project,Shortcuts,TimelineModel,Titles,Tools,Transcript,Views,Welcome}.swift tools/test_mac_cuts.swift -o "$stage/MacOS/test-cuts"
 PATH="$app/Contents/Helpers:$PATH" "$stage/MacOS/test-cuts" "$project"
 swiftc -D LAYOUT_TEST -swift-version 5 app/mac/Cuts/*.swift -o "$stage/MacOS/test-startup"
 "$stage/MacOS/test-startup" "$project"

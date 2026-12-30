@@ -118,6 +118,7 @@ final class Browser: RangeSurface {
   var markStart = 0
   var markEnd = 0
   var media = [Media]()
+  var empty = "Your footage shows here."
   var selected = -1
   var proxies = Set<Int>()
   var choose: (Int, Double?) -> Void = { _, _ in }
@@ -126,7 +127,7 @@ final class Browser: RangeSurface {
   let row: CGFloat = 114
   override func draw(_ dirtyRect: NSRect) {
     box(bounds, ink)
-    if media.isEmpty { label("Your footage shows here.", 16, 20, bounds.width - 24, detail) }
+    if media.isEmpty { label(empty, 16, 20, bounds.width - 24, detail) }
     for (i, m) in media.enumerated() {
       let y = CGFloat(i) * row
       if !dirtyRect.intersects(NSRect(x: 0, y: y, width: bounds.width, height: row)) { continue }

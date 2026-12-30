@@ -19,17 +19,6 @@ extension Editor {
     }
     menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.height + 4), in: button)
   }
-  func textMenu(from button: NSView) {
-    popUp(
-      [
-        ("Title", { [weak self] in self?.addText("title") }),
-        ("Hook (big opening words)", { [weak self] in self?.addText("hook") }),
-        ("Name label", { [weak self] in self?.addText("label") }),
-        ("One caption", { [weak self] in self?.addText("caption") }),
-        nil,
-        ("Caption everything that is said", { [weak self] in self?.addCaptions() }),
-      ], from: button)
-  }
   func fixMenu(from button: NSView) {
     popUp(
       [
@@ -115,8 +104,12 @@ extension Editor {
   private var chosenClips: Object {
     timeline.selected >= 0 ? ["clips": [timeline.selected]] : [:]
   }
-  func fixSound() { fix("Measuring and cleaning the sound…", "fix_sound", chosenClips) }
-  func fixColor() { fix("Measuring and correcting colour…", "fix_color", chosenClips) }
+  func fixSound(_ clip: Int? = nil) {
+    fix("Measuring and cleaning the sound…", "fix_sound", clip.map { ["clips": [$0]] } ?? chosenClips)
+  }
+  func fixColor(_ clip: Int? = nil) {
+    fix("Measuring and correcting colour…", "fix_color", clip.map { ["clips": [$0]] } ?? chosenClips)
+  }
 
   func checkVideo() {
     let reply = Reply()

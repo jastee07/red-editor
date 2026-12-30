@@ -45,6 +45,15 @@ final class Library {
         return AVPlayerItem(asset: comp)
     }
 
+    private var cubes = [Grade: Data]()
+    private func cube(_ grade: Grade) -> Data {
+        if let made = cubes[grade] { return made }
+        if cubes.count > 64 { cubes.removeAll() }
+        let made = grade.cube
+        cubes[grade] = made
+        return made
+    }
+
     func timeline(_ edit: Edit) throws -> (AVPlayerItem?, Bool) {
         guard edit.length > 0 else { return (nil, false) }
         let comp = AVMutableComposition()
@@ -67,8 +76,8 @@ final class Library {
                     simplified = true
                     continue
                 }
-                if c.brightness != 100 || c.contrast != 100 || c.saturation != 100
-                    || c.fade_in != 0 || c.fade_out != 0 || c.fit == "blur" || (c.dissolve ?? 0) != 0
+                if c.fade_in != 0 || c.fade_out != 0 || c.fit == "blur" || (c.dissolve ?? 0) != 0
+                    || [c.clean, c.voice, c.bass, c.treble, c.level].contains(where: { ($0 ?? 0) != 0 })
                 {
                     simplified = true
                 }
@@ -122,7 +131,8 @@ final class Library {
         let masked = layers.contains { $0.1.contains { $0.0.mask != nil } }
         // A single uniform track can go straight to the display without a
         // compositor. Mixed dimensions and B-roll require explicit instructions.
-        if !masked, let first = layers.first?.1.first?.1, layers.count == 1,
+        let graded = layers.contains { $0.1.contains { !Grade($0.0).plain } }
+        if !masked && !graded, let first = layers.first?.1.first?.1, layers.count == 1,
             layers[0].1.allSatisfy({
                 $0.1.naturalSize == first.naturalSize && $0.1.preferredTransform == first.preferredTransform
             }),
@@ -137,15 +147,19 @@ final class Library {
             video.frameDuration = time(1)
             let edges = Set([0, edit.length] + layers.flatMap { $0.1.flatMap { [$0.0.start, $0.0.end] } })
                 .filter { $0 <= edit.length }.sorted()
-            if masked {
+            // Only this compositor draws masks and colour.
+            if masked || graded {
                 video.customVideoCompositorClass = MaskCompositor.self
                 video.instructions = zip(edges, edges.dropFirst()).map { lo, hi in
                     let showing = layers.compactMap { track, clips -> MaskedStep.Layer? in
                         guard let (clip, src) = clips.first(where: { $0.0.start <= lo && $0.0.end > lo }) else {
                             return nil
                         }
+                        let grade = Grade(clip)
+                        let colours = grade.plain ? nil : cube(grade)
                         return MaskedStep.Layer(
-                            track: track.trackID, clip: clip, turn: src.preferredTransform, size: src.naturalSize)
+                            track: track.trackID, clip: clip, turn: src.preferredTransform, size: src.naturalSize,
+                            cube: colours)
                     }
                     return MaskedStep(CMTimeRange(start: time(lo), end: time(hi)), showing)
                 }

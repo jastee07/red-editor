@@ -21,11 +21,8 @@ extension Editor {
     return (track, clip)
   }
 
-  func maskMenu(from button: NSView) {
-    guard let (track, clip) = maskTarget else {
-      say("Select a picture clip on the timeline first.")
-      return
-    }
+  func maskItems() -> NSMenu? {
+    guard let (track, clip) = maskTarget else { return nil }
     let menu = NSMenu()
     menu.autoenablesItems = false
     let add = { (item: NSMenuItem) in menu.addItem(item) }
@@ -62,7 +59,7 @@ extension Editor {
         self?.commit(["do": "move_track", "track": track.id, "by": -1], keep: clip.id)
       })
     }
-    menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.height + 4), in: button)
+    return menu
   }
 
   /// A new mask in the middle of the picture.
