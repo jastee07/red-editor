@@ -258,8 +258,8 @@ test "saved project fields match the schema number" {
                     assert media_keys == ["id", "name", "path", "kind", "frames", "w", "h", "sound", "hdr", "steady", "of", "of_from", "take"]
                     assert edit_keys == ["format", "media", "tracks", "fonts", "badge", "cues", "next_id", "protected_ranges", "duck_ms"]
                     assert note_keys == ["id", "who", "text", "at", "media", "src", "strokes", "done", "over", "about"]
-                    assert talk_keys == ["chat", "chat_name", "next_chat", "saved", "schema", "revision", "notes", "next_id", "session", "provider"]
-                    assert object_keys(std.json.encode<red.Conversation>(red.Conversation { id: 1, name: "Main" })) == ["id", "name", "notes", "provider", "session", "archived"]
+                    assert talk_keys == ["generation", "brief", "chat", "chat_name", "next_chat", "saved", "schema", "revision", "notes", "next_id", "session", "provider"]
+                    assert object_keys(std.json.encode<red.Conversation>(red.Conversation { id: 1, name: "Main" })) == ["generation", "brief", "id", "name", "notes", "provider", "session", "archived"]
                 }
                 _ => { assert schema == 11 }
             }
@@ -318,7 +318,7 @@ test "files saved by a newer Red are refused and left as they are" {
             let _ = red.travel("/v", true)?
             let undone = raw(FILE)
             assert why(try red.travel("/v", false)).contains("newer Red") && raw(FILE) == undone
-            let talk = r#"{"schema":13,"notes":[]}"#
+            let talk = r#"{"schema":14,"notes":[]}"#
             red.write_file("/v/.red/talk.json", talk)?
             assert why(try red.change_talk("/v", { mut t => t.session = "s"; .Ok(()) })).contains("newer Red")
             assert raw("/v/.red/talk.json") == talk
@@ -565,6 +565,36 @@ test "named sessions keep legacy messages, shared comments and late replies sepa
             let back = red.load_talk("/v")?
             assert back.chat_name == "Opening" && back.session_for(.Codex) == "other"
             assert back.notes.len() == 3 && back.notes[1].text == "second" && back.next_id == 6
+        } catch { red.Refused { why } => { assert why == "" } }
+    }
+}
+
+test "compaction keeps only the chosen brief in a fresh provider prompt" {
+    provide { std.sys.MemFs } {
+        try {
+            red.open_project("/v", .Youtube)?
+            let t = red.Talk {}
+            for i in 0..100 { t.receive(1, "claude", "old", "unrelated history")? }
+            t.manage(.Compact, "Keep the closing shot")?
+            assert t.session_for(.Claude).is_empty() && t.notes.len() == 100
+            let words: Vec<red.Spoken> = []
+            for i in 0..5000 { words.push(red.Spoken { text: "private", from: 0, to: 1 }) }
+            let page = red.passage_context(words, 10, 4999, 7)
+            let extra = red.request_context(red.Edit.start(.Youtube), t.brief, page, 0, 0, 0, .None)
+            for provider in [red.Provider.Claude, .Codex] {
+                let sent = red.agent_input(provider, t.session_for(provider), "Review${extra}")
+                assert sent.contains("Keep the closing shot") && sent.contains("offset=10") && sent.contains("through 4999")
+                assert !sent.contains("private") && !sent.contains("unrelated") && extra.len <= red.CONTEXT_BYTES
+            }
+            t.manage(.New, "B")?
+            assert t.brief.is_empty()
+            t.receive(1, "claude", "expired", "late reply", 0)?
+            t.manage(.Open { id: 1 }, "")?
+            assert t.brief == "Keep the closing shot" && t.session.is_empty()
+            t.receive(1, "codex", "current", "fresh", 1)?
+            assert t.session_for(.Codex) == "current"
+            t.manage(.Compact, "")?
+            assert t.brief.is_empty() && t.notes.len() == 102
         } catch { red.Refused { why } => { assert why == "" } }
     }
 }

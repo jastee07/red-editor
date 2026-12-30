@@ -136,6 +136,12 @@ In the full editor, open **Talk** and click **Sessions · Main**. Type a name su
 
 Each session has its own messages and remembers the last provider conversation. The timeline, pinned comments, drawings and comment replies are shared. Switching sessions does not undo edits or create another cut. Finish or stop the current request and send or clear any draft before switching. The active session is shared across windows for the project. Creating or renaming sessions upgrades `.red/talk.json` to format 12. Older builds cannot open that chat history. The timeline format stays unchanged.
 
+### Compact a conversation
+
+In **Talk → Sessions**, write the decisions you want to carry forward, then click **Compact session**. For example, enter “Keep the closing shot and the original voiceover.” Red saves your messages locally and starts a fresh provider conversation on the next request. The brief travels with this session when you change providers. Leave the field empty and compact to clear the brief. This does not delete history stored by your provider or change timeline protections. Compacting upgrades the chat file to format 13. Older builds cannot read it.
+
+**Added context** counts the bytes Red adds to the next message for the saved brief, selection, playhead, drawing reference and attached transcript. Red limits that text to 8,192 bytes, including up to 1,200 bytes for the brief. This excludes your typed message, provider history, tool definitions and tool results. Large passages use exact word numbers and transcript pages. If a selection still exceeds the limit, Red keeps the draft and asks you to narrow the selection.
+
 ## Motion graphics
 
 Tell the agent what you want to see: "Count up to 12,000 when I say it", "Draw an arrow from the oven to the bread". It designs the graphic, times it to your words and puts it on the timeline.

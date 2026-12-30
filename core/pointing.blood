@@ -85,7 +85,14 @@ pub fn Pointed.told(p: Pointed, e: Edit) -> str {
     let under = e.under_highlight(p)
     if under.is_empty() { out.push(" No clip is there.") } else {
         out.push(" In it:\n")
-        for (ti, ci) in under { out.push("  ${clip_line(e, e.tracks[ti].clips[ci])}\n") }
+        for (ti, ci) in under {
+            let line = clip_line(e, e.tracks[ti].clips[ci])
+            if out.len + line.len > 2400 {
+                out.push("Clip list incomplete. Page through look for this time range before editing.\n")
+                break
+            }
+            out.push("  ${line}\n")
+        }
     }
     out.push("Look at that part first with `filmstrip` or `transcript`, then change only that part, unless they ask for more. Split a clip at the edges of the stretch when the change should not reach the rest of it. When you take time out, what comes after moves up, which is fine. Put the whole change in one `edit` if you can.)")
     out

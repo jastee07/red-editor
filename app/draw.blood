@@ -166,6 +166,14 @@ priv fn sessions(s: Model, mut v: ui.View<Msg>) {
             press(mut v, "new", "New session", .Main, .ManageChat { action: .New })
             press(mut v, "rename", "Rename current", .Plain, .ManageChat { action: .Rename })
         }
+        let passage = if s.attached_words is .Some(a) { a.context.clone() } else { "" }
+        let drawing = if s.strokes.is_empty() { 0 } else { s.talk.next_id }
+        let used = request_context(s.project.edit, s.talk.brief, passage, s.at, s.selected, drawing, s.pointed()).len
+        v.text("usage", "Added context · ${used} / ${CONTEXT_BYTES} bytes", words(mut v, 13.0, ui.FACE_MEDIUM, c_ink()))
+        v.text("help", "Compact starts a fresh AI conversation. Keep decisions below. Red saves the chat.", words(mut v, 12.0, ui.FACE_REGULAR, c_soft()))
+        let brief = typing(s.brief_draft.is_empty(), mut v)
+        v.field("brief", "Decisions to keep (optional)", s.brief_draft, ui.FieldSpec { w: .Fill, h: .Fixed(38.0), style: brief }, |move text| .Brief { text: move text })
+        press(mut v, "compact", "Compact session", .Plain, .ManageChat { action: .Compact })
         for a in s.talk.saved {
             v.row("chat${a.id}", ui.Box { gap: 6.0, align: .Center }) { mut v =>
                 if a.archived { v.text("name", short(a.name, 18), words(mut v, 13.0, ui.FACE_REGULAR, c_soft())) }
