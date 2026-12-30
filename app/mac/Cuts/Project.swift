@@ -36,6 +36,35 @@ let recipe = bin.deletingLastPathComponent().appendingPathComponent("Resources/p
     return data
 }
 
+// Like `run`, for a long job: each line is handed over as it is printed.
+func runFollowing(_ program: URL, _ args: [String], line: (String) -> Void) throws {
+    let p = Process()
+    let output = Pipe()
+    p.executableURL = program
+    p.arguments = args
+    p.standardOutput = output
+    p.standardError = output
+    try p.run()
+    var rest = Data()
+    var said = [String]()
+    while true {
+        let data = output.fileHandleForReading.availableData
+        if data.isEmpty { break }
+        rest.append(data)
+        while let end = rest.firstIndex(of: 10) {
+            let text = String(decoding: rest[rest.startIndex..<end], as: UTF8.self)
+            rest = Data(rest[rest.index(after: end)...])
+            line(text)
+            if !text.hasSuffix("%") { said.append(text) }
+        }
+    }
+    p.waitUntilExit()
+    guard p.terminationStatus == 0 else {
+        said.append(String(decoding: rest, as: UTF8.self))
+        throw problem(String(said.joined(separator: " ").suffix(500)))
+    }
+}
+
 struct Media: Decodable {
     let id: Int, name: String, path: String, kind: String, frames: Int
     let w: Int, h: Int, hdr: Bool, sound: Bool
@@ -190,7 +219,7 @@ final class ProxyQueue {
                             99, Int((Double(line.dropFirst(12)) ?? 0) * 0.003 / Double(max(1, m.frames))))
                         if last != pct {
                             last = pct
-                            DispatchQueue.main.async { progress("Proxy  ·  \(m.name)  \(pct)%") }
+                            DispatchQueue.main.async { progress("Preparing preview  ·  \(m.name)  \(pct)%") }
                         }
                     }
                 }

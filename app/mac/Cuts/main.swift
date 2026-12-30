@@ -19,9 +19,19 @@ final class Delegate: NSObject, NSApplicationDelegate {
         window.setFrameAutosaveName("RedCutsWindow")
         let menu = NSMenu()
         let appMenu = NSMenu()
+        add(appMenu, "Keyboard Shortcuts…", #selector(showShortcuts), ",")
+        appMenu.addItem(.separator())
         appMenu.addItem(
             withTitle: "Quit Red Cuts", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         menu.addItem(withTitle: "", action: nil, keyEquivalent: "").submenu = appMenu
+        let file = NSMenu(title: "File")
+        add(file, "New Video…", #selector(newVideo))
+        add(file, "Open…", #selector(openVideo))
+        add(file, "All Videos", #selector(allVideos))
+        file.addItem(.separator())
+        add(file, "Add Footage…", #selector(addFootage))
+        add(file, "Export…", #selector(exportVideo))
+        menu.addItem(withTitle: "", action: nil, keyEquivalent: "").submenu = file
         let edit = NSMenu(title: "Edit")
         for (name, action, key) in [
             ("Cut", "cut:", "x"), ("Copy", "copy:", "c"), ("Paste", "paste:", "v"),
@@ -30,6 +40,9 @@ final class Delegate: NSObject, NSApplicationDelegate {
             edit.addItem(withTitle: name, action: NSSelectorFromString(action), keyEquivalent: key)
         }
         menu.addItem(withTitle: "", action: nil, keyEquivalent: "").submenu = edit
+        let view = NSMenu(title: "View")
+        add(view, "Show or Hide Next Step", #selector(nextStep))
+        menu.addItem(withTitle: "", action: nil, keyEquivalent: "").submenu = view
         NSApp.mainMenu = menu
         #if !LAYOUT_TEST
             window.makeKeyAndOrderFront(nil)
@@ -49,6 +62,16 @@ final class Delegate: NSObject, NSApplicationDelegate {
             if projects.count == 1 { editor.open(projects[0]) }
         }
     }
+    private func add(_ menu: NSMenu, _ title: String, _ action: Selector, _ key: String = "") {
+        menu.addItem(withTitle: title, action: action, keyEquivalent: key).target = self
+    }
+    @objc func showShortcuts() { editor.showShortcuts() }
+    @objc func newVideo() { editor.newProject() }
+    @objc func openVideo() { editor.openPanel() }
+    @objc func allVideos() { editor.showWelcome() }
+    @objc func addFootage() { editor.importMedia() }
+    @objc func exportVideo() { editor.export() }
+    @objc func nextStep() { editor.toggleSteps() }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
     func applicationWillTerminate(_ notification: Notification) { editor.stop() }
 }

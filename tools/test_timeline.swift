@@ -28,6 +28,7 @@ import AppKit
     }
     try Project.read(root).change(root, action: ["do": "text", "text": "Opening title", "start": 1.0, "duration": 2.0])
 
+    setenv("RED_SETTINGS_FILE", root.appendingPathComponent("settings.json").path, 1)
     let editor = Editor(frame: NSRect(x: 0, y: 0, width: 1440, height: 900))
     let window = NSWindow(contentRect: editor.frame, styleMask: [.borderless], backing: .buffered, defer: false)
     window.appearance = NSAppearance(named: .darkAqua)
@@ -61,8 +62,7 @@ import AppKit
     precondition(names() == ["Text", "B-roll", "Main", "Music"], "Rows are \(names())")
     check("Main", [[0, 120], [120, 240]])
 
-    func buttons(_ view: NSView) -> [Button] { view.subviews.compactMap { $0 as? Button } }
-    buttons(editor).first { $0.title == "+ Layer" }!.performAction()
+    editor.addTrack("video")
     try wait("the new layer") { names().count == 5 }
     precondition(names() == ["Text", "Layer 3", "B-roll", "Main", "Music"], "Rows are \(names())")
     editor.layoutSubtreeIfNeeded()
@@ -224,7 +224,6 @@ import AppKit
       """#.write(to: fake, atomically: true, encoding: .utf8)
     try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fake.path)
     setenv("PATH", "\(bin.path):" + String(cString: getenv("PATH")), 1)
-    setenv("RED_SETTINGS_FILE", root.appendingPathComponent("settings.json").path, 1)
     precondition(editor.chat.isHidden, "The chat should start closed")
     editor.toggleChat()
     editor.chat.field.stringValue = "Mix the two versions"
@@ -274,6 +273,43 @@ import AppKit
     try wait("the start") { !viewer.playing }
     precondition(viewer.cursorFrame == 0, "Reverse stopped at \(viewer.cursorFrame)")
     print("J, K and L passed")
+
+    // Delete takes the selected clip off Main and closes the gap.
+    let before = try mainLengths()
+    let total = try Project.read(root).edit.length
+    let gone = try Project.read(root).edit.main!.clips[0]
+    line.selected = gone.id
+    _ = editor.key(
+      NSEvent.keyEvent(
+        with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+        context: nil, characters: "\u{7f}", charactersIgnoringModifiers: "\u{7f}", isARepeat: false, keyCode: 51)!)
+    try wait("the delete") { (try? mainLengths()) == Array(before.dropFirst()) }
+    let after2 = try Project.read(root).edit.length
+    precondition(after2 == total - gone.len, "Delete left a gap: \(after2)")
+
+    // A changed shortcut is saved where the full editor reads it, and takes the key from its old command.
+    let taken = try Keymap.shared.rebind(.Split, "l")
+    precondition(taken == .Forward, "l was taken from \(String(describing: taken))")
+    precondition(Keymap.shared.command(for: "l") == .Split && Keymap.shared.keys(.Forward).isEmpty)
+    let saved = Keymap.settings()["keys"] as? [Object] ?? []
+    precondition(saved.compactMap { $0["command"] as? String }.sorted() == ["Forward", "Split"], "Saved \(saved)")
+    try Keymap.shared.reset()
+    precondition(Keymap.shared.command(for: "l") == .Forward && (Keymap.settings()["keys"] as? [Object])?.isEmpty == true)
+    print("Delete and shortcuts passed")
+
+    // Pictures of the start screen and the shortcuts list, for a person to look at.
+    func picture(_ view: NSView, _ name: String) throws {
+      view.layoutSubtreeIfNeeded()
+      let image = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
+      view.cacheDisplay(in: view.bounds, to: image)
+      let path = CommandLine.arguments[1].replacingOccurrences(of: ".png", with: "-\(name).png")
+      try image.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: path))
+    }
+    editor.showWelcome()
+    try picture(editor, "welcome")
+    let list = ShortcutList(frame: NSRect(x: 0, y: 0, width: 520, height: 0))
+    list.setFrameSize(NSSize(width: 520, height: list.height))
+    try picture(list, "shortcuts")
 
     print("Timeline drag, trim and versions passed")
   }

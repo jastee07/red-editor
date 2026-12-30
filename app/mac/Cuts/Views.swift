@@ -126,7 +126,7 @@ final class Browser: RangeSurface {
   let row: CGFloat = 114
   override func draw(_ dirtyRect: NSRect) {
     box(bounds, ink)
-    if media.isEmpty { label("Import video to begin", 16, 20, bounds.width - 24, detail) }
+    if media.isEmpty { label("Your footage shows here.", 16, 20, bounds.width - 24, detail) }
     for (i, m) in media.enumerated() {
       let y = CGFloat(i) * row
       if !dirtyRect.intersects(NSRect(x: 0, y: y, width: bounds.width, height: row)) { continue }
@@ -378,6 +378,11 @@ final class Timeline: Surface {
           (g.problem == nil ? selection : accent).withAlphaComponent(0.6), 3)
       }
       NSGraphicsContext.restoreGraphicsState()
+    }
+    if edit.length == 0, let i = lanes.firstIndex(where: { $0.id == edit.main?.id }) {
+      label(
+        "Your video builds here. Add a clip from the footage, or drag one down.", inset + 12,
+        top(i) + (row - 19) / 2, bounds.width - inset - 24, detail)
     }
     if px(playhead) >= inset {
       box(NSRect(x: px(playhead), y: 0, width: 2, height: bounds.height), accent)
