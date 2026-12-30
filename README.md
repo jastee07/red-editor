@@ -138,7 +138,7 @@ The editor can change your video only through Red's tools. Claude has no other t
 
 Ask and Suggest start fresh provider conversations. They include your session brief, active guidance and current request context. They leave the Edit conversation available for later. Both modes work with Claude, Codex and Ollama. Gemini uses shared tool settings and requires Edit mode.
 
-Suggest allows project-wide inspection through `look` and `transcript`. The selection limits changes. A transcript passage targets the tracks containing its words. Include whole clips in your selection because crossing a boundary or shifting material outside it will be refused. Choices shows options for the current version and revision. Each preview plays the selected passage with up to one second on either side.
+Suggest allows project-wide inspection through `look` and `transcript`. The selection limits changes. A transcript passage targets the tracks containing its words. Include whole clips in your selection because crossing a boundary or shifting material outside it will be refused. Choices shows options for the current version and revision. Preview shows the affected tracks, clip counts and total duration before and after the edit. **Hide** sets an option aside until you restore it with **Show hidden** or reopen Choices. Each preview plays the selected passage with up to one second on either side.
 
 ### Agent settings
 

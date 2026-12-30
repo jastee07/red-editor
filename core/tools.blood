@@ -921,16 +921,22 @@ pub fn preview_edit(root: str, p: Project, summary: str, actions: Vec<Action>) -
     if after.fault() is .Some(why) { fail Refused { why: "That would break the timeline: ${why}." } }
     let preview = p.clone()
     preview.edit = after.clone()
+    let report = plan_clip_changes(before, after, p.revision, what)
+    report.warnings = all_warnings(root, preview)
+    for action in actions { report.steps.push(PlanStep { kind: action_kind(action), about: action_about(action) }) }
+    report
+}
+
+/// Compare two validated edits without rescanning media during playback.
+pub fn plan_clip_changes(before: Edit, after: Edit, revision: u64, summary: str) -> PlanReport {
     let report = PlanReport {
-        revision: p.revision
-        summary: what.clone()
+        revision
+        summary: summary.clone()
         duration_before: seconds(before.length())
         duration_after: seconds(after.length())
         delta_seconds: seconds(after.length()) - seconds(before.length())
-        warnings: all_warnings(root, preview)
         ready_to_apply: true
     }
-    for action in actions { report.steps.push(PlanStep { kind: action_kind(action), about: action_about(action) }) }
     let olds = plan_index(before)
     let news = plan_index(after)
     for item in plan_clips(after) {
