@@ -13,6 +13,7 @@ fn context_panel(s: Model, mut v: ui.View<Msg>) {
         v.text("access", access, words(mut v, 13.0, ui.FACE_MEDIUM, c_ink()))
         v.text("history", history, words(mut v, 12.0, ui.FACE_REGULAR, c_soft()))
         v.text("help", "Red adds the text below to your draft. This count excludes your own words, provider history, system instructions and tool traffic.", words(mut v, 12.0, ui.FACE_REGULAR, c_soft()))
+        included_row(s, mut v)
         if s.attached_words is .Some(_) { press(mut v, "detach", "Remove transcript passage", .Plain, .DetachWords) }
         if s.pointed() is .Some(_) { press(mut v, "clear", "Clear timeline selection", .Plain, .Point { what: .Clear }) }
         if !s.strokes.is_empty() { press(mut v, "wipe", "Clear drawing", .Plain, .Wipe) }
