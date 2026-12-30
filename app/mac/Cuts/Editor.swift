@@ -181,6 +181,10 @@ final class Editor: Surface {
       }
       return e
     }
+    // Four names have to fit a narrow sidebar, so each takes the room its own word needs.
+    tabs.controlSize = .small
+    tabs.font = .systemFont(ofSize: 11, weight: .medium)
+    tabs.segmentDistribution = .fillProportionally
     tabs.selectedSegment = 0
     tabs.target = self
     tabs.action = #selector(chooseTab)
@@ -293,7 +297,7 @@ final class Editor: Surface {
     place(chat, w, 44, side, h - 73)
     // Edit has the footage and both viewers. Color and Sound have the video, large, and its settings.
     let editing = page == .edit
-    let sidebar = editing ? min(300, max(205, w * 0.20)) : 0
+    let sidebar = editing ? min(300, max(240, w * 0.20)) : 0
     let settings = editing ? 0 : min(340, max(290, floor(w * 0.24)))
     let col = editing ? floor((w - sidebar - 42) / 2) : w - settings - 28
     let x = sidebar + 14
@@ -320,7 +324,7 @@ final class Editor: Surface {
     addButton.isHidden = !editing || (tab != .footage && tab != .sounds)
     panel.isHidden = editing
     for (i, button) in a.enumerated() { button.isHidden = !editing || (i == 3 && !trimmed) }
-    place(tabs, 8, 50, sidebar - 16, 24)
+    place(tabs, 6, 51, sidebar - 12, 22)
     let listTop: CGFloat = tab == .footage || tab == .sounds ? 112 : 80
     place(addButton, 10, 78, sidebar - 20, 30)
     place(scroll, 0, listTop, sidebar, bottom - 32 - listTop)

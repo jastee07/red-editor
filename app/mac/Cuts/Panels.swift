@@ -86,7 +86,7 @@ final class ClipPanel: Surface {
       best.bezelColor = accent
       buttons = [
         best,
-        Button("Separate the sound") { [weak self] in self?.separate() },
+        Button("Detach sound") { [weak self] in self?.separate() },
         Button("Reset") { [weak self] in self?.reset() },
       ]
     }
