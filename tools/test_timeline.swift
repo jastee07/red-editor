@@ -297,7 +297,6 @@ import AppKit
     precondition(Keymap.shared.command(for: "l") == .Forward && (Keymap.settings()["keys"] as? [Object])?.isEmpty == true)
     print("Delete and shortcuts passed")
 
-    // Pictures of the start screen and the shortcuts list, for a person to look at.
     func picture(_ view: NSView, _ name: String) throws {
       view.layoutSubtreeIfNeeded()
       let image = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
@@ -305,6 +304,49 @@ import AppKit
       let path = CommandLine.arguments[1].replacingOccurrences(of: ".png", with: "-\(name).png")
       try image.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: path))
     }
+    // A title added from the menu lands on a words track, with its panel ready.
+    func words() -> [Clip] {
+      (try? Project.read(root).edit.tracks.filter { $0.kind == "text" }.flatMap(\.clips)) ?? []
+    }
+    let had = words().count
+    line.seek(0)
+    try wait("the start of the video") { editor.program.cursorFrame == 0 }
+    editor.addText("hook")
+    try wait("the hook") { words().count == had + 1 && editor.inspector != nil && !editor.saving }
+    let hook = words().first { $0.look == "hook" }!
+    precondition(line.selected == hook.id && hook.len == 90, "The hook is not selected: \(line.selected)")
+    precondition(TitleLayer.shown(line.edit!, at: 0).contains { $0.id == hook.id }, "The hook is not drawn")
+    let panel = editor.inspector!
+    precondition(panel.change == nil, "An untouched panel would change \(panel.change!)")
+    panel.text.stringValue = "Watch this first"
+    panel.fadeIn.doubleValue = 0.5
+    panel.position.selectItem(at: 2)
+    panel.done()
+    try wait("the words") {
+      words().contains { $0.text == "Watch this first" && $0.fade_in == 15 && $0.y == 80 } && !editor.saving
+    }
+
+    // The check names what is wrong and takes the playhead there.
+    editor.checkVideo()
+    try wait("the check") { !editor.saving }
+    precondition(editor.findings.allSatisfy { !$0.words.contains("_") }, "Findings read \(editor.findings.map(\.words))")
+
+    let heard = Phrase.parse("[0.00-1.50] Hello there\n[2.00-3.25] and welcome\nPhrases 2. Showing 1-2.\n")
+    precondition(heard.map(\.text) == ["Hello there", "and welcome"] && heard[1].from == 2)
+    editor.showTab(2)
+    try wait("the transcript") { !editor.phrases.message.hasPrefix("Listening") }
+    editor.phrases.rows = heard
+    editor.phrases.message = ""
+
+    line.selected = words().first { $0.look == "hook" }!.id
+    line.seek(30)
+    try wait("the playhead") { editor.program.cursorFrame == 30 }
+    try picture(editor, "titles")
+    editor.adjust()
+    try picture(editor.inspector!.view, "adjust")
+    print("Titles and adjust passed")
+
+    // Pictures of the start screen and the shortcuts list, for a person to look at.
     editor.showWelcome()
     try picture(editor, "welcome")
     let list = ShortcutList(frame: NSRect(x: 0, y: 0, width: 520, height: 0))

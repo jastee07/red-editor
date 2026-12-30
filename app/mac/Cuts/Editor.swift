@@ -41,13 +41,20 @@ struct Mark {
 final class Editor: Surface {
   let source = Monitor(), program = Monitor(), browser = Browser(), timeline = Timeline()
   let handles = Handles()
+  let titles = TitleLayer()
+  let phrases = PhraseList()
+  var popover: NSPopover?
+  var inspector: Inspector?
+  var findings = [Finding]()
+  var heardRevision = -1
+  let listening = DispatchQueue(label: "red.transcript", qos: .userInitiated)
   let sourceBar = Strip(), programBar = Strip()
   let welcome = Welcome()
   private let steps = StepBar()
   private lazy var shortcuts = ShortcutsWindow()
   private let scroll = NSScrollView()
   private let title = textField("Red   /   Cuts", 15, .white)
-  let tabs = NSSegmentedControl(labels: ["Footage", "Versions"], trackingMode: .selectOne, target: nil, action: nil)
+  let tabs = NSSegmentedControl(labels: ["Footage", "Versions", "Words"], trackingMode: .selectOne, target: nil, action: nil)
   let versionList = VersionList()
   // The other version in the left viewer, if it is showing one instead of footage.
   private(set) var viewed: (version: Version, edit: Edit)?
@@ -62,11 +69,16 @@ final class Editor: Surface {
   private var top = [Button](), a = [Button](), b = [Button](), tools = [Button]()
   private lazy var addButton = Button("+  Add footage") { [weak self] in self?.importMedia() }
   private lazy var reveal = Button("Show in Finder") { [weak self] in self?.showExport() }
+  private lazy var deleteTool = Button("Delete") { [weak self] in self?.removeClip() }
+  lazy var adjustTool = Button("Adjust") { [weak self] in self?.adjust() }
+  private var maskTool: Button!
+  private lazy var zoomOut = Button("−") { [weak self] in self?.zoom(0.5) }
+  private lazy var zoomIn = Button("+") { [weak self] in self?.zoom(2) }
   private var exported: URL?
   private var sourceMode = "", timelineMode = ""
   private var activeSource = true
-  private var root: URL?
-  private var project: Project?
+  private(set) var root: URL?
+  private(set) var project: Project?
   private var library: Library?
   private var queue = ProxyQueue()
   private let thumbs = DispatchQueue(label: "red.thumbnails", qos: .utility)
@@ -120,18 +132,26 @@ final class Editor: Surface {
     masks.handler = { [weak self, weak masks] in if let masks { self?.maskMenu(from: masks) } }
     let tracks = Button("Add track ▾") {}
     tracks.handler = { [weak self, weak tracks] in if let tracks { self?.trackMenu(from: tracks) } }
+    let words = Button("Text ▾") {}
+    words.handler = { [weak self, weak words] in if let words { self?.textMenu(from: words) } }
+    let fixes = Button("Fix ▾") {}
+    fixes.handler = { [weak self, weak fixes] in if let fixes { self?.fixMenu(from: fixes) } }
+    maskTool = masks
     tools = [
       Button("Undo") { [weak self] in self?.commit(nil) },
       Button("Redo") { [weak self] in self?.commit(nil, redo: true) },
       Button("Split") { [weak self] in self?.split() },
-      Button("Delete") { [weak self] in self?.removeClip() },
+      deleteTool,
+      adjustTool,
       masks,
       tracks,
-      Button("−") { [weak self] in self?.zoom(0.5) },
-      Button("+") { [weak self] in self?.zoom(2) },
+      words,
+      fixes,
+      zoomOut,
+      zoomIn,
     ]
     let views: [NSView] = [
-      title, tabs, leftTitle, rightTitle, leftTime, rightTime, source, program, handles,
+      title, tabs, leftTitle, rightTitle, leftTime, rightTime, source, program, titles, handles,
       sourceBar, programBar, scroll, timeline, range, note, progress, warning,
     ]
     for view in views { addSubview(view) }
@@ -162,6 +182,12 @@ final class Editor: Surface {
     tabs.target = self
     tabs.action = #selector(chooseTab)
     versionList.choose = { [weak self] id in self?.view(version: id) }
+    phrases.choose = { [weak self] f in self?.jump(false, f) }
+    phrases.cut = { [weak self] phrase in self?.cut(phrase) }
+    timeline.opened = { [weak self] id in
+      self?.timeline.selected = id
+      self?.adjust()
+    }
     addSubview(steps)
     addSubview(welcome)
     welcome.create = { [weak self] shape in self?.newProject(shape) }
@@ -271,6 +297,8 @@ final class Editor: Surface {
     browser.frame = NSRect(
       x: 0, y: 0, width: scroll.contentSize.width,
       height: max(scroll.contentSize.height, CGFloat(browser.media.count) * browser.row))
+    phrases.frame = NSRect(
+      x: 0, y: 0, width: scroll.contentSize.width, height: max(scroll.contentSize.height, phrases.height))
     versionList.frame = NSRect(
       x: 0, y: 0, width: scroll.contentSize.width,
       height: max(scroll.contentSize.height, CGFloat(versionList.rows.count + 1) * versionList.row))
@@ -295,7 +323,9 @@ final class Editor: Surface {
       place(button, add, viewer + 150, width, 30)
       add += width + 2
     }
+    place(titles, y, 78, col, viewer)
     place(handles, y, 78, col, viewer)
+    titles.needsDisplay = true
     place(range, add + 8, viewer + 156, x + col - add - 8, 18)
     place(warning, y, viewer + 152, col, 20)
     var dx: CGFloat = 8
@@ -349,6 +379,7 @@ final class Editor: Surface {
     program.pause()
     welcome.refresh()
     welcome.isHidden = false
+    say("")
     steps.isHidden = true
     window?.makeFirstResponder(nil)
     needsLayout = true
@@ -385,6 +416,10 @@ final class Editor: Surface {
       browser.selected = -1
       viewed = nil
       versionMarks.removeAll()
+      titles.root = dir
+      popover?.close()
+      heardRevision = -1
+      phrases.rows = []
       tabs.selectedSegment = 0
       scroll.documentView = browser
       marks.removeAll()
@@ -413,6 +448,7 @@ final class Editor: Surface {
     token = UUID().uuidString
     timeline.edit = p.edit
     handles.edit = p.edit
+    titles.edit = p.edit
     timeline.selected = -1
     listVersions()
     let media = p.edit.media.filter { $0.kind == "video" || $0.kind == "audio" }
@@ -455,6 +491,7 @@ final class Editor: Surface {
     }
     refreshVersions()
     rebuild()
+    if tabs.selectedSegment == 2 { loadWords() }
     needsLayout = true
     browser.needsDisplay = true
     sync()
@@ -493,12 +530,17 @@ final class Editor: Surface {
     }
   }
   @objc private func chooseTab() {
-    if tabs.selectedSegment == 0 {
+    switch tabs.selectedSegment {
+    case 0:
       scroll.documentView = browser
       showFootage()
-    } else {
+    case 1:
       scroll.documentView = versionList
       refreshVersions()
+    default:
+      scroll.documentView = phrases
+      showFootage()
+      loadWords()
     }
     addButton.isHidden = tabs.selectedSegment != 0
     needsLayout = true
@@ -621,6 +663,8 @@ final class Editor: Surface {
     } else {
       timeline.playhead = program.cursorFrame
       handles.frameIndex = program.cursorFrame
+      titles.frameIndex = program.cursorFrame
+      phrases.playhead = program.cursorFrame
       timeline.follow()
     }
   }
@@ -682,7 +726,7 @@ final class Editor: Surface {
     let named: [(Button, Command)] = [
       (a[0], .Play), (a[1], .MarkIn), (a[2], .MarkOut), (a[3], .ClearMarks), (a[4], .AppendClip),
       (a[5], .InsertClip), (b[0], .Play), (tools[0], .Undo), (tools[1], .Redo), (tools[2], .Split),
-      (tools[3], .Delete), (tools[6], .ZoomOut), (tools[7], .ZoomIn), (top[2], .Export), (addButton, .Import),
+      (deleteTool, .Delete), (zoomOut, .ZoomOut), (zoomIn, .ZoomIn), (top[2], .Export), (addButton, .Import),
       (chatButton, .CutsChat),
     ]
     for (button, command) in named {
@@ -692,10 +736,11 @@ final class Editor: Surface {
   // Clip tools show only when there is a clip to use them on.
   private func selectionChanged() {
     let clip = project?.edit.tracks.flatMap(\.clips).first { $0.id == timeline.selected }
-    tools[3].isEnabled = !busy && clip != nil
+    deleteTool.isEnabled = !busy && clip != nil
+    adjustTool.isEnabled = !busy && !chatting && clip != nil
     let picture = clip.map { project?.edit.track(of: $0.id)?.kind == "video" } ?? false
-    if tools[4].isHidden == picture {
-      tools[4].isHidden = !picture
+    if maskTool.isHidden == picture {
+      maskTool.isHidden = !picture
       needsLayout = true
     }
   }
@@ -757,7 +802,7 @@ final class Editor: Surface {
     activeSource = left
     sync()
   }
-  private func jump(_ left: Bool, _ f: Int) {
+  func jump(_ left: Bool, _ f: Int) {
     if activeSource != left { focus(left) }
     let target = max(0, min(active.length - 1, f))
     if !active.playing && active.cursorFrame == target { return }
@@ -972,7 +1017,7 @@ final class Editor: Surface {
   private func showExport() {
     if let exported { NSWorkspace.shared.activateFileViewerSelecting([exported]) }
   }
-  private func work(
+  func work(
     _ message: String, at: Int? = nil, keep: Int? = nil, success: String? = nil, done: (() -> Void)? = nil,
     _ task: @escaping (URL) throws -> Void
   ) {
@@ -1087,7 +1132,7 @@ final class Editor: Surface {
     source.pause()
     program.pause()
   }
-  private func report(_ error: Error) {
+  func report(_ error: Error) {
     note.textColor = accent
     note.stringValue = error.localizedDescription
     note.toolTip = note.stringValue

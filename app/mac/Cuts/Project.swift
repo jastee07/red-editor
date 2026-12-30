@@ -85,6 +85,7 @@ struct Clip: Decodable {
     let fit: String?, focus_x: Int?, focus_y: Int?
     let x: Int?, y: Int?
     let mask: Mask?
+    let look: String?, font: String?, ink: String?, paper: String?
     struct Mask: Decodable {
         let shape: String, effect: String?, feather: Int?, invert: Bool?, keys: [Key]
         struct Key: Decodable {
@@ -105,6 +106,8 @@ struct Track: Decodable {
 }
 struct Edit: Decodable {
     let media: [Media], tracks: [Track], format: String, next_id: Int
+    let fonts: [Font]?
+    struct Font: Decodable { let name: String, file: String }
     var main: Track? { tracks.first { $0.kind == "video" } }
     var length: Int {
         let main = tracks.filter { !$0.music }.flatMap(\.clips).map(\.end).max() ?? 0
@@ -162,7 +165,8 @@ struct Project: Decodable {
         }
         try Self.call(root, actions == nil ? "undo" : "edit", args)
     }
-    static func call(_ root: URL, _ tool: String, _ args: Object) throws {
+    /// What the tool answered, in its own words.
+    @discardableResult static func call(_ root: URL, _ tool: String, _ args: Object) throws -> String {
         let request: Object = [
             "jsonrpc": "2.0", "id": 1, "method": "tools/call",
             "params": ["name": tool, "arguments": args],
@@ -172,9 +176,9 @@ struct Project: Decodable {
         let data = try run(engine, ["mcp", root.path], input: input)
         let response = try JSONSerialization.jsonObject(with: data) as? Object
         guard let result = response?["result"] as? Object else { throw problem("Red could not apply this edit.") }
-        if result["isError"] as? Bool != false {
-            throw problem((result["content"] as? [Object])?.first?["text"] as? String ?? "Edit refused.")
-        }
+        let text = (result["content"] as? [Object])?.first?["text"] as? String
+        if result["isError"] as? Bool != false { throw problem(text ?? "Edit refused.") }
+        return text ?? ""
     }
 }
 
