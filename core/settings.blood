@@ -42,7 +42,12 @@ const RECENT: u64 = 20
 @derive(std.Json)
 pub struct Settings {
     pub provider: Provider = .Claude
-    /// The local model, for `Ollama`.
+    pub editorial: Editorial = Editorial {}
+    /// Empty uses the provider default, except for Ollama.
+    pub claude_model: str = ""
+    pub codex_model: str = ""
+    pub gemini_model: str = ""
+    pub local_model: str = ""
     pub model: str = ""
     /// Project folders, the last one opened first.
     pub recent: Vec<str> = []
@@ -123,5 +128,26 @@ test "recent videos come first, without repeats, and missing ones are left out" 
             assert (try new_project_path("/red", "../x")) is .Err(_)
             assert (try new_project_path("/red", "  ")) is .Err(_)
         } catch { Refused { why } => { assert why == "" } }
+    }
+}
+
+pub fn Settings.select_model(mut s: Settings, p: Provider, model: str) {
+    s.provider = p
+    s.model = model.clone()
+    match p {
+        .Claude => s.claude_model = model.clone()
+        .Codex => s.codex_model = model.clone()
+        .Gemini => s.gemini_model = model.clone()
+        .Ollama => s.local_model = model.clone()
+    }
+}
+
+pub fn Settings.remembered(s: Settings, p: Provider) -> str {
+    if p == s.provider { return s.model.clone() }
+    match p {
+        .Claude => s.claude_model.clone()
+        .Codex => s.codex_model.clone()
+        .Gemini => s.gemini_model.clone()
+        .Ollama => s.local_model.clone()
     }
 }

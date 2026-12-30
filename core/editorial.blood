@@ -1,0 +1,103 @@
+namespace red
+
+/// Explicitly saved defaults are shared between projects. Project instructions
+/// stay with the cut. Neither source is populated from chat or tool output.
+@derive(Eq, Show, std.Json)
+pub struct Editorial {
+    pub preset: u64 = 0
+    pub story: str = "Check the opening, setup and payoff. Preserve factual meaning."
+    pub pacing: str = "Tighten repetition while keeping natural pauses and complete thoughts."
+    pub sound: str = "Prioritize intelligible dialogue and natural transitions in background sound."
+    pub creative: str = "Offer distinct visual treatments that fit the story and existing footage."
+    pub preference: str = ""
+}
+
+pub fn preset_label(i: u64) -> str {
+    match i { 1 => "Story", 2 => "Pacing", 3 => "Sound", 4 => "Creative", _ => "General" }
+}
+
+pub fn Editorial.direction(e: Editorial) -> str {
+    match e.preset { 1 => e.story.clone(), 2 => e.pacing.clone(), 3 => e.sound.clone(), 4 => e.creative.clone(), _ => "" }
+}
+
+pub fn Editorial.update_direction(mut e: Editorial, text: str) {
+    match e.preset {
+        1 => e.story = text.clone()
+        2 => e.pacing = text.clone()
+        3 => e.sound = text.clone()
+        4 => e.creative = text.clone()
+        _ => ()
+    }
+}
+
+pub fn Editorial.guidance(e: Editorial, project: str) -> str {
+    let out = ""
+    if !e.direction().is_empty() { out.push("\nPreset (${preset_label(e.preset)}): ${e.direction()}") }
+    if !e.preference.is_empty() { out.push("\nReusable preferences: ${e.preference}") }
+    if !project.is_empty() { out.push("\nProject instructions: ${project}") }
+    if !out.is_empty() {
+        out.push("\nProject instructions take priority over reusable preferences and presets. Never override protected ranges.\n")
+    }
+    out
+}
+
+pub fn instructions_path(root: str) -> str { std.path.join(red_dir(root), "editorial.json") }
+
+pub fn project_instructions(root: str) -> str needs { std.sys.Fs } fails { Refused } {
+    let path = instructions_path(root)
+    if !there(path) { return "" }
+    read_file<str>(path)?
+}
+
+pub fn valid_model(model: str) -> bool {
+    if model.len > 150 || model.starts_with("-") { return false }
+    for i in 0..model.len {
+        let c = model.byte(i)
+        if (c >= 48u8 && c <= 57u8) || (c >= 65u8 && c <= 90u8) || (c >= 97u8 && c <= 122u8) { continue }
+        if c != 45u8 && c != 95u8 && c != 46u8 && c != 47u8 && c != 58u8 && c != 64u8 { return false }
+    }
+    true
+}
+
+/// A changed model or editorial instruction starts a clean provider context.
+/// Keep the old provider key for projects using all defaults.
+pub fn Settings.owner(s: Settings, project: str) -> str {
+    let guide = s.editorial.guidance(project)
+    if guide.is_empty() && s.model.is_empty() { return s.provider.key() }
+    "${s.provider.key()}:${name_of(s.model)}:${name_of(guide)}"
+}
+
+pub fn Settings.resume(s: Settings, project: str, t: Talk) -> str {
+    let owner = s.owner(project)
+    if owner == s.provider.key() { return t.session_for(s.provider) }
+    if owner == t.provider { t.session.clone() } else { "" }
+}
+
+test "editorial instructions are project-local and models cannot resume another context" {
+    provide { std.sys.MemFs } {
+        try {
+            open_project("/a", .Youtube)?
+            open_project("/b", .Youtube)?
+            write_file(instructions_path("/a"), std.json.encode<str>("Keep dialogue"))?
+            assert project_instructions("/b")?.is_empty()
+            let rule = project_instructions("/a")?
+            let s = Settings {}
+            s.editorial.preference = "Short cuts"
+            s.editorial.preset = 1
+            s.editorial.update_direction("Focus on story")
+            let text = s.editorial.guidance(rule)
+            assert text.contains("Keep dialogue") && text.contains("Short cuts") && text.contains("Focus on story")
+            for p in [Provider.Claude, .Codex, .Gemini, .Ollama] {
+                s.select_model(p, "example-1")
+                let cmd = agent_command(s, "/a", "/red", "")
+                assert cmd.args.contains("--model") && cmd.args.contains("example-1")
+                assert cmd.args.contains("--oss") == (p == .Ollama)
+            }
+            let t = Talk { provider: s.owner(rule), session: "s" }
+            assert s.resume(rule, t) == "s" && s.resume("", t).is_empty()
+            s.select_model(.Ollama, "example-2")
+            assert s.resume(rule, t).is_empty() && s.remembered(.Codex) == "example-1"
+            assert !valid_model("--bad") && !valid_model("two words") && valid_model("qwen:7b")
+        } catch { Refused { why } => { assert why == "" } }
+    }
+}

@@ -1,0 +1,155 @@
+namespace red
+
+struct ControlPanel {
+    open: bool = false
+    model: str = ""
+    project: str = ""
+    defaults: Editorial = Editorial {}
+    session: UsageTotals = UsageTotals {}
+    all: UsageTotals = UsageTotals {}
+}
+
+fn Model.controls(mut s: Model) needs { std.sys.Fs } {
+    if !s.busy.is_empty() { s.notice = "Wait for the current response before changing settings."; return }
+    s.notice = ""
+    if s.panel.open { s.panel = ControlPanel {}; return }
+    s.show_chats = false
+    s.panel = ControlPanel { open: true, model: s.settings.model.clone(), project: s.instructions.clone(), defaults: s.settings.editorial.clone() }
+    try {
+        let log = usage_log(s.root)?
+        s.panel.session = usage_totals(log, s.talk.chat)
+        s.panel.all = usage_totals(log, 0)
+    } catch { Refused { why } => s.notice = why.clone() }
+}
+
+fn Model.save_controls(mut s: Model) needs { std.sys.Fs } {
+    if !s.panel.open || !s.busy.is_empty() { return }
+    let model = s.panel.model.trim()
+    if !valid_model(model) { s.notice = "Enter just the model ID, without flags or spaces."; return }
+    let defaults = s.panel.defaults.clone()
+    let project = s.panel.project.trim()
+    if project.len > 1200 || defaults.preference.len > 800 || defaults.direction().len > 600 {
+        s.notice = "Use up to 1,200 bytes for project rules, 800 for preferences and 600 for the preset."
+        return
+    }
+    try {
+        let settings = load_settings(s.settings_path)
+        settings.select_model(s.settings.provider, model)
+        settings.editorial = defaults.clone()
+        if !s.instructions_error.is_empty() {
+            s.notice = "Repair .red/editorial.json and reopen the project before saving."
+            return
+        }
+        if project != s.instructions {
+            write_file(instructions_path(s.root), std.json.encode<str>(project))?
+            s.instructions = project.clone()
+        }
+        save_settings(s.settings_path, settings)?
+        s.settings = move settings
+        s.panel = ControlPanel {}
+        s.notice = "Agent settings saved."
+    } catch { Refused { why } => s.notice = why.clone() }
+}
+
+priv fn usage_row(mut v: ui.View<Msg>, key: str, label: str, t: UsageTotals) {
+    let price = if t.missing_cost == t.attempts { "Cost unavailable" }
+        else { "USD ${decimal(t.reported_usd, 5)} reported for ${t.attempts - t.missing_cost}/${t.attempts}" }
+    let tokens = if t.missing_tokens == t.attempts && t.input == 0 && t.output == 0 { "Tokens unavailable" }
+        else { "${t.input} in · ${t.output} out · ${t.missing_tokens} incomplete" }
+    let unit = if t.attempts == 1 { "attempt" } else { "attempts" }
+    v.text(key, "${label} · ${t.attempts} ${unit} · ${decimal(t.elapsed_ms.to_f64() / 1000.0, 2)} s\n${t.failed} failed · ${t.cancelled} cancelled · ${t.retried} retried\n${tokens}\n${price}", words(mut v, 12.0, ui.FACE_REGULAR, c_soft()))
+}
+
+fn agent_panel(s: Model, mut v: ui.View<Msg>) {
+    let p = s.panel
+    v.scroll("agent-panel", ui.Box { w: .Fill, h: .Fill, gap: 10.0, style: v.style(ui.Style { pad: ui.Insets.all(14.0) }) }) { mut v =>
+        notice(s, mut v)
+        v.text("provider", "${s.settings.provider.label()} model", words(mut v, 13.0, ui.FACE_MEDIUM, c_ink()))
+        if s.missing_agents.contains(s.settings.provider) {
+            v.text("setup", s.settings.provider.setup(), words(mut v, 12.0, ui.FACE_REGULAR, c_grease()))
+        }
+        if s.settings.provider == .Ollama {
+            v.text("local", "Choose a local model under Talk.", words(mut v, 12.0, ui.FACE_REGULAR, c_soft()))
+        } else {
+            v.field("model", "Model ID or blank for default", p.model, ui.FieldSpec { w: .Fill, h: .Fixed(36.0), style: typing(p.model.is_empty(), mut v) }, |move text| .ModelId { text: move text })
+        }
+        v.text("preset", "Editing preset · all projects", words(mut v, 13.0, ui.FACE_MEDIUM, c_ink()))
+        for row in 0..2 {
+            v.row("presets${row}", ui.Box { gap: 4.0 }) { mut v =>
+                for i in row * 3..std.num.min<u64>(row * 3 + 3, 5) {
+                    press(mut v, "preset${i}", preset_label(i), if p.defaults.preset == i { .Plain } else { .Quiet }, .Preset { choice: i })
+                }
+            }
+        }
+        if p.defaults.preset != 0 {
+            v.field("direction", "Preset instructions", p.defaults.direction(), ui.FieldSpec { w: .Fill, h: .Fixed(36.0), style: typing(false, mut v) }, |move text| .Direction { text: move text })
+        }
+        v.text("reuse", "Preferences · all projects", words(mut v, 13.0, ui.FACE_MEDIUM, c_ink()))
+        v.field("preference", "Optional editing preferences", p.defaults.preference, ui.FieldSpec { w: .Fill, h: .Fixed(36.0), style: typing(p.defaults.preference.is_empty(), mut v) }, |move text| .Preference { text: move text })
+        v.text("rules", "This project · takes priority", words(mut v, 13.0, ui.FACE_MEDIUM, c_ink()))
+        v.field("project", "Project instructions", p.project, ui.FieldSpec { w: .Fill, h: .Fixed(36.0), style: typing(p.project.is_empty(), mut v) }, |move text| .Instructions { text: move text })
+        press(mut v, "save", "Save settings", .Main, .SaveControls)
+        usage_row(mut v, "session-usage", "This session", p.session)
+        usage_row(mut v, "project-usage", "This project", p.all)
+    }
+}
+
+test "Agent settings require Save and isolate project instructions from reusable defaults" {
+    provide { std.sys.MemFs } {
+        try {
+            open_project("/a", .Youtube)?
+            open_project("/b", .Youtube)?
+            let s = Model.open("/a", load("/a")?, Talk {}, "/templates")
+            s.use_settings("/h/.red/settings.json")
+            let cmds = ui.Cmds.new<Msg>()
+            update(mut s, .Controls, mut cmds)
+            update(mut s, .Instructions { text: "discard me" }, mut cmds)
+            update(mut s, .Controls, mut cmds)
+            assert project_instructions("/a")?.is_empty()
+            update(mut s, .Controls, mut cmds)
+            update(mut s, .Preset { choice: 2 }, mut cmds)
+            update(mut s, .Direction { text: "Keep pauses" }, mut cmds)
+            update(mut s, .Preference { text: "No music" }, mut cmds)
+            update(mut s, .Instructions { text: "Keep original narration" }, mut cmds)
+            update(mut s, .ModelId { text: "example" }, mut cmds)
+            update(mut s, .SaveControls, mut cmds)
+            assert !s.panel.open && s.settings.model == "example"
+            assert project_instructions("/a")? == "Keep original narration"
+            assert project_instructions("/b")?.is_empty()
+            assert load_settings(s.settings_path).editorial.direction() == "Keep pauses"
+            update(mut s, .PickProvider { choice: 1 }, mut cmds)
+            assert s.settings.model.is_empty()
+            update(mut s, .PickProvider { choice: 0 }, mut cmds)
+            assert s.settings.model == "example"
+            s.ask("Review", "")
+            if s.wants[0] is .Agent { text, .. } {
+                assert text.contains("Keep original narration") && text.contains("No music") && text.contains("Keep pauses")
+            } else { assert false }
+        } catch { Refused { why } => { assert why == "" } }
+    }
+}
+
+test "invalid model input leaves both files alone and cleared preferences stay cleared" {
+    provide { std.sys.MemFs } {
+        try {
+            open_project("/v", .Youtube)?
+            let s = Model.open("/v", load("/v")?, Talk {}, "/templates")
+            s.use_settings("/h/.red/settings.json")
+            s.controls()
+            s.panel.project = "Keep music"
+            s.panel.defaults.preference = "Remove music"
+            s.panel.model = "--unsafe"
+            s.save_controls()
+            assert s.panel.open && !there(s.settings_path) && !there(instructions_path("/v"))
+            s.panel.model = ""
+            s.save_controls()
+            assert s.settings.editorial.guidance(s.instructions).contains("Project instructions take priority")
+            s.controls()
+            s.panel.project = ""
+            s.panel.defaults.preference = ""
+            s.save_controls()
+            let loaded = load_settings(s.settings_path)
+            assert loaded.editorial.guidance(project_instructions("/v")?).is_empty()
+        } catch { Refused { why } => { assert why == "" } }
+    }
+}

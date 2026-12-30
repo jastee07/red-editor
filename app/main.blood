@@ -17,6 +17,9 @@ struct Crew {
     provider: Provider = .Claude
     resumed: bool = false
     chat: u64 = 1
+    generation: u64 = 0
+    tick_ns: u64 = 0
+    started_ns: u64 = 0
     /// The words and the conversation it has named so far.
     words: str = ""
     session: str = ""
@@ -125,6 +128,15 @@ fn open_video(root: str) -> Model needs { std.sys.Env, std.sys.Fs } fails { Refu
     let _ = try save_settings(path, settings)
     s.home = style_home()
     s.use_settings(path)
+    try { s.instructions = project_instructions(root)? } catch {
+        Refused { why } => { s.instructions_error = why.clone(); s.notice = why.clone() }
+    }
+    for i in 0..PROVIDERS {
+        let provider = provider_at(i)
+        for program in provider.programs() {
+            if std.sys.which(program, .AllowScripts) is .None { s.missing_agents.push(provider); break }
+        }
+    }
     s.reload_shelf()
     s
 }
@@ -186,6 +198,10 @@ fn run(move s: Model) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Pr
             }
         }
     }
+    if c.agent.busy() {
+        c.tick_ns = r.now_ns()
+        finish_usage(mut s, c, "cancelled", "")
+    }
     trace.stop(s, "window_closed")
     c.end()
 }
@@ -197,6 +213,7 @@ struct Found { changed: bool = false, pictures: Vec<(ui.ImageId, u64, Picture)> 
 /// Looks after everything beside the window, without waiting for any of it.
 fn tend(mut s: Model, mut c: Crew, mut trace: PlaybackTrace, now: u64) -> Found
     needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Refused } {
+    c.tick_ns = now
     let found = Found {}
     for w in std.mem.replace<Vec<Want>>(mut s.wants, []) {
         found.changed = true
@@ -383,17 +400,18 @@ fn grant(mut s: Model, mut c: Crew, move w: Want) needs { std.sys.Env, std.sys.F
             } catch { Refused { why } => s.notice = why.clone() }
         }
         .Browse => browse(mut s, mut c)?
-        .Agent { text, drawing, over } => {
-            let said = agent_message(s.project.edit, text, s.at, s.selected, drawing, over)
-            c.chat = s.talk.chat
-            c.asked = said.clone()
-            let session = s.talk.session_for(s.settings.provider)
-            start_agent(mut s, mut c, said, session)?
+        .Agent { text, chat, session, generation } => {
+            c.generation = generation
+            c.chat = chat
+            c.asked = text.clone()
+            start_agent(mut s, mut c, text, session)?
         }
         .StopAgent => {
+            if !c.agent.busy() { return }
+            finish_usage(mut s, c, "cancelled", "")
             c.agent.stop()
             s.busy = ""
-            reply(mut s, c.chat, "Stopped. What I had already changed is still there; Undo takes it back.", "")?
+            reply(mut s, c.chat, c.generation, "Stopped. What I had already changed is still there; Undo takes it back.", "")?
         }
         .Export => {
             let cmd = std.sys.command(c.me)
@@ -531,6 +549,7 @@ fn not_ready(s: Model) -> Option<str> needs { std.sys.Fs, std.sys.Env, std.sys.P
     for program in provider.programs() {
         if std.sys.which(program, .AllowScripts) is .None { return .Some("`${program}` is not installed. ${provider.setup()}") }
     }
+    if !valid_model(s.settings.model) { return .Some("Check the model ID in Agent settings.") }
     if provider != .Ollama { return .None }
     if s.settings.model.is_empty() { return .Some("Choose a local model below first.") }
     // Codex would download a model that is missing, which can be many gigabytes.
@@ -540,6 +559,7 @@ fn not_ready(s: Model) -> Option<str> needs { std.sys.Fs, std.sys.Env, std.sys.P
 
 fn start_agent(mut s: Model, mut c: Crew, said: str, session: str) needs { std.sys.Process, std.sys.Fs, std.sys.Env } fails { Refused } {
     let provider = s.settings.provider
+    c.started_ns = c.tick_ns
     c.heard.clear()
     c.grumble = ""
     c.words = ""
@@ -553,16 +573,17 @@ fn start_agent(mut s: Model, mut c: Crew, said: str, session: str) needs { std.s
     } catch {
         Refused { why } => {
             s.busy = ""
-            reply(mut s, c.chat, "I could not start. ${why}", "")?
+            finish_usage(mut s, c, "failed", "")
+            reply(mut s, c.chat, c.generation, "I could not start. ${why}", "")?
         }
     }
 }
 
 /// Puts the agent's words in the talk. An empty `session` keeps the one there is.
-fn reply(mut s: Model, chat: u64, text: str, session: str) needs { std.sys.Fs } fails { Refused } {
-    let owner = s.settings.provider.key()
+fn reply(mut s: Model, chat: u64, generation: u64, text: str, session: str) needs { std.sys.Fs } fails { Refused } {
+    let owner = s.settings.owner(s.instructions)
     s.talk = change_talk(s.root, { mut t =>
-        try t.receive(chat, owner, session, text)
+        try t.receive(chat, owner, session, text, generation)
     })?
 }
 
@@ -570,12 +591,19 @@ fn reply(mut s: Model, chat: u64, text: str, session: str) needs { std.sys.Fs } 
 fn start_afresh(mut s: Model, mut c: Crew) needs { std.sys.Process, std.sys.Fs, std.sys.Env } fails { Refused } {
     let again = c.asked.clone()
     let expected = c.chat
+    let generation = c.generation
     s.talk = change_talk(s.root, { mut t =>
-        if t.chat != expected { return .Err(Refused { why: "The session changed. Retry in the original session." }) }
+        if t.chat != expected || t.generation != generation { return .Err(Refused { why: "The session changed. Retry in the original session." }) }
         t.session = ""
         .Ok(())
     })?
     start_agent(mut s, mut c, again, "")?
+}
+
+fn finish_usage(mut s: Model, c: Crew, status: str, line: str) needs { std.sys.Fs } {
+    let elapsed = (c.tick_ns - c.started_ns) / 1_000_000
+    let run = run_usage(c.chat, c.provider, s.settings.model, status, elapsed, line)
+    try { record_usage(s.root, run)? } catch { Refused { why } => s.notice = "Usage was not saved. ${why}" }
 }
 
 fn hear_agent(mut s: Model, mut c: Crew) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Env } fails { Refused } {
@@ -594,25 +622,29 @@ fn hear_agent(mut s: Model, mut c: Crew) -> bool needs { std.sys.Fs, std.sys.Pro
             .Some(.Done { text, session, failed }) => {
                 // The end of the output says no more, so the program can go.
                 c.agent.stop()
-                if failed && c.resumed && lost_session(text) { start_afresh(mut s, mut c)?; return true }
+                let retry = failed && c.resumed && lost_session(text)
+                finish_usage(mut s, c, if retry { "retry" } else if failed { "failed" } else { "ok" }, line)
+                if retry { start_afresh(mut s, mut c)?; return true }
                 s.busy = ""
                 let said = if text.is_empty() { c.words.trim() } else { text.clone() }
                 let kept = if session.is_empty() { c.session.clone() } else { session.clone() }
                 let words = if failed { "Something went wrong: ${said}" } else if said.is_empty() { "Done." } else { said.clone() }
                 if failed && sign_in_trouble(c.provider, said) is .Some(how) { words = how }
-                reply(mut s, c.chat, words, if failed { "" } else { kept })?
+                reply(mut s, c.chat, c.generation, words, if failed { "" } else { kept })?
                 return true
             }
         }
     }
     if heard is .Finished { .. } {
         // It ended without an answer.
-        if c.resumed && lost_session(c.grumble) { start_afresh(mut s, mut c)?; return true }
+        let retry = c.resumed && lost_session(c.grumble)
+        finish_usage(mut s, c, if retry { "retry" } else { "failed" }, "")
+        if retry { start_afresh(mut s, mut c)?; return true }
         s.busy = ""
         let why = if sign_in_trouble(c.provider, c.grumble) is .Some(how) { how }
             else if c.grumble.is_empty() { "I stopped before I was done. Send your message again." }
             else { "I stopped before I was done: ${c.grumble}" }
-        reply(mut s, c.chat, why, "")?
+        reply(mut s, c.chat, c.generation, why, "")?
         changed = true
     }
     changed
