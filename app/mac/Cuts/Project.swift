@@ -182,6 +182,41 @@ struct Project: Decodable {
     }
 }
 
+/// Notices files in `footage/` that the project does not have yet. A file is ready once it has
+/// stopped growing, so a copy or a download is not read half way.
+struct FootageWatch {
+    var settle: TimeInterval = 3
+    private var waiting = [String: (size: Int, since: Date)]()
+    private var taken = [String: Int]()
+    private static let kinds: Set = [
+        "mp4", "mov", "m4v", "mkv", "webm", "mp3", "wav", "m4a", "aac", "flac", "png", "jpg", "jpeg", "heic",
+    ]
+    mutating func ready(_ root: URL, known: Set<String>, now: Date = Date()) -> [URL] {
+        let folder = root.appendingPathComponent("footage")
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+        var found = [URL]()
+        for name in names.sorted() {
+            let file = folder.appendingPathComponent(name)
+            guard !name.hasPrefix("."), Self.kinds.contains(file.pathExtension.lowercased()),
+                !known.contains("footage/\(name)"), !known.contains(file.path),
+                let size = (try? FileManager.default.attributesOfItem(atPath: file.path))?[.size] as? Int,
+                size > 0, taken[name] != size
+            else { continue }
+            if let last = waiting[name], last.size == size {
+                if now.timeIntervalSince(last.since) >= settle {
+                    // Offered once. A file that cannot be read is not tried again until it changes.
+                    taken[name] = size
+                    waiting[name] = nil
+                    found.append(file)
+                }
+            } else {
+                waiting[name] = (size, now)
+            }
+        }
+        return found
+    }
+}
+
 // Proxy jobs never change project paths. A finished file becomes visible only
 // after the script verifies source identity, frame count and duration.
 final class ProxyQueue {

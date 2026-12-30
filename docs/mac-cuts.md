@@ -19,6 +19,10 @@ With no video open the window offers a new one (16:9, 9:16 or 1:1), a folder, or
 
 Captions, Words and pause removal listen with `whisper-cli`. Exporting words needs an ffmpeg that has `drawtext` (ffmpeg-full).
 
+## Footage from other tools
+
+A video, sound or picture saved into the open project's `footage/` folder is added by itself once it has stopped growing. Edits made to the project by another tool, such as Codex or Claude through `red mcp`, show as soon as playback is paused.
+
 ## Chat
 
 Chat (Command-K) opens a panel on the right. It is hidden until asked for. It sends each message to the AI chosen in the full editor, through `red chat`, and shares its conversation with the full editor. The AI is told where the playhead is, which clip is selected, the names of the versions and what is marked in a version shown on the left, so pieces of several can be asked for by name. Edits appear as they are made. Switching versions or projects waits until it has finished or been stopped. Drawing on the picture, dictation, Ask and Suggest modes and choosing the AI are only in the full editor.

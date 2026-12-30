@@ -97,6 +97,8 @@ final class Editor: Surface {
   var chatting: Bool { chatRun != nil }
   var saving: Bool { busy }
   private var seen: Date?
+  private var footage = FootageWatch()
+  private var adding = false
 
   override init(frame rect: NSRect) {
     super.init(frame: rect)
@@ -409,6 +411,8 @@ final class Editor: Surface {
       queue = ProxyQueue()
       library = Library(dir)
       root = dir
+      seen = nil
+      footage = FootageWatch()
       sourceMode = ""
       source.load(nil, length: 0, at: 0)
       timelineMode = ""
@@ -620,7 +624,8 @@ final class Editor: Surface {
     if let pos { jump(true, Int(pos * Double(m.frames))) } else { focus(true) }
   }
   private func check() {
-    if chatting { follow() }
+    follow()
+    takeInFootage()
     if delayedSwap && !source.playing && !program.playing && NSEvent.pressedMouseButtons == 0 {
       delayedSwap = false
       let wasSource = activeSource
@@ -1114,16 +1119,45 @@ final class Editor: Surface {
   }
   // Shows the AI's edits as it makes them.
   private func follow() {
-    guard !busy, NSEvent.pressedMouseButtons == 0, handles.drawing == nil, let root else { return }
+    guard !busy, welcome.isHidden, NSEvent.pressedMouseButtons == 0, handles.drawing == nil, let root
+    else { return }
+    // A change from outside waits for playback to stop. The chat's own edits are shown as they land.
+    if !chatting && (source.playing || program.playing) { return }
     let file = root.appendingPathComponent(".red/project.json")
     let changed = (try? FileManager.default.attributesOfItem(atPath: file.path))?[.modificationDate] as? Date
-    if chatting && changed == seen { return }
+    if changed == seen { return }
     guard let fresh = try? Project.read(root) else { return }
     seen = changed
     if fresh.revision != project?.revision || fresh.current.version != project?.current.version {
       let kept = timeline.selected
       apply(fresh)
       timeline.selected = kept
+    }
+  }
+  // Another program can save files into the project's footage folder. They are added by themselves.
+  private func takeInFootage() {
+    guard !busy, !adding, welcome.isHidden, let root, let edit = project?.edit else { return }
+    let files = footage.ready(root, known: Set(edit.media.map(\.path)))
+    if files.isEmpty { return }
+    adding = true
+    DispatchQueue.global(qos: .utility).async {
+      var refused = [String]()
+      for file in files {
+        do { try run(engine, ["ingest", root.path, file.path]) } catch { refused.append(file.lastPathComponent) }
+      }
+      DispatchQueue.main.async { [weak self] in
+        guard let self else { return }
+        self.adding = false
+        guard self.root == root, !self.busy else { return }
+        if !refused.isEmpty {
+          self.report(problem("Could not add \(refused.joined(separator: ", ")) from the footage folder."))
+        } else {
+          self.say(
+            files.count == 1
+              ? "Added \(files[0].lastPathComponent) from the footage folder."
+              : "Added \(files.count) files from the footage folder.")
+        }
+      }
     }
   }
   func stop() {
