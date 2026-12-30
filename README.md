@@ -155,6 +155,12 @@ Ask for three openings. The agent can dry-run each action list with `plan_edit` 
 - `red proposals FOLDER 2 preview.mp4` renders the entire alternative to a new file.
 - `red proposals FOLDER 2 apply` applies it as one undoable change. Editing or switching versions invalidates proposals from the old revision, even after undo.
 
+#### Compare openings offline
+
+Run `python3 tools/compare_proposals.py ./red FOLDER review.html 1 2 3` with FFmpeg installed. Open the resulting file in a browser. Pick an option during playback to keep the same timeline position, or use **Play from start** to hear the transition again. The page is read-only. Return to Red to apply the saved ID.
+
+Choose proposals from the same selection and revision. The page includes the original and each alternative from the earliest selected frame through the last, plus two seconds on either side where available. Set `--handles 4` for four seconds. For disjoint selections, the intervening material is included. The page embeds video and audio, so check the contents before sharing it. The script temporarily renders each full cut in turn and needs space for one full MP4 plus the excerpts.
+
 ## Motion graphics
 
 Tell the agent what you want to see: "Count up to 12,000 when I say it", "Draw an arrow from the oven to the bread". It designs the graphic, times it to your words and puts it on the timeline.

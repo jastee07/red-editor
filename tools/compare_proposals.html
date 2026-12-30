@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Red · Compare edits</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#141416;color:#f5f3ef;font:16px system-ui,sans-serif}
+main{width:min(94%,960px);margin:3vh auto}header,footer,nav{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+b{font-size:23px;letter-spacing:-1px}b:before{content:"";display:inline-block;background:#ff6651;width:15px;height:15px;margin-right:7px;border-radius:4px}
+small,footer{color:#b6b4b7;font-size:13px}header small{margin-left:auto}h1{font-size:clamp(21px,3vw,30px);margin:20px 0 12px;letter-spacing:-.6px}
+#stage{background:black;aspect-ratio:16/9;position:relative;border-radius:12px;overflow:hidden}
+video{width:100%;height:100%;position:absolute;inset:0}video[hidden]{display:none}
+nav{margin:15px 0;gap:8px}button{cursor:pointer;font:inherit;color:inherit;background:#26262a;border:1px solid #424246;border-radius:9px;text-align:left;padding:12px}
+nav button{flex:1 1 150px;overflow-wrap:anywhere}button:hover{background:#333338}button:focus-visible{outline:3px solid white}
+button[aria-pressed=true]{border-color:#ff7968;background:#412a28}button small{display:block;margin-bottom:5px}
+footer button{font-size:14px}footer span{margin-left:auto}input{accent-color:#ff7968}
+@media(max-width:650px){nav button{flex-basis:45%;font-size:14px}footer span{margin:0}}
+</style>
+<main>
+<header><b>Red</b><span>Compare edits</span><small id="scope"></small></header>
+<h1 id="title"></h1>
+<div id="stage"></div>
+<nav aria-label="Choose a cut"></nav>
+<footer><button id="replay">Play from start</button><label><input id="loop" type="checkbox" checked> Loop</label><span>Switch cuts at the same playhead position</span></footer>
+</main>
+<script>
+const data=/*DATA*/;
+const $=id=>document.getElementById(id);
+const videos=[],buttons=[];
+let active=0;
+$('scope').textContent='Revision '+data.revision+'  ·  '+data.start.toFixed(2)+'–'+data.end.toFixed(2)+' s';
+function choose(i,restart=false){
+  const old=videos[active],next=videos[i],time=restart?0:old.currentTime;
+  const play=restart||!old.paused;
+  old.pause();old.hidden=true;
+  next.hidden=false;next.volume=old.volume;next.muted=old.muted;next.playbackRate=old.playbackRate;
+  active=i;
+  buttons.forEach((b,j)=>b.setAttribute('aria-pressed',String(i===j)));
+  $('title').textContent=data.items[i].name;
+  function seek(){
+    if(active!==i)return;
+    next.currentTime=Math.min(time,Math.max(0,next.duration-1/30));
+    if(play)next.play().catch(()=>{});
+  }
+  if(next.readyState)seek();else next.addEventListener('loadedmetadata',seek,{once:true});
+}
+data.items.forEach((item,i)=>{
+  const video=document.createElement('video');
+  video.src='data:video/mp4;base64,'+item.src;
+  video.controls=true;video.playsInline=true;video.loop=true;video.hidden=true;video.preload='auto';
+  video.setAttribute('aria-label',item.name);videos.push(video);$('stage').append(video);
+  const button=document.createElement('button'),label=document.createElement('small');
+  label.textContent=(i?'Option '+item.id:'Reference')+'  ·  '+item.duration.toFixed(2)+' s total';
+  button.append(label,document.createTextNode(item.name));button.onclick=()=>choose(i);
+  buttons.push(button);document.querySelector('nav').append(button);
+});
+$('replay').onclick=()=>choose(active,true);
+$('loop').onchange=()=>videos.forEach(v=>v.loop=$('loop').checked);
+choose(0);
+</script></html>
