@@ -142,6 +142,11 @@ pub enum Msg {
     Separate
     AddTitle
     NewTrack { kind: TrackKind }
+    Step { at: u64 }
+    ToggleSteps
+    CheckVideo
+    CloseCheck
+    Goto { at: i64, clip: u64 }
     /// Cmd-click on the timeline: picks a clip as well as the ones already picked.
     Pick { x: f64, y: f64, width: f64 }
 }
@@ -251,6 +256,11 @@ pub struct Model {
     lesson: Lesson
     point: Pointer = Pointer {}
     shortcuts: Option<ShortcutsPage> = .None
+    /// The step being worked on.
+    step: u64 = 0
+    steps_hidden: bool = false
+    /// What the last check of the video found, while its panel is open.
+    check: Option<EditReport> = .None
     /// The recording in the source viewer, and the picture of it.
     source: Option<SourceView> = .None
     /// Goes up whenever the source player needs to start afresh.
@@ -328,6 +338,7 @@ pub fn Model.take(mut s: Model, move p: Project) needs { std.sys.Fs } {
     let others = [id for id in s.also if s.shown.find_clip(id) is .Some(_)]
     s.choose(if s.shown.find_clip(kept) is .None { 0 } else { kept })
     s.also = move others
+    if s.check is .Some(_) { s.check = .Some(validate_project(s.root, s.project, 0)) }
     s.at = std.num.clamp<i64>(s.at, 0, std.num.max<i64>(s.shown.length() - 1, 0))
 }
 
@@ -760,6 +771,16 @@ pub fn update(mut s: Model, move m: Msg, mut c: ui.Cmds<Msg>) needs { std.sys.Fs
         }
         .Paste => s.paste()
         .Duplicate => s.duplicate()
+        .Step { at } => s.step = at
+        .ToggleSteps => s.steps_hidden = !s.steps_hidden
+        .CheckVideo => { s.booth.open = false; s.check = .Some(validate_project(s.root, s.project, 0)) }
+        .CloseCheck => s.check = .None
+        .Goto { at, clip } => {
+            s.playing = false
+            s.starting = false
+            s.at = std.num.clamp<i64>(at, 0, std.num.max<i64>(s.shown.length() - 1, 0))
+            if s.shown.find_clip(clip) is .Some(_) { s.choose(clip) }
+        }
         .Fade { end } => s.fade(end)
         .Blend => s.blend()
         .Speed { percent } => s.retime_selected(percent)

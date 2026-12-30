@@ -20,18 +20,19 @@ pub fn draw(s: Model, mut v: ui.View<Msg>) {
         side(s, h, mut v)
         v.col("work", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             top(s, mut v)
+            if !s.steps_hidden { step_bar(s, mut v) }
             let many = s.versions.len() > 1
             if many { version_row(s, mut v) }
             let reading = s.booth.open && !s.shown.cues.is_empty()
-            let high = h - 46.0 - 44.0 - EDIT_BAR - bench_height(s) - (if many { 34.0 } else { 0.0 }) - (if reading { PROMPT.to_f32() } else { 0.0 })
+            let high = h - 46.0 - 44.0 - EDIT_BAR - (if s.steps_hidden { 0.0 } else { STEPS_HIGH }) - bench_height(s) - (if many { 34.0 } else { 0.0 }) - (if reading { PROMPT.to_f32() } else { 0.0 })
             let picked = s.shown.find_clip(s.selected)
-            let room = w - SIDE.to_f32() - (if s.booth.open || picked is .Some(_) { PANEL.to_f32() } else { 0.0 })
+            let room = w - SIDE.to_f32() - (if s.booth.open || s.check is .Some(_) || picked is .Some(_) { PANEL.to_f32() } else { 0.0 })
             // With a recording open, it and the video share the room.
             let source = if s.source is .Some(_) && !s.booth.open { std.f32.floor(room / 2.0) } else { 0.0 }
             v.row("middle", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                 if source > 0.0 { source_panel(s, source, high, mut v) }
                 stage(s, room - source, high, mut v)
-                if s.booth.open { voice_panel(s, mut v) } else if picked is .Some((ti, ci)) {
+                if s.booth.open { voice_panel(s, mut v) } else if s.check is .Some(report) { check_panel(s, report, mut v) } else if picked is .Some((ti, ci)) {
                     clip_panel(s, s.shown.tracks[ti].clips[ci], s.shown.tracks[ti].kind, mut v)
                 }
             }
@@ -562,6 +563,8 @@ priv fn top(s: Model, mut v: ui.View<Msg>) {
         }
         v.space()
         press(mut v, "keys", "Shortcuts", .Quiet, .Shortcuts)
+        if s.steps_hidden { press(mut v, "steps", "Steps", .Quiet, .ToggleSteps) }
+        if s.shown.length() > 0 { press(mut v, "check", "Check video", .Quiet, .CheckVideo) }
         if s.shown.length() > 0 { press(mut v, "copy", "New version", .Quiet, .NewVersion) }
         if s.project.can_undo() { press(mut v, "undo", "Undo", .Quiet, .Undo) } else { faded(mut v, "undo-off", "Undo") }
         if s.project.can_redo() { press(mut v, "redo", "Redo", .Quiet, .Redo) } else { faded(mut v, "redo-off", "Redo") }

@@ -98,6 +98,21 @@ Build the Mac bundle with `app/mac/bundle_macos.sh ./red Red.app`. Use `Red.app/
 
 Drag a thumbnail or filename from **Footage** to a timeline track. The outline shows where the clip will land. Video and photos go on **Main** or **B-roll**, and audio goes on an audio track. Drop on occupied **Main** footage to insert and shift later edits, leaving music in place. Other tracks require free space. Release outside the tracks to cancel. Undo reverses a drop in one step.
 
+### A repeatable order to work in
+
+The step bar above the video names six steps, says whether each is required and when it is done, and offers the tool or request that fits it. It locks and hides nothing, and **Hide steps** puts it away.
+
+| Step | Done when |
+| --- | --- |
+| 1. Gather | every clip you need is imported |
+| 2. Build | the story is in order, start to finish |
+| 3. Tighten | nothing drags and mistakes are gone |
+| 4. Show (optional) | a viewer can always follow along |
+| 5. Sound (voice required, music optional) | the voice is clear over everything |
+| 6. Finish | you watched it once all the way through |
+
+**Check video** in the top bar lists black gaps, missing files, cut-off words and text that runs off the edge, each with a button that takes you there.
+
 ### Pick the part you want first
 
 Press **View** beside a file in **Footage** to open it next to your video. Play it with Space, mark where the part starts with **I** and ends with **O**, then:
