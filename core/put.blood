@@ -169,6 +169,18 @@ pub fn Edit.retime(mut e: Edit, id: u64, percent: i64) fails { Refused } {
     if longer < 0 { cut(mut e, c.end() + longer, c.end()) }
 }
 
+test "retime as an edit does the same" {
+    let e = Edit.start(.Youtube)
+    e.media.push(Media { id: 10, name: "a", path: "footage/a.mp4", kind: .Video, frames: 900, w: 16, h: 9, sound: true })
+    e.next_id = 11
+    assert (try e.apply(.Place { media: 10, from: .Some(0.0), to: .Some(4.0) })) is .Ok(_)
+    assert (try e.apply(.Place { media: 10, from: .Some(4.0), to: .Some(8.0) })) is .Ok(_)
+    let m = e.tracks.find_index({ t => t.kind == .Video }) ?? 0
+    let first = e.tracks[m].clips[0].id
+    assert (try e.apply(.Retime { clip: first, percent: 50 })) is .Ok(_)
+    assert e.tracks[m].clips[0].len == 240 && e.tracks[m].clips[1].start == 240
+}
+
 test "a faster or slower main clip keeps the next one joined to it" {
     let e = Edit.start(.Youtube)
     e.media.push(Media { id: 10, name: "a", path: "footage/a.mp4", kind: .Video, frames: 900, w: 16, h: 9, sound: true })

@@ -317,7 +317,7 @@ import AppKit
     precondition(line.selected == hook.id && hook.len == 90, "The hook is not selected: \(line.selected)")
     precondition(TitleLayer.shown(line.edit!, at: 0).contains { $0.id == hook.id }, "The hook is not drawn")
     let panel = editor.inspector!
-    precondition(panel.change == nil, "An untouched panel would change \(panel.change!)")
+    precondition(panel.changes.isEmpty, "An untouched panel would change \(panel.changes)")
     panel.text.stringValue = "Watch this first"
     panel.fadeIn.doubleValue = 0.5
     panel.position.selectItem(at: 2)
@@ -325,6 +325,28 @@ import AppKit
     try wait("the words") {
       words().contains { $0.text == "Watch this first" && $0.fade_in == 15 && $0.y == 80 } && !editor.saving
     }
+
+    // Speed and framing on a picture clip. The next Main clip stays joined to it.
+    func main() -> [Clip] { (try? Project.read(root).edit.main?.clips) ?? [] }
+    let fast = main()[0]
+    line.selected = fast.id
+    editor.adjust()
+    let shape = editor.inspector!
+    precondition(shape.changes.isEmpty, "An untouched panel would change \(shape.changes)")
+    shape.speed.selectItem(at: Inspector.speeds.firstIndex(of: 200)!)
+    shape.framing.selectItem(at: 1)
+    shape.done()
+    try wait("the speed") { main().first?.speed == 200 && !editor.saving }
+    precondition(main()[0].fit == "contain" && main()[0].len == fast.len / 2, "Clip is \(main()[0].len)")
+    precondition(main().count < 2 || main()[1].start == main()[0].end, "Speed left a gap")
+
+    // The AI is chosen here, and each one keeps its own model.
+    try Assistant.use(model: "opus")
+    try Assistant.choose("Codex")
+    precondition(Assistant.current.1 == "Codex" && Assistant.model.isEmpty)
+    try Assistant.choose("Claude")
+    precondition(Assistant.model == "opus", "Claude's model was lost: \(Assistant.model)")
+    try Assistant.use(model: "")
 
     // The check names what is wrong and takes the playhead there.
     editor.checkVideo()

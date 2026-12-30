@@ -4,7 +4,7 @@ The Swift cutting workspace uses AVFoundation for playback and calls the bundled
 
 ## Versions
 
-The menu beside the project name shows which version is open and switches between them. New version (Command-D) copies the open one and opens the copy. Each version has its own undo history, and they all share the footage. These are the same versions as in the full editor. The Versions tab in the sidebar plays another version in the left viewer, starting at the timeline's moment. Mark a stretch with I and O, then E appends it to the open version or W inserts it at the playhead, with the layers and titles over it. Music is not copied. Your editor can read any version and copy stretches the same way. Renaming and deleting are not supported yet. Switching is refused if it would change a range protected in the full editor.
+The menu beside the project name shows which version is open and switches between them. New version (Command-D) copies the open one and opens the copy. Each version has its own undo history, and they all share the footage. These are the same versions as in the full editor. The Versions tab in the sidebar plays another version in the left viewer, starting at the timeline's moment. Mark a stretch with I and O, then E appends it to the open version or W inserts it at the playhead, with the layers and titles over it. Music is not copied. Your editor can read any version and copy stretches the same way. Renaming and deleting are not supported yet. Switching is refused if it would change a protected range.
 
 ## Start screen, next step and shortcuts
 
@@ -12,8 +12,8 @@ With no video open the window offers a new one (16:9, 9:16 or 1:1), a folder, or
 
 ## Titles, captions, sound and fixes
 
-- **Text ▾** adds a title, hook, name label or caption at the playhead, or captions everything that is said. The viewer draws the words as it plays. Motion graphics still show only in the Full editor and the export.
-- **Adjust** (or double-click a clip) changes the words, style, position, size, volume and fades.
+- **Text ▾** adds a title, hook, name label or caption at the playhead, or captions everything that is said. The viewer draws the words as it plays. Motion graphics show only in the export.
+- **Adjust** (or double-click a clip) changes the words, style, position and size, or a clip's framing, speed, dissolve, volume and fades, and separates its sound.
 - **Fix ▾** removes pauses or ums, improves sound or colour on the selected clip (or all), and checks the video for gaps, missing files and badly placed words.
 - The **Words** tab lists what is said. Click a line to go there; right-click to cut it.
 
@@ -25,7 +25,7 @@ A video, sound or picture saved into the open project's `footage/` folder is add
 
 ## Chat
 
-Chat (Command-K) opens a panel on the right. It is hidden until asked for. It sends each message to the AI chosen in the full editor, through `red chat`, and shares its conversation with the full editor. The AI is told where the playhead is, which clip is selected, the names of the versions and what is marked in a version shown on the left, so pieces of several can be asked for by name. Edits appear as they are made. Switching versions or projects waits until it has finished or been stopped. Drawing on the picture, dictation, Ask and Suggest modes and choosing the AI are only in the full editor.
+Chat (Command-K) opens a panel on the right. It is hidden until asked for. Pick the AI (Claude Code, Codex, Gemini or a local model) and its model from the menu at the top of the panel. It sends each message through `red chat`. The AI is told where the playhead is, which clip is selected, the names of the versions and what is marked in a version shown on the left, so pieces of several can be asked for by name. Edits appear as they are made. Switching versions or projects waits until it has finished or been stopped. Drawing on the picture, dictation and Ask and Suggest modes are not in Cuts.
 
 ## Local test build
 

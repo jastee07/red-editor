@@ -68,7 +68,7 @@ final class Library {
                     continue
                 }
                 if c.brightness != 100 || c.contrast != 100 || c.saturation != 100
-                    || c.fade_in != 0 || c.fade_out != 0 || c.fit == "blur"
+                    || c.fade_in != 0 || c.fade_out != 0 || c.fit == "blur" || (c.dissolve ?? 0) != 0
                 {
                     simplified = true
                 }

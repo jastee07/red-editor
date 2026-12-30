@@ -82,6 +82,7 @@ struct Clip: Decodable {
     let id: Int, media: Int?, start: Int, len: Int, src_in: Int, speed: Int, volume: Int
     let brightness: Int, contrast: Int, saturation: Int, scale: Int, fade_in: Int, fade_out: Int
     let speed_keys: [Key]?
+    let dissolve: Int?
     let fit: String?, focus_x: Int?, focus_y: Int?
     let x: Int?, y: Int?
     let mask: Mask?

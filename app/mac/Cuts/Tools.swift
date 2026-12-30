@@ -146,10 +146,18 @@ extension Editor {
     popover?.close()
     let words = clip.graphic == nil && !(clip.text ?? "").isEmpty
     let heard = !track.muted && edit.media(clip.media)?.sound == true
-    let panel = Inspector(clip, words: words, heard: heard)
-    panel.apply = { [weak self] action in
-      self?.popover?.close()
-      self?.commit(action, keep: clip.id)
+    let media = edit.media(clip.media)
+    let moves = media.map { $0.kind != "image" } ?? false
+    let panel = Inspector(
+      clip, words: words, heard: heard,
+      pictured: track.kind == "video" && media != nil,
+      timed: moves && clip.speed_keys?.isEmpty != false,
+      follows: track.kind == "video" && track.clips.contains { $0.start + $0.len == clip.start },
+      separable: heard && track.kind == "video" && clip.volume > 0)
+    panel.apply = { [weak self] actions in
+      guard let self, let project = self.project else { return }
+      self.popover?.close()
+      self.work("Saving edit…", keep: clip.id) { root in try project.change(root, actions: actions) }
     }
     inspector = panel
     let popover = NSPopover()

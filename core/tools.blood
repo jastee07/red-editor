@@ -156,6 +156,7 @@ pub fn tool_list() -> Vec<(str, str, str)> {
         {"type":"object","additionalProperties":false,"required":["do","name","kind"],"description":"Video tracks go above the other video tracks","properties":{"do":{"const":"add_track"},"name":{"type":"string"},"kind":{"enum":["video","text","audio"]},"music":{"type":"boolean","description":"Dips under speech and ends with the video"}}},
         {"type":"object","additionalProperties":false,"required":["do","track"],"properties":{"do":{"const":"set_track"},"track":{"type":"integer"},"name":{"type":"string"},"hidden":{"type":"boolean"},"muted":{"type":"boolean"},"music":{"type":"boolean"}}},
         {"type":"object","additionalProperties":false,"required":["do","clip"],"description":"Put a clip's sound on a sound track of its own, to cut it apart from the picture","properties":{"do":{"const":"detach_sound"},CLIP}},
+        {"type":"object","additionalProperties":false,"required":["do","clip","percent"],"description":"Change a clip's speed. On the main track the clips after it move with its new end","properties":{"do":{"const":"retime"},CLIP,"percent":{"type":"integer","minimum":25,"maximum":400}}},
         {"type":"object","additionalProperties":false,"required":["do","track","by"],"description":"Move a picture or text layer up (positive) or down among the layers. A video layer above a text layer covers its words, so a masked cut-out there puts a title behind a person","properties":{"do":{"const":"move_track"},"track":{"type":"integer"},"by":{"type":"integer"}}},
         {"type":"object","additionalProperties":false,"required":["do","clip"],"description":"Mask a picture clip, or remove its mask by leaving mask out. Points are percent of the clip's picture from its top left. rectangle and ellipse take two opposite corners, drawn takes 3 to 64 points. effect show keeps only the inside, blur blurs the inside; invert swaps inside and outside. Several keys, by frame of the clip at 30 per second, move the outline, for wipes or to follow something","properties":{"do":{"const":"mask"},CLIP,"mask":{"type":"object","additionalProperties":false,"required":["shape","keys"],"properties":{"shape":{"enum":["rectangle","ellipse","drawn"]},"effect":{"enum":["show","blur"]},"feather":{"type":"integer","minimum":0,"maximum":100},"invert":{"type":"boolean"},"keys":{"type":"array","minItems":1,"items":{"type":"object","additionalProperties":false,"required":["points"],"properties":{"frame":{"type":"integer"},"points":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["x","y"],"properties":{"x":{"type":"number"},"y":{"type":"number"}}}}}}}}}}},
         {"type":"object","additionalProperties":false,"required":["do","media"],"description":"Hear another recorded take of the same place instead","properties":{"do":{"const":"use_take"},"media":{"type":"integer"}}},
@@ -1028,6 +1029,7 @@ priv fn action_kind(a: Action) -> str {
         .Cut { .. } => "cut"
         .Set { .. } => "set"
         .DetachSound { .. } => "detach_sound"
+        .Retime { .. } => "retime"
         .Logo { .. } => "logo"
         .UseTake { .. } => "use_take"
         .Lines { .. } => "lines"
@@ -1055,6 +1057,7 @@ priv fn action_about(a: Action) -> str {
         .Cut { from, to } => "Cut ${decimal(from, 2)}-${decimal(to, 2)}"
         .Set { clip, .. } => "Change clip ${clip}"
         .DetachSound { clip } => "Separate sound from clip ${clip}"
+        .Retime { clip, percent } => "Play clip ${clip} at ${percent}% speed"
         .Logo { .. } => "Change the video logo"
         .UseTake { media } => "Use voice recording ${media}"
         .Lines { .. } => "Update voiceover script"

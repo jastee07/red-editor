@@ -116,7 +116,6 @@ final class Editor: Surface {
     rightTime.alignment = .right
     top = [
       Button("Videos") { [weak self] in self?.showWelcome() },
-      Button("Full editor") { [weak self] in self?.classic() },
       Button("Export…") { [weak self] in self?.export() },
     ]
     top.last?.bezelColor = accent
@@ -171,6 +170,7 @@ final class Editor: Surface {
     chat.send = { [weak self] text in self?.ask(text) }
     chat.stop = { [weak self] in self?.chatRun?.stop() }
     chat.fresh = { [weak self] in self?.newChat() }
+    chat.failed = { [weak self] error in self?.report(error) }
     // A click anywhere else gives the keys back to the editor.
     clicks = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] e in
       guard let self, let window = self.window, e.window == window, window.firstResponder is NSTextView
@@ -284,7 +284,7 @@ final class Editor: Surface {
     place(title, 15, 13, titleWidth, 24)
     place(versionMenu, 25 + titleWidth, 9, 200, 28)
     var offset: CGFloat = bounds.width - 12
-    for (button, width) in zip(top.reversed(), [95, 100, 80] as [CGFloat]) {
+    for (button, width) in zip(top.reversed(), [95, 80] as [CGFloat]) {
       offset -= width
       place(button, offset, 7, width - 4, 32)
     }
@@ -524,7 +524,7 @@ final class Editor: Surface {
     guard let edit = project?.edit, let library else { return }
     do {
       let (item, simple) = try library.timeline(edit)
-      warning.stringValue = simple ? "Some effects only show in the Full editor and the export." : ""
+      warning.stringValue = simple ? "Some effects only show in the exported video." : ""
       timelineMode = library.videoLabel(item)
       program.load(item, length: edit.length, at: program.cursorFrame)
     } catch {
@@ -711,9 +711,7 @@ final class Editor: Surface {
     }
     for button in top + tools + a + b + [addButton] { button.isEnabled = !busy && project != nil }
     top[0].isEnabled = !busy && !chatting
-    // Leaving the project or the version would move the AI's edits somewhere else.
-    if chatting { top[1].isEnabled = false }
-    top[2].isEnabled = !busy && (project?.edit.length ?? 0) > 0
+    top[1].isEnabled = !busy && (project?.edit.length ?? 0) > 0
     chatButton.isEnabled = project != nil
     versionMenu.isEnabled = !busy && !chatting && project != nil
     hints()
@@ -731,7 +729,7 @@ final class Editor: Surface {
     let named: [(Button, Command)] = [
       (a[0], .Play), (a[1], .MarkIn), (a[2], .MarkOut), (a[3], .ClearMarks), (a[4], .AppendClip),
       (a[5], .InsertClip), (b[0], .Play), (tools[0], .Undo), (tools[1], .Redo), (tools[2], .Split),
-      (deleteTool, .Delete), (zoomOut, .ZoomOut), (zoomIn, .ZoomIn), (top[2], .Export), (addButton, .Import),
+      (deleteTool, .Delete), (zoomOut, .ZoomOut), (zoomIn, .ZoomIn), (top[1], .Export), (addButton, .Import),
       (chatButton, .CutsChat),
     ]
     for (button, command) in named {
@@ -1050,16 +1048,6 @@ final class Editor: Surface {
         self.sync()
       }
     }
-  }
-  private func classic() {
-    guard !busy && !chatting else { return }
-    let p = Process()
-    p.executableURL = engine
-    p.arguments = root.map { [$0.path] } ?? []
-    do {
-      try p.run()
-      NSApp.terminate(nil)
-    } catch { report(error) }
   }
   // The chat panel: hidden until asked for, so it does not crowd the editor.
   func toggleChat() {

@@ -52,8 +52,8 @@ fn chat_not_ready(settings: Settings) -> Option<str> needs { std.sys.Fs, std.sys
     for program in provider.programs() {
         if std.sys.which(program, .AllowScripts) is .None { return .Some("`${program}` is not installed. ${provider.setup()}") }
     }
-    if !valid_model(settings.model) { return .Some("Check the model ID in Agent settings, in the full editor.") }
-    if provider == .Ollama && settings.model.is_empty() { return .Some("Choose a local model in the full editor first.") }
+    if !valid_model(settings.model) { return .Some("Check the model name in your AI settings.") }
+    if provider == .Ollama && settings.model.is_empty() { return .Some("Choose a local model first.") }
     .None
 }
 
