@@ -28,3 +28,41 @@ test "selection limits and protections apply before an alternative is saved" {
         } catch { red.Refused { why } => { assert why == "" } }
     }
 }
+
+test "proposal count is enforced across fresh servers for a single Talk message" {
+    provide { std.sys.MemFs } {
+        try {
+            red.open_project("/v", .Youtube)?
+            let p = red.change("/v", .You, "Opening", { mut e =>
+                try e.apply(.Text { text: "Original", start: 0.0, duration: 2.0 })
+            })?
+            let clip = p.edit.tracks[2].clips[0].id
+            let .Some(point) = p.edit.point_at(clip) else { assert false; return }
+            let scope = red.suggestion_scope(p, point, 7, 1)?
+            assert scope.windows == [red.EditWindow { track: 3, from: 0, to: 60 }]
+            let a = red.EditArgs { summary: "A", actions: [.Set { clip, text: .Some("One") }] }
+            let b = red.EditArgs { summary: "B", actions: [.Set { clip, text: .Some("Two") }] }
+            let _ = red.offer("/v", scope, a, true)?
+            assert (try red.offer("/v", scope, b, true)) is .Err(_)
+            let _ = red.offer("/v", red.suggestion_scope(p, point, 8, 1)?, b, true)?
+            assert red.proposals("/v")?.len() == 2 && red.load("/v")? == p
+            assert (try red.suggestion_scope(p, point, 9, 4)) is .Err(_)
+        } catch { red.Refused { why } => { assert why == "" } }
+    }
+}
+
+test "restricted runs launch the selected MCP server" {
+    let scope = red.ProposalScope { version: 1, revision: 3, windows: [red.EditWindow { track: 3, from: 0, to: 30 }], batch: 7, limit: 2 }
+    let suggest = red.AgentAccess { mode: .Suggest, scope: .Some(scope.clone()) }
+    let ask = red.AgentAccess { mode: .Ask }
+    for provider in [red.Provider.Claude, .Codex, .Ollama] {
+        let settings = red.Settings { provider, model: "fixture" }
+        for access in [ask.clone(), suggest.clone()] {
+            let cmd = red.agent_command(settings, "/v", "/red", "", access)
+            let expected = std.json.encode<Vec<str>>(access.args("/v"))
+            assert cmd.args.find_index({ a => a.contains(expected) }) is .Some(_)
+            assert cmd.args.find_index({ a => a.contains("[\"mcp\",") }) is .None
+        }
+    }
+    assert red.ask_allows("look") && !red.ask_allows("edit") && !red.ask_allows("propose_edit")
+}

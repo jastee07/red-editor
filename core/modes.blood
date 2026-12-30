@@ -1,0 +1,51 @@
+namespace red
+
+@derive(Copy, Eq, Show)
+pub enum AgentMode { Ask, Suggest, Edit }
+
+@derive(Eq, Show)
+pub struct AgentAccess {
+    pub mode: AgentMode = .Edit
+    pub scope: Option<ProposalScope> = .None
+}
+
+pub fn AgentAccess.args(a: AgentAccess, root: str) -> Vec<str> {
+    if a.mode == .Edit { return ["mcp", root.clone()] }
+    if a.mode == .Suggest && a.scope is .Some(s) {
+        return ["propose", root.clone(), std.json.encode<ProposalScope>(s)]
+    }
+    ["ask", root.clone()]
+}
+
+pub fn AgentAccess.instructions(a: AgentAccess) -> str {
+    if a.mode == .Edit { return guide() }
+    if a.mode == .Suggest && a.scope is .Some(s) {
+        return "Suggest mode. Inspect the cut with look. Use plan_edit to check changes and propose_edit to save up to ${s.limit} distinct alternatives with unique summaries. Only whole clips inside the selected track windows may change. Report the saved IDs. Never claim a proposal was applied."
+    }
+    "Ask mode. Answer questions about the current project using the available read tools. Do not edit the project or claim to have changed it."
+}
+
+/// Freeze track IDs and frame boundaries before starting a provider process.
+/// The provider can neither choose the scope nor change the proposal limit.
+pub fn suggestion_scope(p: Project, point: Pointed, batch: u64, limit: u64) -> ProposalScope fails { Refused } {
+    let s = ProposalScope { version: p.version, revision: p.revision, transcript: true, batch, limit, windows: [] }
+    for t in p.edit.tracks {
+        if !point.tracks.is_empty() && !point.tracks.contains(t.id) { continue }
+        s.windows.push(EditWindow { track: t.id, from: point.span.from, to: point.span.to })
+    }
+    if !point.tracks.is_empty() && s.windows.len() != point.tracks.len() {
+        fail Refused { why: "A selected track changed. Select the passage again." }
+    }
+    s.check(p)?
+    s
+}
+
+pub fn ask_allows(name: str) -> bool {
+    name == "look" || name == "transcript" || name == "validate_edit" || name == "see" || name == "filmstrip"
+}
+
+pub fn ask_tool(root: str, name: str, args: str) -> Reply
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Refused } {
+    if !ask_allows(name) { fail Refused { why: "Ask mode cannot use this tool." } }
+    call_tool(root, name, args)?
+}

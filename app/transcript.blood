@@ -68,6 +68,7 @@ pub fn Model.reload_words(mut s: Model) needs { std.sys.Fs } {
 }
 
 pub struct AttachedWords {
+    point: Pointed
     revision: u64
     label: str
     context: str
@@ -76,7 +77,16 @@ pub struct AttachedWords {
 pub fn Model.attach_words(mut s: Model, revision: u64) {
     let p = s.transcript
     if revision != s.project.revision || p.revision != revision || p.end <= p.first || p.end > p.ws.len() { return }
+    let point = Pointed { span: Span { from: p.ws[p.first].from, to: p.ws[p.first].to } }
+    for i in p.first..p.end {
+        point.span.to = std.num.max<i64>(point.span.to, p.ws[i].to)
+        if s.project.edit.find_clip(p.ws[i].clip) is .Some((ti, _)) {
+            let track = s.project.edit.tracks[ti].id
+            if !point.tracks.contains(track) { point.tracks.push(track) }
+        }
+    }
     s.attached_words = .Some(AttachedWords {
+        point: move point,
         revision, label: "Passage at ${clock(p.ws[p.first].from)} · ${p.end - p.first} words",
         context: passage_context(p.ws, p.first, p.end, revision)
     })

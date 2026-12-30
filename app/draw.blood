@@ -29,7 +29,7 @@ pub fn draw(s: Model, mut v: ui.View<Msg>) {
                     stage(s, w - SIDE.to_f32() - PANEL.to_f32(), high, mut v)
                     voice_panel(s, mut v)
                 }
-            } else if s.shown.find_clip(s.selected) is .Some((ti, ci)) {
+            } else if s.choices.open { stage(s, w - SIDE.to_f32(), high, mut v) } else if s.shown.find_clip(s.selected) is .Some((ti, ci)) {
                 v.row("middle", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                     stage(s, w - SIDE.to_f32() - PANEL.to_f32(), high, mut v)
                     clip_panel(s, s.shown.tracks[ti].clips[ci], s.shown.tracks[ti].kind, mut v)
@@ -139,15 +139,21 @@ priv fn side(s: Model, h: f32, mut v: ui.View<Msg>) {
             press(mut v, "words", "Words", if s.tab == WORDS_TAB { .Plain } else { .Quiet }, .Tab { choice: WORDS_TAB })
         }
         if s.tab == WORDS_TAB { words_tab(s, mut v) } else if s.tab == 5 { script_tab(s, mut v); notice(s, mut v) } else if s.tab == 6 { style_tab(s, mut v); notice(s, mut v) } else if s.tab == 1 { footage(s, mut v) } else if s.tab == 2 { graphics(s, mut v) } else if s.tab == 3 { transcript_panel(s, mut v) } else {
-            let title = short(s.talk.chat_name, 14)
+            if s.choices.open {
+                press(mut v, "back-to-talk", "Back to Talk", .Plain, .Choices)
+                choices_panel(s, mut v)
+                return
+            }
+            let title = short(s.talk.chat_name, 9)
             v.row("talk-options", ui.Box { gap: 4.0 }) { mut v =>
                 press(mut v, "session", if s.show_chats { "Back to ${title}" } else { "Sessions · ${title}" }, .Quiet, .Chats)
                 v.space()
+                press(mut v, "choices", "Choices", .Quiet, .Choices)
                 press(mut v, "agent", if s.panel.open { "Cancel" } else { "Agent" }, .Plain, .Controls)
             }
             if s.panel.open { agent_panel(s, mut v); return }
             if s.show_chats { sessions(s, mut v); return }
-            feed(s, h - 120.0 - 184.0 - (if s.pointed() is .Some(_) { 76.0 } else { 0.0 }) - (if s.settings.provider == .Ollama { 62.0 } else { 0.0 }), mut v)
+            feed(s, h - 160.0 - 184.0 - (if s.pointed() is .Some(_) { 76.0 } else { 0.0 }) - (if s.settings.provider == .Ollama { 62.0 } else { 0.0 }), mut v)
             if s.source_preview is .Some(_) {
                 v.text("preview-help", "Playing the recording. Choose another take or return to your draft.", words(mut v, 13.0, ui.FACE_REGULAR, c_soft()))
             } else { composer(s, mut v) }
@@ -172,8 +178,8 @@ priv fn sessions(s: Model, mut v: ui.View<Msg>) {
             press(mut v, "rename", "Rename current", .Plain, .ManageChat { action: .Rename })
         }
         let passage = if s.attached_words is .Some(a) { a.context.clone() } else { "" }
-        let drawing = if s.strokes.is_empty() { 0 } else { s.talk.next_id }
-        let used = request_context(s.project.edit, s.talk.brief, passage, s.at, s.selected, drawing, s.pointed()).len + s.settings.editorial.guidance(s.instructions).len
+        let over: Option<Pointed> = if s.mode == .Suggest && s.attached_words is .Some(a) { .Some(a.point.clone()) } else { s.pointed() }
+        let used = s.added_context(passage, over).len
         v.text("usage", "Added context · ${used} / ${CONTEXT_BYTES} bytes", words(mut v, 13.0, ui.FACE_MEDIUM, c_ink()))
         v.text("help", "Compact starts a fresh AI conversation. Keep decisions below. Red saves the chat.", words(mut v, 12.0, ui.FACE_REGULAR, c_soft()))
         let brief = typing(s.brief_draft.is_empty(), mut v)
@@ -319,6 +325,7 @@ priv fn composer(s: Model, mut v: ui.View<Msg>) {
     let area = v.style(ui.Style { pad: ui.Insets.all(14.0) })
     v.col("composer", ui.Box { gap: 9.0, style: area }) { mut v =>
         notice(s, mut v)
+        mode_picker(s, mut v)
         ai_picker(s, mut v)
         pointing_card(s, mut v)
         if !s.strokes.is_empty() {

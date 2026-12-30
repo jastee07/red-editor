@@ -49,6 +49,9 @@ def exercise(red, folder):
 
     assert {t["name"] for t in rpc("tools/list", {})["tools"]} == {"look", "plan_edit", "propose_edit"}
     assert "transcript" in {t["name"] for t in rpc("tools/list", {}, dict(scope, transcript=True))["tools"]}
+    request = dict(jsonrpc="2.0", id=1, method="tools/list", params={})
+    ask = json.loads(cli("ask", stdin=json.dumps(request) + "\n"))["result"]
+    assert {t["name"] for t in ask["tools"]} == {"look", "transcript", "see", "filmstrip", "validate_edit"}
     assert "Opening" in call("look")
     for name in ["edit", "undo", "transcript", "see", "save_transcript", "export"]:
         assert "unavailable" in call(name, error=True)
@@ -67,6 +70,7 @@ def exercise(red, folder):
     call("propose_edit", error=True, expected_revision=rev, summary="Duplicate", actions=[a])
     assert len(json.loads(cli("proposals"))) == 3
     assert json.loads(cli("proposals", 2))["summary"] == "B"
+    cli("mix", "proposal", 2)
     # Decode a frame in the opening and another from the unchanged middle.
     openings, middles = set(), set()
     for i in range(1, 4):
