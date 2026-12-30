@@ -43,12 +43,19 @@ final class Editor: Surface {
   let handles = Handles()
   let sourceBar = Strip(), programBar = Strip(), dragHandle = Strip()
   private let scroll = NSScrollView()
-  private let title = textField("Red   /   Cuts", 15, .white), footage = textField("FOOTAGE", 11)
+  private let title = textField("Red   /   Cuts", 15, .white)
+  let tabs = NSSegmentedControl(labels: ["Footage", "Versions"], trackingMode: .selectOne, target: nil, action: nil)
+  let versionList = VersionList()
+  // The other version in the left viewer, if it is showing one instead of footage.
+  private(set) var viewed: (version: Version, edit: Edit)?
+  private var versionMarks = [Int: Mark]()
+  private var sourceMark: Mark? { viewed.map { versionMarks[$0.version.version] } ?? marks[browser.selected] }
   private let leftTitle = textField("SOURCE", 12), rightTitle = textField("TIMELINE", 12)
   private let leftTime = textField("", 12, .white), rightTime = textField("", 12, .white)
   private let range = textField("", 12, selection),
     note = textField("Open a Red project or create a new one.")
   private let progress = textField("", 11), warning = textField("", 11, selection)
+  let versionMenu = NSPopUpButton(frame: .zero, pullsDown: true)
   private var top = [Button](), a = [Button](), b = [Button](), tools = [Button]()
   private var sourceMode = "", timelineMode = ""
   private var activeSource = true
@@ -116,11 +123,20 @@ final class Editor: Surface {
       Button("+") { [weak self] in self?.zoom(2) },
     ]
     let views: [NSView] = [
-      title, footage, leftTitle, rightTitle, leftTime, rightTime, source, program, handles,
+      title, tabs, leftTitle, rightTitle, leftTime, rightTime, source, program, handles,
       sourceBar, programBar, dragHandle, scroll, timeline, range, note, progress, warning,
     ]
     for view in views { addSubview(view) }
+    versionMenu.font = .systemFont(ofSize: 12, weight: .medium)
+    versionMenu.autoenablesItems = false
+    (versionMenu.cell as? NSPopUpButtonCell)?.lineBreakMode = .byTruncatingTail
+    addSubview(versionMenu)
+    listVersions()
     for button in top + a + b + tools { addSubview(button) }
+    tabs.selectedSegment = 0
+    tabs.target = self
+    tabs.action = #selector(chooseTab)
+    versionList.choose = { [weak self] id in self?.view(version: id) }
     source.clicked = { [weak self] in self?.focus(true) }
     program.clicked = { [weak self] in self?.focus(false) }
     source.moved = { [weak self] in self?.refreshCursor(true) }
@@ -182,18 +198,24 @@ final class Editor: Surface {
     let y = x + col + 14
     let bottom = h - max(215, CGFloat(timeline.lanes.count) * timeline.row + 62)
     let viewer = max(130, bottom - 199)
-    place(title, 15, 13, w - 790, 24)
+    let titleWidth = min(w - 790, title.intrinsicContentSize.width + 4)
+    place(title, 15, 13, titleWidth, 24)
+    place(versionMenu, 25 + titleWidth, 9, 200, 28)
     var offset: CGFloat = w - 12
     for (button, width) in zip(top.reversed(), [85, 100, 83, 66, 75] as [CGFloat]) {
       offset -= width
       place(button, offset, 7, width - 4, 32)
     }
-    place(progress, max(150, offset - 345), 15, 330, 18)
-    place(footage, 13, 54, sidebar - 24, 20)
+    let progressX = max(versionMenu.frame.maxX + 8, offset - 345)
+    place(progress, progressX, 15, min(330, offset - progressX - 6), 18)
+    place(tabs, 12, 50, sidebar - 24, 24)
     place(scroll, 0, 78, sidebar, bottom - 83)
     browser.frame = NSRect(
       x: 0, y: 0, width: scroll.contentSize.width,
       height: max(scroll.contentSize.height, CGFloat(browser.media.count) * browser.row))
+    versionList.frame = NSRect(
+      x: 0, y: 0, width: scroll.contentSize.width,
+      height: max(scroll.contentSize.height, CGFloat(versionList.rows.count + 1) * versionList.row))
     for (origin, header, clock, view, bar, buttons) in [
       (x, leftTitle, leftTime, source, sourceBar, a),
       (y, rightTitle, rightTime, program, programBar, b),
@@ -265,6 +287,10 @@ final class Editor: Surface {
       timelineMode = ""
       program.load(nil, length: 0, at: 0)
       browser.selected = -1
+      viewed = nil
+      versionMarks.removeAll()
+      tabs.selectedSegment = 0
+      scroll.documentView = browser
       marks.removeAll()
       browser.images.removeAll()
       timeline.left = 0
@@ -284,6 +310,7 @@ final class Editor: Surface {
     timeline.edit = p.edit
     handles.edit = p.edit
     timeline.selected = -1
+    listVersions()
     let media = p.edit.media.filter { $0.kind == "video" || $0.kind == "audio" }
     browser.media = media
     for m in media where m.eligible {
@@ -317,11 +344,12 @@ final class Editor: Surface {
       sourceMode = ""
       source.load(nil, length: 0, at: 0)
     }
-    if selected == nil,
+    if viewed == nil, selected == nil,
       let m = media.first(where: { $0.id == p.edit.main?.clips.first?.media }) ?? media.first
     {
       choose(m.id, nil)
     }
+    refreshVersions()
     rebuild()
     needsLayout = true
     browser.needsDisplay = true
@@ -363,6 +391,70 @@ final class Editor: Surface {
       report(error)
     }
   }
+  @objc private func chooseTab() {
+    if tabs.selectedSegment == 0 {
+      scroll.documentView = browser
+      showFootage()
+    } else {
+      scroll.documentView = versionList
+      refreshVersions()
+    }
+    needsLayout = true
+  }
+  func showTab(_ index: Int) {
+    tabs.selectedSegment = index
+    chooseTab()
+  }
+  private func showFootage() {
+    guard viewed != nil else { return }
+    viewed = nil
+    versionList.selected = -1
+    if browser.selected >= 0 {
+      choose(browser.selected, nil, force: true)
+    } else {
+      source.load(nil, length: 0, at: 0)
+      sync()
+    }
+  }
+  // Lists every version, and on the Versions tab keeps one of the others in the left viewer.
+  private func refreshVersions() {
+    guard let project, let root else { return }
+    let current = project.current.version
+    versionList.current = current
+    versionList.rows = project.versions(root).compactMap { version -> (version: Version, frames: Int)? in
+      if version.version == current { return (version, project.edit.length) }
+      guard let other = try? Project.read(root, version: version.version) else { return nil }
+      return (version, other.edit.length)
+    }
+    versionList.needsDisplay = true
+    guard tabs.selectedSegment == 1 else { return }
+    if viewed == nil || viewed?.version.version == current {
+      if let next = versionList.rows.first(where: { $0.version.version != current }) {
+        view(version: next.version.version)
+      } else {
+        showFootage()
+      }
+    }
+  }
+  // Plays another version in the left viewer, starting at the moment the timeline is on.
+  func view(version id: Int) {
+    guard let root, let lib = library, let entry = versionList.rows.first(where: { $0.version.version == id })
+    else { return }
+    do {
+      let other = try Project.read(root, version: id)
+      let (item, _) = try lib.timeline(other.edit)
+      viewed = (entry.version, other.edit)
+      versionList.selected = id
+      versionList.needsDisplay = true
+      token = UUID().uuidString
+      var mark = versionMarks[id] ?? Mark(hi: other.edit.length)
+      mark.cursor = max(0, min(program.cursorFrame, other.edit.length - 1))
+      versionMarks[id] = mark
+      sourceMode = lib.videoLabel(item)
+      source.load(item, length: other.edit.length, at: mark.cursor)
+      focus(true)
+    } catch { report(error) }
+  }
   private func choose(_ id: Int, _ pos: Double?, force: Bool = false) {
     guard let lib = library, let m = project?.edit.media(id) else { return }
     if browser.selected != id || force {
@@ -388,7 +480,11 @@ final class Editor: Surface {
       delayedSwap = false
       let wasSource = activeSource
       browser.proxies = Set(library?.proxies.keys.map { $0 } ?? [])
-      choose(browser.selected, nil, force: true)
+      if let other = viewed {
+        view(version: other.version.version)
+      } else {
+        choose(browser.selected, nil, force: true)
+      }
       rebuild()
       focus(wasSource)
     }
@@ -414,7 +510,11 @@ final class Editor: Surface {
     let speed = monitor.playing && monitor.rate != 1 ? "\(Int(monitor.rate))×   " : ""
     clock.stringValue = speed + stamp(monitor.cursorFrame) + "  /  " + stamp(monitor.length)
     if left {
-      marks[browser.selected]?.cursor = source.cursorFrame
+      if let other = viewed {
+        versionMarks[other.version.version]?.cursor = source.cursorFrame
+      } else {
+        marks[browser.selected]?.cursor = source.cursorFrame
+      }
     } else {
       timeline.playhead = program.cursorFrame
       handles.frameIndex = program.cursorFrame
@@ -422,13 +522,15 @@ final class Editor: Surface {
     }
   }
   private func sync() {
-    let id = browser.selected
-    let mark = marks[id] ?? Mark(hi: 0)
+    let mark = sourceMark ?? Mark(hi: 0)
+    // Another version is copied with E or W, not dragged.
+    let dragged = viewed == nil ? mark.hi - mark.lo : 0
+    dragHandle.isHidden = viewed != nil
     sourceBar.lo = mark.lo
     sourceBar.hi = mark.hi
     for view: RangeSurface in [browser, sourceBar, dragHandle] {
       view.dragToken = token
-      view.rangeFrames = mark.hi - mark.lo
+      view.rangeFrames = dragged
     }
     if browser.markStart != mark.lo || browser.markEnd != mark.hi {
       browser.markStart = mark.lo
@@ -440,7 +542,9 @@ final class Editor: Surface {
     dragHandle.needsDisplay = true
     timeline.dragToken = token
     timeline.rangeLength = mark.hi - mark.lo
-    leftTitle.stringValue = ["SOURCE", sourceMode, selected?.name ?? "Choose footage"].filter {
+    leftTitle.stringValue = [
+      viewed == nil ? "SOURCE" : "VERSION", sourceMode, viewed?.version.name ?? selected?.name ?? "Choose footage",
+    ].filter {
       !$0.isEmpty
     }.joined(separator: "   /   ")
     rightTitle.stringValue = ["TIMELINE", timelineMode, project?.edit.main?.name ?? "Main"].filter {
@@ -458,6 +562,61 @@ final class Editor: Surface {
     top[0].isEnabled = !busy
     top[1].isEnabled = !busy
     top[3].isEnabled = !busy
+    versionMenu.isEnabled = !busy && project != nil
+  }
+  // The menu's title says which version is open. The tick marks it in the list.
+  private func listVersions() {
+    versionMenu.removeAllItems()
+    guard let project, let root, let menu = versionMenu.menu else {
+      versionMenu.addItem(withTitle: "Version")
+      versionMenu.isEnabled = false
+      return
+    }
+    versionMenu.addItem(withTitle: "Version: \(project.current.name)")
+    for version in project.versions(root) {
+      let item = NSMenuItem(title: version.name, action: #selector(chooseVersion), keyEquivalent: "")
+      item.target = self
+      item.tag = version.version
+      item.state = version.version == project.current.version ? .on : .off
+      menu.addItem(item)
+    }
+    menu.addItem(.separator())
+    let new = NSMenuItem(title: "New version…", action: #selector(newVersion), keyEquivalent: "d")
+    new.target = self
+    menu.addItem(new)
+  }
+  @objc private func chooseVersion(_ item: NSMenuItem) { openVersion(item.tag) }
+  @objc private func newVersion() {
+    guard !busy, let project, let root else { return }
+    let names = Set(project.versions(root).map(\.name))
+    var number = names.count + 1
+    while names.contains("Version \(number)") { number += 1 }
+    let alert = NSAlert()
+    alert.messageText = "New version"
+    alert.informativeText =
+      "Red copies “\(project.current.name)” and opens the copy. The original stays as it is."
+    let field = NSTextField(string: "Version \(number)")
+    field.frame = NSRect(x: 0, y: 0, width: 260, height: 24)
+    alert.accessoryView = field
+    alert.addButton(withTitle: "Create")
+    alert.addButton(withTitle: "Cancel")
+    alert.window.initialFirstResponder = field
+    if alert.runModal() == .alertFirstButtonReturn { createVersion(field.stringValue) }
+  }
+  func createVersion(_ name: String) {
+    let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard let old = project?.current.name, !name.isEmpty else { return }
+    work("Making a new version…", success: "Now editing “\(name)”. “\(old)” stays as it was.") { root in
+      try Project.call(root, "versions", ["new": name])
+    }
+  }
+  func openVersion(_ id: Int) {
+    guard let project, let root, id != project.current.version,
+      let next = project.versions(root).first(where: { $0.version == id })
+    else { return }
+    work("Opening “\(next.name)”…", success: "Now editing “\(next.name)”.") { root in
+      try Project.call(root, "versions", ["open": id])
+    }
   }
   private func focus(_ left: Bool) {
     activeSource = left
@@ -480,15 +639,20 @@ final class Editor: Surface {
     active.shuttle(direction)
     sync()
   }
-  private func mark(_ key: String) {
-    guard let m = selected else { return }
+  func mark(_ key: String) {
+    guard var mark = sourceMark, let length = viewed?.edit.length ?? selected?.frames else { return }
     let f = source.cursorFrame
     if key == "i" {
-      marks[m.id]?.setIn(f)
+      mark.setIn(f)
     } else if key == "o" {
-      marks[m.id]?.setOut(f)
+      mark.setOut(f)
     } else {
-      marks[m.id] = Mark(hi: m.frames, cursor: f)
+      mark = Mark(hi: length, cursor: f)
+    }
+    if let other = viewed {
+      versionMarks[other.version.version] = mark
+    } else {
+      marks[browser.selected] = mark
     }
     token = UUID().uuidString
     focus(true)
@@ -501,6 +665,7 @@ final class Editor: Surface {
       case "o": openPanel()
       case "i": importMedia()
       case "b": split()
+      case "d": if !e.isARepeat { newVersion() }
       default: return false
       }
       return true
@@ -536,7 +701,21 @@ final class Editor: Surface {
     if timeline.zoom == 1 { timeline.left = 0 }
     timeline.needsDisplay = true
   }
-  private func placeRange(insert: Bool, track: Int? = nil, at: Int? = nil) {
+  // Copies the marked stretch of the version on the left, with its layers, into the open one.
+  private func copyRange(insert: Bool) {
+    guard let project, let other = viewed, let mark = sourceMark, mark.hi > mark.lo else { return }
+    let at = insert ? program.cursorFrame : project.edit.length
+    var args: Object = [
+      "version": other.version.version, "from": Double(mark.lo) / 30, "to": Double(mark.hi) / 30,
+      "expected_revision": project.revision,
+    ]
+    if insert { args["at"] = Double(at) / 30 }
+    work("Copying from “\(other.version.name)”…", at: at) { root in
+      try Project.call(root, "copy_from_version", args)
+    }
+  }
+  func placeRange(insert: Bool, track: Int? = nil, at: Int? = nil) {
+    if viewed != nil { return copyRange(insert: insert) }
     guard let edit = project?.edit, let m = selected, let mark = marks[m.id],
       let target = edit.tracks.first(where: { $0.id == (track ?? edit.main?.id) })
     else { return }

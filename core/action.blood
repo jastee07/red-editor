@@ -670,6 +670,46 @@ priv fn make_room(mut e: Edit, at: i64, by: i64) {
     for m in mut e.markers { if m >= at { m += by } }
 }
 
+/// Copies the frames `from..to` of another version, with everything lying over them, into `e` at
+/// `at`, and moves what follows later. Music and hidden tracks are not copied.
+pub fn Edit.take(mut e: Edit, other: Edit, from: i64, to: i64, at: i64) fails { Refused } {
+    let longest: i64 = 0
+    for t in other.tracks { for c in t.clips { longest = std.num.max<i64>(longest, c.end()) } }
+    let end = std.num.min<i64>(to, other.length())
+    if from < 0 || end <= from { fail Refused { why: "There is nothing in that stretch of the other version." } }
+    let part = other.clone()
+    cut(mut part, end, longest)
+    cut(mut part, 0, from)
+    for m in other.media { if e.find_media(m.id) is .None { e.media.push(m.clone()) } }
+    for f in other.fonts { if !e.has_font(f.name) { e.fonts.push(f.clone()) } }
+    e.next_id = std.num.max<u64>(e.next_id, other.next_id)
+    let span = end - from
+    let here = std.num.clamp<i64>(at, 0, e.length())
+    make_room(mut e, here, span)
+    for t in part.tracks {
+        if t.music || t.hidden || t.clips.is_empty() { continue }
+        let found = e.tracks.find_index({ o => o.id == t.id && o.kind == t.kind && !o.music })
+        if found is .None { found = e.tracks.find_index({ o => o.name == t.name && o.kind == t.kind && !o.music }) }
+        let ti: u64 = 0
+        if found is .Some(i) {
+            ti = i
+        } else {
+            let id = e.new_id()
+            e.tracks.push(Track { id, name: t.name.clone(), kind: t.kind, voice_over: t.voice_over })
+            ti = e.tracks.len() - 1
+        }
+        for c in t.clips {
+            let copy = c.clone()
+            copy.id = e.new_id()
+            copy.start += here
+            if copy.start == here { copy.dissolve = 0 }
+            if copy.end() == here + span { copy.crossfade = 0 }
+            if t.muted { copy.volume = 0 }
+            settle(mut e, ti, move copy)?
+        }
+    }
+}
+
 /// Removes the frames `from..to` from every track and closes the gap. Music is left whole.
 pub fn cut(mut e: Edit, from: i64, to: i64) {
     let by = to - from

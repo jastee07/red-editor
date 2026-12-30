@@ -92,8 +92,29 @@ struct Edit: Decodable {
     }
     func media(_ id: Int?) -> Media? { media.first { $0.id == id } }
 }
+// A switchable copy of the video with its own undo history. The open one is project.json,
+// the others wait in .red/variants.
+struct Version: Decodable {
+    let version: Int, name: String
+}
 struct Project: Decodable {
     let revision: Int, edit: Edit
+    let version: Int?, name: String?
+    var current: Version { Version(version: version ?? 1, name: name ?? "Version 1") }
+    // Another version as it was last left. Reading it does not open it.
+    static func read(_ root: URL, version: Int) throws -> Self {
+        try JSONDecoder().decode(
+            Self.self, from: Data(contentsOf: root.appendingPathComponent(".red/variants/\(version).json")))
+    }
+    // Every version, oldest first. A file that cannot be read is left off the list.
+    func versions(_ root: URL) -> [Version] {
+        let folder = root.appendingPathComponent(".red/variants")
+        let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+        let others = files.filter { $0.pathExtension == "json" }.compactMap {
+            try? JSONDecoder().decode(Version.self, from: Data(contentsOf: $0))
+        }
+        return (others.filter { $0.version != current.version } + [current]).sorted { $0.version < $1.version }
+    }
     static func read(_ root: URL) throws -> Self {
         try JSONDecoder().decode(
             Self.self, from: Data(contentsOf: root.appendingPathComponent(".red/project.json")))
@@ -110,9 +131,12 @@ struct Project: Decodable {
         } else {
             args["redo"] = redo
         }
+        try Self.call(root, actions == nil ? "undo" : "edit", args)
+    }
+    static func call(_ root: URL, _ tool: String, _ args: Object) throws {
         let request: Object = [
             "jsonrpc": "2.0", "id": 1, "method": "tools/call",
-            "params": ["name": actions == nil ? "undo" : "edit", "arguments": args],
+            "params": ["name": tool, "arguments": args],
         ]
         var input = try JSONSerialization.data(withJSONObject: request)
         input.append(10)

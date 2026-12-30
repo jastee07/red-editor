@@ -276,6 +276,7 @@ priv fn doing(tool: str) -> str {
         "beats" => "Finding beats"
         "steady" => "Stabilizing footage"
         "versions" => "Checking versions"
+        "copy_from_version" => "Copying from another version"
         "my_style" => "Checking your style"
         "dictionary" => "Looking up editing terms"
         "save_cover" => "Saving a cover frame"
