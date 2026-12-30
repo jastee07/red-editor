@@ -9,10 +9,34 @@ import time
 from benchmark_desktop import display, running, wait_until
 
 FAKE = '''#!/usr/bin/env python3
-import json, pathlib, sys, time
+import json, pathlib, subprocess, sys, time
 prompt = sys.stdin.read()
 with pathlib.Path("../requests").open("a") as output:
     print(json.dumps([sys.argv, prompt]), file=output)
+if prompt.startswith(("Inspect", "Options")):
+    assert "--resume" not in sys.argv and "one `edit`" not in prompt
+    server = json.loads(sys.argv[sys.argv.index("--mcp-config") + 1])["mcpServers"]["red"]
+    cmd = [server["command"], *server["args"]]
+    def call(name, error=False, **args):
+        req = dict(jsonrpc="2.0", id=1, method="tools/call", params=dict(name=name, arguments=args))
+        raw = subprocess.check_output(cmd, input=json.dumps(req) + "\\n", text=True, timeout=15)
+        result = json.loads(raw)["result"]
+        assert result["isError"] == error, result
+        return result["content"][0]["text"]
+    assert "Original" in call("look")
+    assert "unavailable" in call("edit", True) or cmd[1] == "ask"
+    if prompt.startswith("Inspect"):
+        assert cmd[1] == "ask" and "cannot" in call("propose_edit", True)
+    else:
+        assert cmd[1] == "propose"
+        scope = json.loads(cmd[-1])
+        assert scope["limit"] == 3 and scope["windows"] == [{"track":3,"from":0,"to":90}]
+        p = json.loads(pathlib.Path(".red/project.json").read_text())
+        clip = p["edit"]["tracks"][2]["clips"][0]["id"]
+        for i, title in enumerate(["On the road", "A weekend on the road", "Where next?", "Extra"]):
+            call("propose_edit", i == 3, expected_revision=p["revision"], summary=title,
+                 actions=[dict(do="set", clip=clip, text=title)])
+    pathlib.Path("../" + cmd[1]).touch()
 if prompt.startswith("Wait"):
     time.sleep(60)
 elif prompt.startswith("Retry") and "--resume" in sys.argv:
@@ -30,6 +54,8 @@ def test_window(red, folder, env):
     mock.chmod(0o700)
     env.update(PATH=f"{folder}:{env['PATH']}", HOME=str(folder), RED_PLAYBACK_TRACE="0")
     subprocess.run([red, "new", project], env=env, check=True)
+    subprocess.run([red, "edit", project, json.dumps([dict(do="text", text="Original", start=0, duration=3)])],
+                   env=env, check=True)
     settings = Path(env["RED_SETTINGS_FILE"])
     settings.write_text(json.dumps(dict(model="fixture", editorial=dict(
         preference="Keep breaks", preset=2, pacing="Mind the rhythm"))))
@@ -81,7 +107,34 @@ def test_window(red, folder, env):
         assert not any(x in log.read_text() for x in ["Review", "Keep breaks", "Checked", "fake-id"])
 
 
+        def click(left, top):
+            x("mousemove", "--window", w, str(left), str(top), "click", "1")
+            time.sleep(0.7)
+
+        state = project / ".red/project.json"
+        before = state.read_bytes()
+        click(35, 710)  # Ask
+        send("Inspect")
+        recorded(5)
+        assert (folder / "ask").exists()
+        click(610, 703)  # Select the title, which moves the mode picker up.
+        click(96, 631)
+        send("Options")
+        recorded(6)
+        assert (folder / "propose").exists()
+        click(250, 93)  # Choices
+        click(46, 226)  # Preview first choice
+        time.sleep(3)
+        assert state.read_bytes() == before
+        click(110, 226)  # Apply
+        wait_until(lambda: state.read_bytes() != before, "apply preview", process)
+        assert json.loads(state.read_text())["edit"]["tracks"][2]["clips"][0]["text"] == "On the road"
+        click(1158, 24)  # Undo
+        wait_until(lambda: json.loads(state.read_text())["edit"] == json.loads(before)["edit"],
+                   "restore original", process)
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp, display(Path(tmp)) as environment:
         test_window(Path(sys.argv[1]).resolve(), Path(tmp), environment)
-    print("Passed model, instructions, retry, cancellation and usage checks.")
+    print("Passed model, instructions, retry, cancellation usage, restricted modes, preview and undo checks.")

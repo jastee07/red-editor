@@ -19,7 +19,7 @@ priv struct Params {
 }
 
 /// Answers the messages on standard input until it closes.
-pub fn serve(root: str, scope: Option<red.ProposalScope> = .None) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+pub fn serve(root: str, scope: Option<red.ProposalScope> = .None, ask: bool = false) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     let buffer = std.bytes.Bytes.new()
     let chunk = std.bytes.Bytes.new()
     loop {
@@ -34,7 +34,7 @@ pub fn serve(root: str, scope: Option<red.ProposalScope> = .None) -> u8 needs { 
             rest.push_bytes(buffer.view_of()[end + 1..])
             buffer = move rest
             if line.trim().is_empty() { continue }
-            let out = answer(root, line, scope)
+            let out = answer(root, line, scope, ask)
             if out.is_empty() { continue }
             out.push("\n")
             if (try std.sys.Stdio.write_out(std.bytes.of_str(out))) is .Err(_) { return 0u8 }
@@ -48,7 +48,7 @@ priv fn newline(b: [u8]) -> Option<u64> {
 }
 
 /// The reply to one message, or "" when it needs none.
-pub fn answer(root: str, line: str, scope: Option<red.ProposalScope> = .None) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+pub fn answer(root: str, line: str, scope: Option<red.ProposalScope> = .None, ask: bool = false) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
     let q = try { std.json.decode<Request>(line)? } catch {
         std.json.Bad { .. } => return r#"{"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"Not a request"}}"#
     }
@@ -59,7 +59,7 @@ pub fn answer(root: str, line: str, scope: Option<red.ProposalScope> = .None) ->
             let known: Vec<str> = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
             let version = if known.contains(q.params.protocolVersion) { q.params.protocolVersion.clone() } else { VERSION }
             let info = r#""capabilities":{"tools":{}},"serverInfo":{"name":"red","title":"Red video editor","version":"0.1.0"}"#
-            let instructions = if scope is .Some(s) {
+            let instructions = if ask { "Ask mode. Inspect this project without applying or saving changes." } else if scope is .Some(s) {
                 "Proposal mode. Use look to inspect the timeline. Use plan_edit to preview and propose_edit to save each distinct alternative with a unique summary. No changes are applied. Only whole clips within these half-open frame windows may change: ${std.json.encode<red.ProposalScope>(s)}"
             } else { red.guide() }
             result(q.id, "{\"protocolVersion\":\"${version}\",${info},\"instructions\":${quote(instructions)}}")
@@ -68,6 +68,7 @@ pub fn answer(root: str, line: str, scope: Option<red.ProposalScope> = .None) ->
         "tools/list" => {
             let tools = ""
             for (name, about, schema) in red.tool_list() {
+                if ask && !red.ask_allows(name) { continue }
                 let tool = name.clone()
                 let description = about.clone()
                 if scope is .Some(s) {
@@ -85,7 +86,7 @@ pub fn answer(root: str, line: str, scope: Option<red.ProposalScope> = .None) ->
         "tools/call" => {
             let args = if q.params.arguments.is_empty() { "{}" } else { q.params.arguments.clone() }
             let (content, bad) = try {
-                let reply = if scope is .Some(s) { red.scoped_tool(root, s, q.params.name, args)? }
+                let reply = if ask { red.ask_tool(root, q.params.name, args)? } else if scope is .Some(s) { red.scoped_tool(root, s, q.params.name, args)? }
                     else { red.call_tool(root, q.params.name, args)? }
                 match reply {
                     .Text { text } => (text_part(text), false)

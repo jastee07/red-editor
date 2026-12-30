@@ -68,7 +68,7 @@ pub fn Pointed.about(p: Pointed, e: Edit) -> str {
 }
 
 /// What the agent is told about it, after the request.
-pub fn Pointed.told(p: Pointed, e: Edit) -> str {
+pub fn Pointed.told(p: Pointed, e: Edit, mode: AgentMode = .Edit) -> str {
     let (from, to) = (decimal(seconds(p.span.from), 2), decimal(seconds(p.span.to), 2))
     let out = if p.clip != 0 {
         "(They clicked clip ${p.clip}, ${from} to ${to} seconds. \"This\" and \"here\" mean that clip."
@@ -94,6 +94,8 @@ pub fn Pointed.told(p: Pointed, e: Edit) -> str {
             out.push("  ${line}\n")
         }
     }
+    if mode == .Ask { out.push("Use this selection only as context for your answer.)"); return out }
+    if mode == .Suggest { out.push("Use look to verify the selected whole clips. Save options only within those bounds.)"); return out }
     out.push("Look at that part first with `filmstrip` or `transcript`, then change only that part, unless they ask for more. Split a clip at the edges of the stretch when the change should not reach the rest of it. When you take time out, what comes after moves up, which is fine. Put the whole change in one `edit` if you can.)")
     out
 }

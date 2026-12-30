@@ -18,7 +18,7 @@ def compare(red, project, output, ids, handles):
         raise ValueError("Choose distinct saved proposal IDs.")
     choices = [proposals[i - 1] for i in ids]
     scope = choices[0]["scope"]
-    if any(p["scope"] != scope for p in choices):
+    if any(p["scope"][key] != scope[key] for p in choices for key in ("version", "revision", "windows")):
         raise ValueError("Compare proposals for the same version, revision and selection.")
     start = min(w["from"] for w in scope["windows"]) / 30
     end = max(w["to"] for w in scope["windows"]) / 30

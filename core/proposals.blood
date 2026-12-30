@@ -14,6 +14,9 @@ pub struct ProposalScope {
     pub revision: u64
     pub windows: Vec<EditWindow>
     pub transcript: bool = false
+    /// Zero for standalone servers. Talk uses its globally unique message ID.
+    pub batch: u64 = 0
+    pub limit: u64 = 0
 }
 
 @derive(std.Json) @std.Json(deny_unknown_fields)
@@ -26,6 +29,9 @@ pub struct Proposal {
 pub fn ProposalScope.check(s: ProposalScope, p: Project) fails { Refused } {
     check_revision(p, .Some(s.revision))?
     if p.version != s.version { fail Refused { why: "The open version changed. Select the passage again." } }
+    if (s.batch == 0) != (s.limit == 0) || s.limit > 3 {
+        fail Refused { why: "Select one to three alternatives per request." }
+    }
     if s.windows.is_empty() { fail Refused { why: "Select at least one track and range." } }
     for w in s.windows {
         if w.from < 0 || w.to <= w.from || w.to > p.edit.length() || p.edit.find_track(w.track) is .None {
@@ -85,7 +91,12 @@ pub fn offer(root: str, scope: ProposalScope, args: EditArgs, save: bool) -> str
     let json = std.json.encode<PlanReport>(report)
     if !save { return json }
     let all = proposals(root)?
+    let count: u64 = 0
     for other in all {
+        if scope.batch != 0 && other.scope.batch == scope.batch {
+            count += 1
+            if count >= scope.limit { fail Refused { why: "The requested number of alternatives has already been saved." } }
+        }
         if other.scope.version != scope.version || other.scope.revision != scope.revision { continue }
         if other.name == a.name { fail Refused { why: "Use a different name for each alternative." } }
         if other.candidate(p)? == candidate { fail Refused { why: "That alternative already exists." } }
@@ -101,10 +112,13 @@ pub fn proposal_at(root: str, id: u64) -> Proposal needs { std.sys.Fs } fails { 
     all[id - 1].clone()
 }
 
-pub fn accept_proposal(root: str, id: u64) -> Project needs { std.sys.Fs } fails { Refused } {
+pub fn accept_proposal(root: str, id: u64, preview: Option<Edit> = .None) -> Project needs { std.sys.Fs } fails { Refused } {
     let a = proposal_at(root, id)?
     let p = load(root)?
     let candidate = a.candidate(p)?
+    if preview is .Some(shown) && shown != candidate {
+        fail Refused { why: "The alternative changed. Preview it again." }
+    }
     // change_at rechecks the revision under the project lock. A version switch
     // also advances the revision. Do not replay actions against a different edit.
     change_at(root, .Some(p.revision), .Editor, a.name, { mut e =>

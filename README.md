@@ -130,6 +130,16 @@ Pick **Claude**, **Codex**, **Gemini** or **Local** on the start screen or under
 
 The editor can change your video only through Red's tools. Claude has no other tools. Codex and Gemini run with their shell turned off and file changes refused. A local model needs a large context window (set `OLLAMA_CONTEXT_LENGTH=32000` before starting Ollama), must see images to check its own work, and is slow on an Intel Mac. Switching the AI starts a fresh provider conversation. Messages remain visible in Red.
 
+### Choose how Talk can help
+
+- **Ask** answers questions using project inspection tools. It cannot save proposals or change the cut. For a standalone inspection server use `red ask FOLDER`.
+- **Suggest** needs a selected clip, timeline highlight or attached transcript passage. Click the option count to cycle between one and three. Ask for alternatives, then open **Choices**. Preview each version, play the original or go back to Talk to leave the cut unchanged. **Apply** becomes available after selecting a preview. Undo restores the previous cut.
+- **Edit** starts selected and allows direct edits with the existing protections.
+
+Ask and Suggest start fresh provider conversations. They include your session brief, active guidance and current request context. They leave the Edit conversation available for later. Both modes work with Claude, Codex and Ollama. Gemini uses shared tool settings and requires Edit mode.
+
+Suggest allows project-wide inspection through `look` and `transcript`. The selection limits changes. A transcript passage targets the tracks containing its words. Include whole clips in your selection because crossing a boundary or shifting material outside it will be refused. Choices shows options for the current version and revision. Each preview plays the selected passage with up to one second on either side.
+
 ### Agent settings
 
 In the full editor, select a provider under **Talk**, then open **Agent**. For Claude, Codex or Gemini, enter a model ID supported by your CLI or leave it blank for the provider default. Choose installed Ollama models directly under Talk. Red remembers the last model for each provider. Installation hints are based on executables found when opening the project. Sign-in and model eligibility are checked by the provider when it runs.
@@ -168,7 +178,7 @@ Use `red propose FOLDER SCOPE` as the command for a separate MCP server. Pass SC
 
 Frame numbers start at zero and exclude the end frame. Use track IDs, not row numbers. Select whole clips. An edit that changes a clip crossing a boundary, ripples other clips outside the windows, changes track settings or touches a protected range is refused.
 
-The agent can use `look` to see the project overview, including timeline text, media names and comments. Add `"transcript":true` to allow the transcript tool across the project. To keep this workflow proposal-only, give the agent just this server with no shell, file writes or regular Red MCP connection. The normal Talk window and `red mcp` retain their usual editing permissions.
+The agent can use `look` to see the project overview, including timeline text, media names and comments. Add `"transcript":true` to allow the transcript tool across the project. To keep this workflow proposal-only, give the agent just this server with no shell, file writes or regular Red MCP connection. Talk in Edit mode and `red mcp` retain their usual editing permissions.
 
 Ask for three openings. The agent can dry-run each action list with `plan_edit` and save it with `propose_edit`, using a distinct summary for each. Each completed proposal survives a stopped agent in `.red/proposals.json`. The original timeline and undo history stay untouched.
 

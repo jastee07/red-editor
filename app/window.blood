@@ -5,7 +5,7 @@ namespace red
 /// Something for `main.blood` to do after the click has been handled.
 @derive(Eq)
 pub enum Want {
-    Agent { text: str, chat: u64, session: str, generation: u64 }, StopAgent, PickFiles { media: u64 }, OpenFolder { path: str }, Export, StopExport
+    Agent { text: str, chat: u64, session: str, generation: u64, access: AgentAccess }, StopAgent, PickFiles { media: u64 }, OpenFolder { path: str }, Export, StopExport
     /// Ask Ollama which models it has.
     ListModels
     /// Leave this video for the start screen.
@@ -87,6 +87,11 @@ pub enum Msg {
     Spare
     Toggle { track: u64 }
     Settle { note: u64 }
+    Mode { mode: AgentMode }
+    CountOptions
+    Choices
+    PlayChoice { id: u64 }
+    KeepChoice { id: u64 }
     Controls
     ModelId { text: str }
     Preset { choice: u64 }
@@ -166,6 +171,9 @@ pub struct Model {
     attached_words: Option<AttachedWords> = .None
     /// How many of the newest notes are skipped, to read older ones.
     back: i64 = 0
+    mode: AgentMode = .Edit
+    option_count: u64 = 3
+    choices: Alternatives = Alternatives {}
     panel: ControlPanel = ControlPanel {}
     instructions: str = ""
     instructions_error: str = ""
@@ -255,6 +263,10 @@ priv fn Model.choose_ai(mut s: Model, provider: Provider, model: str) needs { st
 
 /// Takes in what is on disk now, after a change by either side.
 pub fn Model.take(mut s: Model, move p: Project) needs { std.sys.Fs } {
+    if s.choices.open && (s.project.revision != p.revision || s.project.version != p.version) {
+        s.close_choices()
+        s.notice = "The timeline changed. Ask for new alternatives."
+    }
     if s.cut_preview is .Some(_) {
         s.cancel_cut_preview()
         s.notice = "The timeline changed. Preview the passage again."
@@ -401,23 +413,49 @@ pub fn Model.ask(mut s: Model, text: str, context: str) needs { std.sys.Fs } {
     if !s.instructions_error.is_empty() { s.notice = s.instructions_error.clone(); return }
     let drawn = !s.strokes.is_empty()
     let over = s.pointed()
+    if s.mode != .Edit && s.settings.provider == .Gemini {
+        s.notice = "Gemini uses a shared tool configuration. Choose another provider for Ask or Suggest."
+        return
+    }
+    let access = AgentAccess { mode: s.mode }
+    if s.mode == .Suggest {
+        if drawn { s.notice = "Clear the drawing before requesting alternatives."; return }
+        if !context.is_empty() && s.attached_words is .Some(a) {
+            if a.point.tracks.is_empty() || a.revision != s.project.revision {
+                s.notice = "Select the passage again before requesting alternatives."
+                return
+            }
+            over = .Some(a.point.clone())
+        }
+        let .Some(point) = over else { s.notice = "Select a clip or highlight a range for alternatives."; return }
+        try {
+            access.scope = .Some(suggestion_scope(s.project, point, s.talk.next_id, s.option_count)?)
+        } catch { Refused { why } => { s.notice = why.clone(); return } }
+    }
     let generation = s.talk.generation
     let chat = s.talk.chat
-    let session = s.settings.resume(s.instructions, s.talk)
-    let extra = request_context(s.project.edit, s.talk.brief, context, s.at, s.selected, if drawn { s.talk.next_id } else { 0 }, over)
-    extra.push(s.settings.editorial.guidance(s.instructions))
+    // Never pass a prior editing provider session into a restricted run.
+    let session = if s.mode == .Edit { s.settings.resume(s.instructions, s.talk) } else { "" }
+    let extra = s.added_context(context, over)
     if extra.len > CONTEXT_BYTES {
         s.notice = "Too much context. Narrow the selection or shorten the session brief."
         return
     }
     let id = s.note(text, drawn)
     if id == 0 { return }
-    s.remember(over)
+    if s.mode == .Edit { s.remember(over) }
     s.point.armed = false
     s.busy = "Reading your message"
     s.notice = ""
     s.tab = 0
-    s.wants.push(.Agent { text: "${text}${extra}", chat, generation, session: move session })
+    s.wants.push(.Agent { text: "${text}${extra}", chat, generation, session: move session, access: move access })
+}
+
+fn Model.added_context(s: Model, context: str, over: Option<Pointed>) -> str {
+    let extra = request_context(s.project.edit, s.talk.brief, context, s.at, s.selected, if s.strokes.is_empty() { 0 } else { s.talk.next_id }, over, s.mode)
+    extra.push(s.settings.editorial.guidance(s.instructions))
+    if s.mode == .Suggest { extra.push("\nSave ${s.option_count} distinct alternatives with propose_edit. The current timeline must stay unchanged.") }
+    extra
 }
 
 /// Undoes a step, or does it again.
@@ -465,6 +503,13 @@ pub fn update(mut s: Model, move m: Msg, mut c: ui.Cmds<Msg>) needs { std.sys.Fs
             _ => return
         }
     }
+    if s.choices.open {
+        match m {
+            .Tick | .Play | .Faster | .Seek { .. } | .Dismiss | .Choices | .PlayChoice { .. } | .KeepChoice { .. } => ()
+            .Tab { .. } => s.close_choices()
+            _ => return
+        }
+    }
     // Only playback and explicit acceptance can use the unsaved timeline.
     if s.cut_preview is .Some(_) {
         match m {
@@ -496,6 +541,19 @@ pub fn update(mut s: Model, move m: Msg, mut c: ui.Cmds<Msg>) needs { std.sys.Fs
         .Create => { if s.start is .Some(page) { s.wants.push(.Create { name: page.name.clone() }) } }
         .Browse => s.wants.push(.Browse)
         .Voice { what } => voice_update(mut s, what)
+        .Mode { mode } => {
+            if !s.busy.is_empty() { return }
+            s.mode = mode
+            s.notice = match mode {
+                .Ask => "Inspect the project without editing it."
+                .Suggest => "Highlight a range or select a clip. Compare saved options in Choices."
+                .Edit => "The agent can change the project directly."
+            }
+        }
+        .CountOptions => if s.busy.is_empty() { s.option_count = s.option_count % 3 + 1 }
+        .Choices => s.open_choices()
+        .PlayChoice { id } => s.play_choice(id)
+        .KeepChoice { id } => s.keep_choice(id)
         .Controls => s.controls()
         .ModelId { text } => s.panel.model = move text
         .Preset { choice } => s.panel.defaults.preset = choice
@@ -1083,7 +1141,7 @@ test "compact keeps a draft, drops the provider handle and limits outgoing conte
             assert s.wants.is_empty() && s.draft == "Review" && s.talk.notes.len() == 1
             update(mut s, .Send, mut cmds)
             assert s.wants.len() == 1
-            if s.wants[0] is .Agent { text, chat, session, generation } {
+            if s.wants[0] is .Agent { text, chat, session, generation, .. } {
                 assert generation == 1 && chat == 1 && session.is_empty() && text.starts_with("Review")
                 assert text.contains("Preserve the intro") && !text.contains("private history")
             } else { assert false }

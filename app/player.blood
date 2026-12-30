@@ -128,7 +128,7 @@ pub fn Player.still_of(mut p: Player, root: str, e: Edit, version: i64, at: i64)
 
 /// Makes the sound of edit number `version` in the background. True once it is ready to play.
 /// `red` is this program, which does the mixing.
-pub fn Player.mixed(mut p: Player, root: str, version: i64, red: str, cut: Option<CutWordsArgs>, source: Option<SourceRange>) -> bool needs { std.sys.Process } fails { Refused } {
+pub fn Player.mixed(mut p: Player, root: str, version: i64, red: str, cut: Option<CutWordsArgs>, source: Option<SourceRange>, proposal: u64 = 0) -> bool needs { std.sys.Process } fails { Refused } {
     if p.mixer.busy() {
         if p.mixer.hear(mut p.talk, 1_000_000) is .Finished { code } {
             let lines = take_lines(mut p.talk)
@@ -141,7 +141,10 @@ pub fn Player.mixed(mut p: Player, root: str, version: i64, red: str, cut: Optio
     p.talk.clear()
     let cmd = std.sys.command(red)
     cmd.args = ["mix", root.clone()]
-    if source is .Some(r) {
+    if proposal > 0 {
+        cmd.args.push("proposal")
+        cmd.args.push("${proposal}")
+    } else if source is .Some(r) {
         cmd.args.push("source")
         cmd.args.push(std.json.encode<SourceRange>(r))
     } else if cut is .Some(args) { cmd.args.push(std.json.encode<CutWordsArgs>(args)) }
