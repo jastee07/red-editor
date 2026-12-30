@@ -28,17 +28,38 @@ jobs:
           xcrun --sdk macosx --show-sdk-version
           clang --version
 
+      # Blood 0.0.26 installs the compiler under ~/.blood and fetched packages under
+      # ~/.cache/blood/v1/pkgs. Keep those caches separate so a lockfile change cannot
+      # reuse a stale package tree from a toolchain-only key.
+      - name: Cache Blood 0.0.26
+        id: cache-blood
+        uses: actions/cache@v4
+        with:
+          path: ~/.blood
+          key: blood-${{ runner.os }}-${{ runner.arch }}-0.0.26
+
       - name: Install Blood 0.0.26
+        if: steps.cache-blood.outputs.cache-hit != 'true'
         run: |
           set -eu
           curl -fsSLO https://github.com/anomalyco/blood/raw/v0.0.26/tools/install/install.sh
           sh install.sh --version 0.0.26
-          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+
+      - name: Add Blood to PATH
+        run: echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
 
       - name: Show Blood version
         run: |
           set -eu
           blood --version
+
+      - name: Cache fetched Blood packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/blood/v1/pkgs
+          key: blood-pkgs-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package.lock', 'workspace.blood', '**/package.blood') }}
+          restore-keys: |
+            blood-pkgs-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Fetch locked Blood packages
         run: |
