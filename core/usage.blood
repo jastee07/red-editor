@@ -68,6 +68,8 @@ pub struct UsageTotals {
     pub input: u64 = 0
     pub output: u64 = 0
     pub reported_usd: f64 = 0.0
+    pub input_reports: u64 = 0
+    pub output_reports: u64 = 0
     pub missing_tokens: u64 = 0
     pub missing_cost: u64 = 0
 }
@@ -81,8 +83,8 @@ pub fn usage_totals(all: Vec<RunUsage>, chat: u64) -> UsageTotals {
         if r.status == "failed" { t.failed += 1 }
         if r.status == "cancelled" { t.cancelled += 1 }
         if r.status == "retry" { t.retried += 1 }
-        if r.input is .Some(n) { t.input += n }
-        if r.output is .Some(n) { t.output += n }
+        if r.input is .Some(n) { t.input += n; t.input_reports += 1 }
+        if r.output is .Some(n) { t.output += n; t.output_reports += 1 }
         if r.input is .None || r.output is .None { t.missing_tokens += 1 }
         if r.usd is .Some(n) { t.reported_usd += n } else { t.missing_cost += 1 }
     }
@@ -107,4 +109,30 @@ test "provider usage is optional, isolated by chat and free of provider messages
             assert p.attempts == 5 && p.cancelled == 1 && p.failed == 1 && p.input == 20 && p.output == 6
         } catch { Refused { why } => { assert why == "" } }
     }
+}
+
+/// Keep only a small, newest-first history for the current session in the UI.
+pub fn recent_usage(all: Vec<RunUsage>, chat: u64) -> Vec<RunUsage> {
+    let recent: Vec<RunUsage> = []
+    let i = all.len()
+    while i > 0 && recent.len() < 5 {
+        i -= 1
+        if all[i].chat == chat { recent.push(all[i].clone()) }
+    }
+    recent
+}
+
+test "partial usage distinguishes reported zero from missing and limits recent history" {
+    let all: Vec<RunUsage> = []
+    for i in 0..7 {
+        all.push(run_usage(1, .Claude, "fixture", "ok", i, r#"{"usage":{"input_tokens":0},"total_cost_usd":0}"#))
+        all.push(run_usage(2, .Codex, "other", "failed", i, r#"{"usage":{"output_tokens":5}}"#))
+    }
+    let totals = usage_totals(all, 1)
+    assert totals.input == 0 && totals.input_reports == 7 && totals.output_reports == 0
+    assert totals.missing_cost == 0 && totals.reported_usd == 0.0
+    let recent = recent_usage(all, 1)
+    assert recent.len() == 5 && recent[0].elapsed_ms == 6 && recent[4].elapsed_ms == 2
+    for run in recent { assert run.chat == 1 && run.model == "fixture" }
+    assert recent_usage(all, 3).is_empty()
 }
