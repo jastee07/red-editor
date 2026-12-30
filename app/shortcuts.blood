@@ -1,0 +1,235 @@
+/// Keys in the window: reading what was pressed, what it does, and the screen that changes it.
+namespace red
+
+/// The shortcuts screen, while it is open.
+pub struct ShortcutsPage {
+    /// The command that the next key pressed is for.
+    waiting: Option<Command> = .None
+    note: str = ""
+}
+
+/// A named or chorded key as it is saved, or "" for a key that cannot be a shortcut.
+fn pressed(key: ui.KeyIn, mods: ui.Mods) -> str {
+    let name = match key {
+        .Space => "space"
+        .Left => "left"
+        .Right => "right"
+        .Up => "up"
+        .Down => "down"
+        .Home => "home"
+        .End => "end"
+        .Delete | .Backspace => "delete"
+        .Char { ch } => std.text.lower(std.text.from_scalar(ch))
+        _ => ""
+    }
+    if name.is_empty() { return "" }
+    // Away from a Mac the Ctrl key arrives as `cmd`.
+    chord(name, mods.cmd, mods.ctrl, mods.opt, mods.shift)
+}
+
+/// The same for a typed character. Shift counts for letters; other characters already show it.
+fn typed(text: str, mods: ui.Mods) -> str {
+    if text == " " { return chord("space", false, false, false, mods.shift) }
+    let low = std.text.lower(text)
+    let letter = low != std.text.upper(text)
+    chord(low, false, false, mods.opt, letter && mods.shift)
+}
+
+/// A saved key in the form the window wants for a shortcut that works anywhere.
+fn parsed(key: str) -> Option<(ui.KeyIn, ui.Mods)> {
+    let rest = key.clone()
+    let mods = ui.Mods {}
+    if rest.starts_with("cmd+") { mods.cmd = true; rest = rest[4..].clone() }
+    if rest.starts_with("ctrl+") { mods.ctrl = true; rest = rest[5..].clone() }
+    if rest.starts_with("opt+") { mods.opt = true; rest = rest[4..].clone() }
+    if rest.starts_with("shift+") { mods.shift = true; rest = rest[6..].clone() }
+    let named: ui.KeyIn = match rest {
+        "space" => .Space
+        "left" => .Left
+        "right" => .Right
+        "up" => .Up
+        "down" => .Down
+        "home" => .Home
+        "end" => .End
+        "delete" => .Delete
+        // A letter outside plain Latin still works once the timeline has been clicked.
+        _ => { if rest.len != 1 { return .None }; .Char { ch: rest.byte(0).to_u32() } }
+    }
+    .Some((named, mods))
+}
+
+/// Shortcuts held with Cmd work wherever the pointer last was. A text box keeps its own.
+fn everywhere(s: Model, mut v: ui.View<Msg>) {
+    for command in commands() {
+        for key in keys_of(s.settings.keys, command) {
+            if !key.starts_with("cmd+") { continue }
+            if parsed(key) is .Some((named, mods)) { v.key(named, mods, .Run { command }) }
+        }
+    }
+}
+
+/// Keys that work once the picture or the timeline has been clicked, so they never get in the way
+/// of typing.
+fn key_reply(s: Model, key: ui.KeyIn, mods: ui.Mods) -> ui.Reply<Msg> {
+    if key is .Escape { return .Send(.Point { what: .Clear }) }
+    let k = pressed(key, mods)
+    if command_for(s.settings.keys, k) is .Some(command) { .Send(.Run { command }) } else { .Pass }
+}
+
+fn text_reply(s: Model, text: str, mods: ui.Mods) -> ui.Reply<Msg> {
+    if command_for(s.settings.keys, typed(text, mods)) is .Some(command) { .Send(.Run { command }) } else { .Pass }
+}
+
+/// What a command means right now, or nothing.
+pub fn Model.message_for(s: Model, command: Command) -> Option<Msg> {
+    let moving = s.playing || s.starting
+    let m: Msg = match command {
+        .Play => .Play
+        .Back => .Seek { at: s.at - FPS }
+        .Stop => { if !moving { return .None }; .Play }
+        .Forward => if moving { .Faster } else { .Play }
+        .FrameBack => .Seek { at: s.at - 1 }
+        .FrameForward => .Seek { at: s.at + 1 }
+        .SecondBack => .Seek { at: s.at - FPS }
+        .SecondForward => .Seek { at: s.at + FPS }
+        .PreviousCut => .Seek { at: video_cut(s.shown, s.at, true) }
+        .NextCut => .Seek { at: video_cut(s.shown, s.at, false) }
+        .GoStart => .Seek { at: 0 }
+        .GoEnd => .Seek { at: s.shown.length() }
+        .Split => .Split
+        .Delete => .Remove
+        .Undo => .Undo
+        .Redo => .Redo
+        .Draw => .Pen
+        .Highlight => .Point { what: .Arm }
+        .Import => .AddFiles
+        .Export => { if s.percent is .Some(_) || s.shown.length() == 0 { return .None }; .Export }
+        .ZoomIn => .Closer { by: 1 }
+        .ZoomOut => .Closer { by: -1 }
+        .ZoomFit => .FitZoom
+    }
+    .Some(move m)
+}
+
+/// Keeps changed shortcuts, here and for the next time Red opens.
+priv fn Model.keep_keys(mut s: Model, move keys: Vec<Rebound>) needs { std.sys.Fs } {
+    s.settings.keys = keys.clone()
+    if s.settings_path.is_empty() { return }
+    // Another window may have saved other settings since.
+    let saved = load_settings(s.settings_path)
+    saved.keys = move keys
+    try { save_settings(s.settings_path, saved)? } catch { Refused { why } => s.notice = why.clone() }
+}
+
+/// `key` was pressed while a command was waiting for one.
+pub fn Model.record_key(mut s: Model, key: str) needs { std.sys.Fs } {
+    let .Some(page) = s.shortcuts else { return }
+    let .Some(command) = page.waiting else { return }
+    if key.is_empty() { return }
+    let changes = s.settings.keys.clone()
+    let mac = std.os.macos()
+    let note = if rebind(mut changes, command, key.clone()) is .Some(other) {
+        let left = if keys_of(changes, other).is_empty() { "which now has no shortcut" } else { "which keeps ${shortcut_names(changes, other, mac)}" }
+        "${key_name(key, mac)} moved from \"${other.label()}\", ${left}."
+    } else { "" }
+    s.keep_keys(move changes)
+    s.shortcuts = .Some(ShortcutsPage { note: move note })
+}
+
+pub fn Model.reset_keys(mut s: Model) needs { std.sys.Fs } {
+    s.keep_keys([])
+    s.shortcuts = .Some(ShortcutsPage { note: "Every shortcut is back to the usual one." })
+}
+
+fn shortcuts_screen(s: Model, page: ShortcutsPage, h: f32, mut v: ui.View<Msg>) {
+    let mac = std.os.macos()
+    let waiting = page.waiting
+    v.col("page", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(c_room()) }) }) { mut v =>
+        let card = v.style(ui.Style { bg: .Some(c_panel()), radius: 12.0, pad: ui.Insets.all(22.0) })
+        v.col("card", ui.Box { w: .Fixed(640.0), gap: 10.0, style: card }) { mut v =>
+            v.row("head", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                v.text("title", "Shortcuts", words(mut v, 22.0, ui.FACE_SEMIBOLD, c_ink()))
+                v.space()
+                if s.settings.keys.is_empty() { faded(mut v, "reset-off", "Reset to default") } else { press(mut v, "reset", "Reset to default", .Plain, .ResetShortcuts) }
+                press(mut v, "done", "Done", .Main, .Shortcuts)
+            }
+            let help = if waiting is .Some(c) { "Press the new keys for \"${c.label()}\". Escape keeps the old ones." } else { "Click a shortcut to change it. These start out like Final Cut Pro." }
+            v.text("help", help, words(mut v, 13.0, ui.FACE_REGULAR, if waiting is .Some(_) { c_ink() } else { c_soft() }))
+            if !page.note.is_empty() { v.text("note", page.note.clone(), words(mut v, 13.0, ui.FACE_MEDIUM, c_words())) }
+            if !s.notice.is_empty() { v.text("notice", s.notice.clone(), words(mut v, 13.0, ui.FACE_MEDIUM, c_grease())) }
+            v.scroll("list", ui.Box { w: .Fill, h: .Fixed(std.f32.max(h - 220.0, 160.0)), gap: 4.0 }) { mut v =>
+                let group = ""
+                for command in commands() {
+                    if command.group() != group {
+                        group = command.group()
+                        v.text("g${command}", group, words(mut v, 12.0, ui.FACE_SEMIBOLD, c_soft()))
+                    }
+                    v.row("r${command}", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                        v.text("what", command.label(), words(mut v, 13.0, ui.FACE_REGULAR, c_ink()))
+                        v.space()
+                        let on = waiting == .Some(command)
+                        let label = if on { "Press keys…" } else { shortcut_names(s.settings.keys, command, mac) }
+                        press(mut v, "key", label, if on { .On } else { .Plain }, .Rebind { command })
+                            // The button that was clicked has the keyboard, so the new keys arrive here.
+                            if on { v.on_input { move e =>
+                                match e.kind {
+                                    .Key { key, .. } => if key is .Escape { .Send(.KeepShortcut) } else { .Send(.Recorded { key: pressed(key, e.mods) }) }
+                                    .Text { text } => .Send(.Recorded { key: typed(text, e.mods) })
+                                    _ => .Pass
+                                }
+                            } }
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "keys are read from presses and typing alike" {
+    let none = ui.Mods {}
+    assert pressed(.Char { ch: 'b' }, ui.Mods { cmd: true }) == "cmd+b"
+    assert pressed(.Backspace, none) == "delete" && pressed(.Tab, none) == ""
+    assert typed("s", none) == "s" && typed(" ", none) == "space"
+    assert typed("Z", ui.Mods { shift: true }) == "shift+z" && typed("S", none) == "s"
+    assert typed("+", ui.Mods { shift: true }) == "+"
+    for command in commands() {
+        for key in command.defaults() {
+            if parsed(key) is .Some((named, mods)) { assert pressed(named, mods) == key } else { assert false }
+        }
+    }
+}
+
+test "a shortcut is changed, saved and reset" {
+    provide { std.sys.MemFs } {
+        let s = Model.open("/v", Project { edit: Edit.start(.Youtube) }, Talk {}, "")
+        s.use_settings("/h/.red/settings.json")
+        let cmds = ui.Cmds.new<Msg>()
+        update(mut s, .Shortcuts, mut cmds)
+        update(mut s, .Rebind { command: .Split }, mut cmds)
+        update(mut s, .Recorded { key: "x" }, mut cmds)
+        assert command_for(s.settings.keys, "x") == .Some(.Split) && command_for(s.settings.keys, "cmd+b") is .None
+        assert keys_of(load_settings("/h/.red/settings.json").keys, .Split) == ["x"]
+        update(mut s, .ResetShortcuts, mut cmds)
+        assert load_settings("/h/.red/settings.json").keys.is_empty()
+        update(mut s, .Shortcuts, mut cmds)
+        assert s.shortcuts is .None
+    }
+}
+
+test "K only stops, and L plays before it speeds up" {
+    provide { std.sys.MemFs } {
+        let e = Edit.start(.Youtube)
+        e.tracks[0].clips.push(Clip { id: 5, start: 0, len: 90 })
+        let s = Model.open("/v", Project { edit: e.clone() }, Talk {}, "")
+        let cmds = ui.Cmds.new<Msg>()
+        assert s.message_for(.Stop) is .None
+        update(mut s, .Run { command: .Forward }, mut cmds)
+        assert s.starting && s.rate == 1
+        update(mut s, .Run { command: .Forward }, mut cmds)
+        assert s.rate == 2
+        update(mut s, .Run { command: .Stop }, mut cmds)
+        assert !s.starting
+        update(mut s, .Run { command: .SecondForward }, mut cmds)
+        assert s.at == FPS
+    }
+}

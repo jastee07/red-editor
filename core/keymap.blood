@@ -1,0 +1,199 @@
+/// The keyboard shortcuts: what can be done from a key, the keys it starts with, and the person's own
+/// changes. The defaults follow Final Cut Pro where it has the same thing. A key is written as text,
+/// such as "cmd+shift+z" or "space", so it can be saved and compared. "cmd" is Ctrl away from a Mac.
+namespace red
+
+@derive(Copy, Eq, Show)
+pub enum Command {
+    Play, Back, Stop, Forward, FrameBack, FrameForward, SecondBack, SecondForward, PreviousCut, NextCut, GoStart, GoEnd
+    Split, Delete, Undo, Redo
+    Draw, Highlight
+    Import, Export, ZoomIn, ZoomOut, ZoomFit
+}
+
+/// Every command, in the order the shortcuts screen lists them.
+pub fn commands() -> Vec<Command> {
+    [
+        .Play, .Back, .Stop, .Forward, .FrameBack, .FrameForward, .SecondBack, .SecondForward, .PreviousCut, .NextCut, .GoStart, .GoEnd
+        .Split, .Delete, .Undo, .Redo
+        .Draw, .Highlight
+        .Import, .Export, .ZoomIn, .ZoomOut, .ZoomFit
+    ]
+}
+
+/// The heading a command is listed under.
+pub fn Command.group(c: Command) -> str {
+    match c {
+        .Play | .Back | .Stop | .Forward | .FrameBack | .FrameForward | .SecondBack | .SecondForward | .PreviousCut | .NextCut | .GoStart | .GoEnd => "Watch and move"
+        .Split | .Delete | .Undo | .Redo => "Edit"
+        .Draw | .Highlight => "Notes for your editor"
+        .Import | .Export | .ZoomIn | .ZoomOut | .ZoomFit => "Project and view"
+    }
+}
+
+pub fn Command.label(c: Command) -> str {
+    match c {
+        .Play => "Play or pause"
+        .Back => "Jump back a second"
+        .Stop => "Stop"
+        .Forward => "Play, then faster"
+        .FrameBack => "Back one frame"
+        .FrameForward => "Forward one frame"
+        .SecondBack => "Back one second"
+        .SecondForward => "Forward one second"
+        .PreviousCut => "Previous cut"
+        .NextCut => "Next cut"
+        .GoStart => "Go to the start"
+        .GoEnd => "Go to the end"
+        .Split => "Split the clip"
+        .Delete => "Delete the clip"
+        .Undo => "Undo"
+        .Redo => "Redo"
+        .Draw => "Draw on the picture"
+        .Highlight => "Highlight part of the timeline"
+        .Import => "Import media"
+        .Export => "Export"
+        .ZoomIn => "Zoom the timeline in"
+        .ZoomOut => "Zoom the timeline out"
+        .ZoomFit => "Show the whole timeline"
+    }
+}
+
+/// The keys a command has until the person changes them.
+pub fn Command.defaults(c: Command) -> Vec<str> {
+    match c {
+        .Play => ["space"]
+        .Back => ["j"]
+        .Stop => ["k"]
+        .Forward => ["l"]
+        .FrameBack => ["left"]
+        .FrameForward => ["right"]
+        .SecondBack => ["shift+left"]
+        .SecondForward => ["shift+right"]
+        .PreviousCut => ["up"]
+        .NextCut => ["down"]
+        .GoStart => ["home"]
+        .GoEnd => ["end"]
+        .Split => ["cmd+b", "s"]
+        .Delete => ["delete"]
+        .Undo => ["cmd+z"]
+        .Redo => ["cmd+shift+z"]
+        .Draw => ["shift+d"]
+        .Highlight => ["h"]
+        .Import => ["cmd+i"]
+        .Export => ["cmd+e"]
+        .ZoomIn => ["cmd+="]
+        .ZoomOut => ["cmd+-"]
+        .ZoomFit => ["shift+z"]
+    }
+}
+
+/// A command the person gave other keys, or none. It is saved by name so an old file still reads.
+@derive(Eq, Show, std.Json)
+pub struct Rebound { pub command: str, pub keys: Vec<str> = [] }
+
+pub fn keys_of(changes: Vec<Rebound>, c: Command) -> Vec<str> {
+    let name = c.id()
+    for one in changes { if one.command == name { return one.keys.clone() } }
+    c.defaults()
+}
+
+/// What `key` does, if anything.
+pub fn command_for(changes: Vec<Rebound>, key: str) -> Option<Command> {
+    for c in commands() { if keys_of(changes, c).contains(key.clone()) { return .Some(c) } }
+    .None
+}
+
+/// The name a command is saved under.
+pub fn Command.id(c: Command) -> str { "${c}".replace("Command.", "") }
+
+/// Saves `keys` for `c`, or forgets the change when they are the usual ones.
+priv fn put(mut changes: Vec<Rebound>, c: Command, move keys: Vec<str>) {
+    let name = c.id()
+    if changes.find_index({ o => o.command == name }) is .Some(i) { let _ = changes.try_remove(i) }
+    if keys != c.defaults() { changes.push(Rebound { command: name, keys: move keys }) }
+}
+
+/// Gives `c` the key `key` in place of the ones it had. Returns the command that key was taken from.
+pub fn rebind(mut changes: Vec<Rebound>, c: Command, key: str) -> Option<Command> {
+    let taken: Option<Command> = .None
+    for other in commands() {
+        if other == c { continue }
+        let had = keys_of(changes, other)
+        if !had.contains(key.clone()) { continue }
+        put(mut changes, other, [k.clone() for k in had if k != key])
+        taken = .Some(other)
+    }
+    put(mut changes, c, [key.clone()])
+    taken
+}
+
+/// A key and what is held with it, written the way they are saved.
+pub fn chord(key: str, cmd: bool, ctrl: bool, opt: bool, shift: bool) -> str {
+    let out = ""
+    if cmd { out.push("cmd+") }
+    if ctrl { out.push("ctrl+") }
+    if opt { out.push("opt+") }
+    if shift { out.push("shift+") }
+    out.push(key)
+    out
+}
+
+/// A saved key as a person reads it, such as "Cmd+Shift+Z".
+pub fn key_name(key: str, mac: bool) -> str {
+    let rest = key.clone()
+    let out: Vec<str> = []
+    for (held, name) in [("cmd+", if mac { "Cmd" } else { "Ctrl" }), ("ctrl+", "Ctrl"), ("opt+", if mac { "Option" } else { "Alt" }), ("shift+", "Shift")] {
+        if rest.starts_with(held) {
+            out.push(name.clone())
+            rest = rest[held.len..].clone()
+        }
+    }
+    out.push(match rest {
+        "space" => "Space"
+        "left" => "Left"
+        "right" => "Right"
+        "up" => "Up"
+        "down" => "Down"
+        "home" => "Home"
+        "end" => "End"
+        "delete" => "Delete"
+        _ => std.text.upper(rest)
+    })
+    std.text.join(out, "+")
+}
+
+pub fn shortcut_names(changes: Vec<Rebound>, c: Command, mac: bool) -> str {
+    let names = [key_name(k, mac) for k in keys_of(changes, c)]
+    if names.is_empty() { "None" } else { std.text.join(names, "  or  ") }
+}
+
+test "no key does two things to begin with" {
+    let seen: Vec<str> = []
+    for c in commands() {
+        for k in c.defaults() {
+            assert !seen.contains(k.clone())
+            seen.push(k.clone())
+        }
+    }
+    assert command_for([], "cmd+b") == .Some(.Split) && command_for([], "s") == .Some(.Split)
+    assert command_for([], "shift+d") == .Some(.Draw) && command_for([], "d") is .None
+}
+
+test "a new key moves from its old command, and the usual keys leave nothing saved" {
+    let changes: Vec<Rebound> = []
+    assert rebind(mut changes, .Split, "l") == .Some(.Forward)
+    assert command_for(changes, "l") == .Some(.Split) && keys_of(changes, .Forward).is_empty()
+    assert command_for(changes, "s") is .None && command_for(changes, "cmd+b") is .None
+    assert shortcut_names(changes, .Forward, true) == "None"
+    assert rebind(mut changes, .Forward, "l") == .Some(.Split)
+    assert changes.len() == 1 && changes[0].command == "Split" && keys_of(changes, .Split).is_empty()
+    assert rebind(mut changes, .Undo, "cmd+z") is .None && changes.len() == 1
+}
+
+test "keys are written and read back plainly" {
+    assert chord("z", true, false, false, true) == "cmd+shift+z"
+    assert key_name("cmd+shift+z", true) == "Cmd+Shift+Z"
+    assert key_name("cmd+b", false) == "Ctrl+B" && key_name("opt+[", false) == "Alt+["
+    assert key_name("cmd+=", true) == "Cmd+=" && key_name("shift+left", true) == "Shift+Left"
+}

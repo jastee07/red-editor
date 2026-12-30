@@ -105,15 +105,23 @@ Click the timeline or preview to focus the editor. While typing, spaces and lett
 | To do this | Press |
 | --- | --- |
 | Play or pause, returning to normal speed on resume | Space |
-| Speed up the preview without changing the export | L for 2×, 4×, then 8× |
+| Stop | K |
+| Play, then speed up the preview without changing the export | L for 1×, 2×, 4×, then 8× |
+| Jump back a second | J |
 | Split the selected clip or main video at the playhead | Cmd+B (Ctrl+B on Linux) or S |
 | Jump to the previous or next video cut | Up or Down |
 | Move one frame | Left or Right |
 | Move one second | Shift + Left or Right |
 | Jump to the first or last frame | Home or End |
-| Draw a note | D |
+| Draw a note | Shift+D |
+| Highlight part of the timeline | H |
 | Remove the selected clip | Delete |
 | Undo or redo | Cmd+Z or Cmd+Shift+Z (Ctrl on Linux) |
+| Import media | Cmd+I |
+| Export | Cmd+E |
+| Zoom the timeline in, out, or show all of it | Cmd+= , Cmd+- , Shift+Z |
+
+These follow Final Cut Pro. To change them, press **Shortcuts** above the picture, click a key and press the new one. A key already in use moves to the new command, and Red says which one lost it. **Reset to default** puts every shortcut back. J jumps back; it does not play in reverse.
 
 Up and Down stop at both edges of gaps and B-roll clips. They skip hidden video tracks, captions and music.
 

@@ -13,8 +13,8 @@ pub fn draw(s: Model, mut v: ui.View<Msg>) {
         v.col("start", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: root }) { mut v => start_screen(s, page, h, mut v) }
         return
     }
-    v.key(.Char { ch: 'b' }, ui.Mods { cmd: true }, .Split)
-    v.key(.Char { ch: 'b' }, ui.Mods { ctrl: true }, .Split)
+    if s.shortcuts is .Some(page) { shortcuts_screen(s, page, h, mut v); return }
+    everywhere(s, mut v)
     if s.booth.live() { v.key(.Space, ui.Mods {}, .Play) }
     v.row("root", ui.Box { w: .Fill, h: .Fill, style: root }) { mut v =>
         side(s, h, mut v)
@@ -555,6 +555,7 @@ priv fn top(s: Model, mut v: ui.View<Msg>) {
             press(mut v, "shape${i}", shapes[i].1, if shapes[i].0 == s.shown.format { .Plain } else { .Quiet }, .Shape { choice: i })
         }
         v.space()
+        press(mut v, "keys", "Shortcuts", .Quiet, .Shortcuts)
         if s.shown.length() > 0 { press(mut v, "copy", "New version", .Quiet, .NewVersion) }
         if s.project.can_undo() { press(mut v, "undo", "Undo", .Quiet, .Undo) } else { faded(mut v, "undo-off", "Undo") }
         if s.project.can_redo() { press(mut v, "redo", "Redo", .Quiet, .Redo) } else { faded(mut v, "redo-off", "Redo") }
@@ -634,8 +635,8 @@ priv fn stage(s: Model, w: f32, h: f32, mut v: ui.View<Msg>) {
                 .Down { button: .Left, .. } => if pen { .Send(.PenDown { x, y }) } else { .Send(.Play) }
                 .Move => if drawing { .Send(.PenMove { x, y }) } else { .Pass }
                 .Up { .. } | .Cancel => if drawing { .Send(.PenUp) } else { .Pass }
-                .Key { key, .. } => keys(s, key, e.mods)
-                .Text { text } => letter(text)
+                .Key { key, .. } => key_reply(s, key, e.mods)
+                .Text { text } => text_reply(s, text, e.mods)
                 _ => .Pass
             }
         }
@@ -644,7 +645,7 @@ priv fn stage(s: Model, w: f32, h: f32, mut v: ui.View<Msg>) {
 
 /// Move between picture changes without stopping on every caption or
 /// music cue. A gap has two edges. At a join, skip the current edge.
-priv fn video_cut(e: Edit, at: i64, back: bool) -> i64 {
+fn video_cut(e: Edit, at: i64, back: bool) -> i64 {
     let target = if back { 0i64 } else { std.num.max<i64>(0, e.length() - 1) }
     for track in e.tracks {
         if track.hidden || track.kind != .Video { continue }
@@ -681,37 +682,6 @@ test "cut navigation skips the current join, hidden video, text and music" {
     assert video_cut(e, 32, true) == 30 && video_cut(e, 32, false) == 40
     e.tracks[1].hidden = true
     assert video_cut(e, 0, false) == 20 && video_cut(e, 30, true) == 20
-}
-
-/// Keys that work once the picture or the timeline has been clicked, so they never get in the way
-/// of typing.
-priv fn keys(s: Model, key: ui.KeyIn, mods: ui.Mods) -> ui.Reply<Msg> {
-    let far: i64 = if mods.shift { FPS } else { 1 }
-    let command = mods.cmd || mods.ctrl
-    match key {
-        .Space => .Send(.Play)
-        .Left => .Send(.Seek { at: s.at - far })
-        .Right => .Send(.Seek { at: s.at + far })
-        .Up => .Send(.Seek { at: video_cut(s.shown, s.at, true) })
-        .Down => .Send(.Seek { at: video_cut(s.shown, s.at, false) })
-        .Home => .Send(.Seek { at: 0 })
-        .End => .Send(.Seek { at: s.shown.length() })
-        .Delete | .Backspace => .Send(.Remove)
-        .Escape => .Send(.Point { what: .Clear })
-        .Char { ch } => if command && ch == 'z' { .Send(if mods.shift { .Redo } else { .Undo }) } else { .Pass }
-        _ => .Pass
-    }
-}
-
-priv fn letter(text: str) -> ui.Reply<Msg> {
-    match text {
-        " " => .Send(.Play)
-        "l" | "L" => .Send(.Faster)
-        "s" => .Send(.Split)
-        "d" => .Send(.Pen)
-        "h" => .Send(.Point { what: .Arm })
-        _ => .Pass
-    }
 }
 
 priv fn transport(s: Model, mut v: ui.View<Msg>) {
@@ -798,8 +768,8 @@ priv fn bench(s: Model, w: f32, mut v: ui.View<Msg>) {
                 .Down { button: .Left, .. } => if armed || e.mods.shift { .Send(.Point { what: .Down { x, y, width: e.rect.w.to_f64() } }) } else { .Send(.Press { x, y, width: e.rect.w.to_f64() }) }
                 .Move => if marking { .Send(.Point { what: .Drag { x, y } }) } else if holding { .Send(.Drag { x }) } else { .Pass }
                 .Up { .. } | .Cancel => if marking { .Send(.Point { what: .Up }) } else if holding { .Send(.Release) } else { .Pass }
-                .Key { key, .. } => keys(s, key, e.mods)
-                .Text { text } => letter(text)
+                .Key { key, .. } => key_reply(s, key, e.mods)
+                .Text { text } => text_reply(s, text, e.mods)
                 _ => .Pass
             }
         }

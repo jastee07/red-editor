@@ -51,6 +51,8 @@ pub struct Settings {
     pub model: str = ""
     /// Project folders, the last one opened first.
     pub recent: Vec<str> = []
+    /// Keyboard shortcuts that differ from the usual ones.
+    pub keys: Vec<Rebound> = []
 }
 
 pub fn settings_file() -> str needs { std.sys.Env } {

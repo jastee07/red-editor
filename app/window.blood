@@ -117,6 +117,16 @@ pub enum Msg {
     Voice { what: VoiceMsg }
     Learn { what: LearnDo }
     Point { what: PointDo }
+    /// A shortcut was pressed.
+    Run { command: Command }
+    /// Opens the shortcuts screen, or leaves it.
+    Shortcuts
+    /// The next key pressed is for this command.
+    Rebind { command: Command }
+    Recorded { key: str }
+    KeepShortcut
+    ResetShortcuts
+    FitZoom
 }
 
 /// A drag on the timeline: what is held, and where the pointer went down.
@@ -220,6 +230,7 @@ pub struct Model {
     /// The words of editing, and pointing at the timeline.
     lesson: Lesson
     point: Pointer = Pointer {}
+    shortcuts: Option<ShortcutsPage> = .None
 }
 
 pub fn Model.open(root: str, project: Project, talk: Talk, shelf_dir: str) -> Model {
@@ -438,6 +449,10 @@ const HEADER: f64 = 92.0
 
 /// Handles one message.
 pub fn update(mut s: Model, move m: Msg, mut c: ui.Cmds<Msg>) needs { std.sys.Fs } {
+    if m is .Run { command } {
+        if s.shortcuts is .None && s.message_for(command) is .Some(next) { update(mut s, move next, mut c) }
+        return
+    }
     // While a voice is recorded nothing else may move the video. Space or a click on the picture stops.
     if s.booth.live() {
         match m {
@@ -476,12 +491,29 @@ pub fn update(mut s: Model, move m: Msg, mut c: ui.Cmds<Msg>) needs { std.sys.Fs
     // Return focus to the preview after a button click. Space and printable
     // letters still belong to a focused text field while typing.
     match m {
-        .Play | .Faster | .Use { .. } | .Split | .Remove | .Undo | .Redo | .Seek { .. } =>
+        .Play | .Faster | .Use { .. } | .Split | .Remove | .Undo | .Redo | .Seek { .. } | .FitZoom =>
             c.focus(ui.key("root").child("work").child("bench").child("field"))
         _ => ()
     }
     match move m {
         .Tick => ()
+        .Run { .. } => ()
+        .Shortcuts => {
+            s.notice = ""
+            if s.shortcuts is .Some(_) {
+                s.shortcuts = .None
+                c.focus(ui.key("root").child("work").child("bench").child("field"))
+            } else {
+                s.playing = false
+                s.starting = false
+                s.shortcuts = .Some(ShortcutsPage {})
+            }
+        }
+        .Rebind { command } => { if s.shortcuts is .Some(_) { s.shortcuts = .Some(ShortcutsPage { waiting: .Some(command) }) } }
+        .Recorded { key } => s.record_key(key)
+        .KeepShortcut => { if s.shortcuts is .Some(_) { s.shortcuts = .Some(ShortcutsPage {}) } }
+        .ResetShortcuts => s.reset_keys()
+        .FitZoom => s.zoom = 1
         .Analyze => s.analysis.start(s.project.edit)
         .PickProvider { choice } => {
             let provider = provider_at(choice)
