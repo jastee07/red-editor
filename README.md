@@ -136,6 +136,25 @@ In the full editor, open **Talk** and click **Sessions · Main**. Type a name su
 
 Each session has its own messages and remembers the last provider conversation. The timeline, pinned comments, drawings and comment replies are shared. Switching sessions does not undo edits or create another cut. Finish or stop the current request and send or clear any draft before switching. The active session is shared across windows for the project. Creating or renaming sessions upgrades `.red/talk.json` to format 12. Older builds cannot open that chat history. The timeline format stays unchanged.
 
+### Try alternatives without changing the cut
+
+Use `red propose FOLDER SCOPE` as the command for a separate MCP server. Pass SCOPE as one JSON argument. Read the current `version` and `revision` from `.red/project.json`. This example permits changes to the first second of the Text track and to seconds four through six of Main.
+
+```json
+{"version":1,"revision":7,"windows":[{"track":3,"from":0,"to":30},{"track":1,"from":120,"to":180}]}
+```
+
+Frame numbers start at zero and exclude the end frame. Use track IDs, not row numbers. Select whole clips. An edit that changes a clip crossing a boundary, ripples other clips outside the windows, changes track settings or touches a protected range is refused.
+
+The agent can use `look` to see the project overview, including timeline text, media names and comments. Add `"transcript":true` to allow the transcript tool across the project. To keep this workflow proposal-only, give the agent just this server with no shell, file writes or regular Red MCP connection. The normal Talk window and `red mcp` retain their usual editing permissions.
+
+Ask for three openings. The agent can dry-run each action list with `plan_edit` and save it with `propose_edit`, using a distinct summary for each. Each completed proposal survives a stopped agent in `.red/proposals.json`. The original timeline and undo history stay untouched.
+
+- `red proposals FOLDER` lists the saved proposals in ID order, starting at 1.
+- `red proposals FOLDER 2` shows the duration, warnings and affected clips.
+- `red proposals FOLDER 2 preview.mp4` renders the entire alternative to a new file.
+- `red proposals FOLDER 2 apply` applies it as one undoable change. Editing or switching versions invalidates proposals from the old revision, even after undo.
+
 ## Motion graphics
 
 Tell the agent what you want to see: "Count up to 12,000 when I say it", "Draw an arrow from the oven to the bread". It designs the graphic, times it to your words and puts it on the timeline.

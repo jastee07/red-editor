@@ -1,0 +1,129 @@
+/// The launcher supplies these limits. Tool arguments cannot widen them.
+namespace red
+
+@derive(Eq, Show, std.Json) @std.Json(deny_unknown_fields)
+pub struct EditWindow {
+    pub track: u64
+    pub from: i64
+    pub to: i64
+}
+
+@derive(Eq, Show, std.Json) @std.Json(deny_unknown_fields)
+pub struct ProposalScope {
+    pub version: u64
+    pub revision: u64
+    pub windows: Vec<EditWindow>
+    pub transcript: bool = false
+}
+
+@derive(std.Json) @std.Json(deny_unknown_fields)
+pub struct Proposal {
+    pub scope: ProposalScope
+    pub name: str
+    pub actions: Vec<Action>
+}
+
+pub fn ProposalScope.check(s: ProposalScope, p: Project) fails { Refused } {
+    check_revision(p, .Some(s.revision))?
+    if p.version != s.version { fail Refused { why: "The open version changed. Select the passage again." } }
+    if s.windows.is_empty() { fail Refused { why: "Select at least one track and range." } }
+    for w in s.windows {
+        if w.from < 0 || w.to <= w.from || w.to > p.edit.length() || p.edit.find_track(w.track) is .None {
+            fail Refused { why: "Choose existing tracks and nonempty frame ranges inside the video." }
+        }
+    }
+}
+
+/// Remove only clips wholly inside an approved window. The rest of the edit,
+/// including track order, source metadata and straddling clips, must match.
+priv fn outside(e: Edit, scope: ProposalScope) -> Edit {
+    let rest = e.clone()
+    rest.next_id = 0
+    for t in mut rest.tracks {
+        let track = t.id
+        t.clips.retain({ c =>
+            scope.windows.find_index({ w => w.track == track && w.from <= c.start && c.end() <= w.to }) is .None
+        })
+    }
+    rest
+}
+
+pub fn Proposal.candidate(a: Proposal, p: Project) -> Edit fails { Refused } {
+    a.scope.check(p)?
+    let e = p.edit.clone()
+    e.apply_all(a.actions)?
+    if e.fault() is .Some(why) { fail Refused { why } }
+    check_protected(p.edit, e)?
+    if outside(p.edit, a.scope) != outside(e, a.scope) {
+        fail Refused { why: "This changes material outside the selection. Include entire affected clips and tracks, including any shifted by a ripple." }
+    }
+    let same = e.clone()
+    same.next_id = p.edit.next_id
+    if same == p.edit { fail Refused { why: "That alternative makes no change." } }
+    e
+}
+
+priv fn proposal_path(root: str) -> str { std.path.join(red_dir(root), "proposals.json") }
+
+pub fn proposals(root: str) -> Vec<Proposal> needs { std.sys.Fs } fails { Refused } {
+    let path = proposal_path(root)
+    if !there(path) { return [] }
+    read_file<Vec<Proposal>>(path)?
+}
+
+/// Save one complete alternative per durable write. IDs are one-based and never reused.
+pub fn offer(root: str, scope: ProposalScope, args: EditArgs, save: bool) -> str needs { std.sys.Fs } fails { Refused } {
+    let turn = take_turn(root)?
+    defer std.sys.Fs.close_quiet(move turn)
+    let p = load(root)?
+    check_revision(p, args.expected_revision)?
+    let name = args.summary.trim()
+    if name.is_empty() || name.len > 120 { fail Refused { why: "Give the alternative a short name." } }
+    let a = Proposal { name, scope: scope.clone(), actions: args.actions.clone() }
+    let candidate = a.candidate(p)?
+    let report = preview_edit(root, p, a.name, a.actions)?
+    let json = std.json.encode<PlanReport>(report)
+    if !save { return json }
+    let all = proposals(root)?
+    for other in all {
+        if other.scope.version != scope.version || other.scope.revision != scope.revision { continue }
+        if other.name == a.name { fail Refused { why: "Use a different name for each alternative." } }
+        if other.candidate(p)? == candidate { fail Refused { why: "That alternative already exists." } }
+    }
+    all.push(move a)
+    write_file(proposal_path(root), std.json.encode<Vec<Proposal>>(all))?
+    "{\"id\":${all.len()},\"plan\":${json}}"
+}
+
+pub fn proposal_at(root: str, id: u64) -> Proposal needs { std.sys.Fs } fails { Refused } {
+    let all = proposals(root)?
+    if id == 0 || id > all.len() { fail Refused { why: "Choose a saved alternative by number." } }
+    all[id - 1].clone()
+}
+
+pub fn accept_proposal(root: str, id: u64) -> Project needs { std.sys.Fs } fails { Refused } {
+    let a = proposal_at(root, id)?
+    let p = load(root)?
+    let candidate = a.candidate(p)?
+    // change_at rechecks the revision under the project lock. A version switch
+    // also advances the revision. Do not replay actions against a different edit.
+    change_at(root, .Some(p.revision), .Editor, a.name, { mut e =>
+        if e != p.edit { return .Err(Refused { why: "The timeline changed. Review the alternatives again." }) }
+        e = candidate.clone()
+        .Ok(())
+    })?
+}
+
+pub fn ProposalScope.allows(s: ProposalScope, name: str) -> bool {
+    name == "look" || name == "plan_edit" || name == "propose_edit" || (s.transcript && name == "transcript")
+}
+
+pub fn scoped_tool(root: str, scope: ProposalScope, name: str, args: str) -> Reply
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Refused } {
+    if !scope.allows(name) { fail Refused { why: "This tool is unavailable in proposal mode." } }
+    if name == "propose_edit" || name == "plan_edit" {
+        return .Text(offer(root, scope, read_args<EditArgs>(args)?, name == "propose_edit")?)
+    }
+    scope.check(load(root)?)?
+    call_tool(root, name, args)?
+}

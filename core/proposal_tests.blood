@@ -1,0 +1,30 @@
+namespace red.proposal_tests
+
+test "selection limits and protections apply before an alternative is saved" {
+    provide { std.sys.MemFs } {
+        try {
+            red.open_project("/v", .Youtube)?
+            let p = red.change("/v", .You, "Titles", { mut e =>
+                try e.apply_all([.Text { text: "Hook", start: 0.0, duration: 1.0 }, .Text { text: "End", start: 1.0, duration: 1.0 }])
+            })?
+            let one = p.edit.tracks[2].clips[0].id
+            let two = p.edit.tracks[2].clips[1].id
+            let s = red.ProposalScope { version: p.version, revision: p.revision, windows: [red.EditWindow { track: 3, from: 0, to: 30 }] }
+            let args = red.EditArgs { summary: "Alternate", expected_revision: .Some(p.revision), actions: [.Set { clip: one, text: .Some("New") }] }
+            let bad = args.clone()
+            bad.actions.push(.Set { clip: two, text: .Some("Wrong") })
+            assert (try red.offer("/v", s, bad, true)) is .Err(_)
+            assert red.proposals("/v")?.is_empty() && red.load("/v")? == p
+            let _ = red.offer("/v", s, args, true)?
+            assert red.proposals("/v")?.len() == 1 && red.load("/v")? == p
+            let locked = red.set_protection("/v", .Some(p.revision), red.ProtectedRange { from: 29, to: 30 }, true)?
+            assert (try red.accept_proposal("/v", 1)) is .Err(_)
+            s.revision = locked.revision
+            args.expected_revision = .Some(locked.revision)
+            assert (try red.offer("/v", s, args, true)) is .Err(_)
+            assert red.proposals("/v")?.len() == 1 && red.load("/v")? == locked
+            s.version += 1
+            assert (try s.check(locked)) is .Err(_)
+        } catch { red.Refused { why } => { assert why == "" } }
+    }
+}
