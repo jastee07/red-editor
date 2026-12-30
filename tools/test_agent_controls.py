@@ -13,7 +13,7 @@ import json, pathlib, subprocess, sys, time
 prompt = sys.stdin.read()
 with pathlib.Path("../requests").open("a") as output:
     print(json.dumps([sys.argv, prompt]), file=output)
-if prompt.startswith(("Inspect", "Options")):
+if prompt.startswith(("Inspect", "Options", "Shorter")):
     assert "--resume" not in sys.argv and "one `edit`" not in prompt
     server = json.loads(sys.argv[sys.argv.index("--mcp-config") + 1])["mcpServers"]["red"]
     cmd = [server["command"], *server["args"]]
@@ -33,7 +33,12 @@ if prompt.startswith(("Inspect", "Options")):
         assert scope["limit"] == 3 and scope["windows"] == [{"track":3,"from":0,"to":90}]
         p = json.loads(pathlib.Path(".red/project.json").read_text())
         clip = p["edit"]["tracks"][2]["clips"][0]["id"]
-        for i, title in enumerate(["On the road", "A weekend on the road", "Where next?", "Extra"]):
+        titles = ["On the road", "A weekend on the road", "Where next?", "Extra"]
+        if prompt.startswith("Shorter"):
+            assert "Refine option 1" in prompt and "On the road" in prompt
+            assert "A weekend on the road" not in prompt and "Where next?" not in prompt
+            titles = ["Road trip"]
+        for i, title in enumerate(titles):
             call("propose_edit", i == 3, expected_revision=p["revision"], summary=title,
                  actions=[dict(do="set", clip=clip, text=title)])
     pathlib.Path("../" + cmd[1]).touch()
@@ -126,6 +131,17 @@ def test_window(red, folder, env):
         click(46, 226)  # Preview first choice
         time.sleep(3)
         assert state.read_bytes() == before
+        saved = project / ".red/proposals.json"
+        original = json.loads(saved.read_text())
+        click(176, 226)  # Refine first choice
+        send("Shorter")
+        recorded(7)
+        revised = json.loads(saved.read_text())
+        assert len(revised) == 4 and revised[:3] == original and revised[3]["name"] == "Road trip"
+        assert revised[0]["scope"]["batch"] != revised[3]["scope"]["batch"]
+        assert state.read_bytes() == before
+        click(250, 93)
+        click(46, 226)  # The original option can still be previewed and applied.
         click(110, 226)  # Apply
         wait_until(lambda: state.read_bytes() != before, "apply preview", process)
         assert json.loads(state.read_text())["edit"]["tracks"][2]["clips"][0]["text"] == "On the road"
@@ -137,4 +153,4 @@ def test_window(red, folder, env):
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp, display(Path(tmp)) as environment:
         test_window(Path(sys.argv[1]).resolve(), Path(tmp), environment)
-    print("Passed model, instructions, retry, cancellation usage, restricted modes, preview and undo checks.")
+    print("Passed model, instructions, retry, cancellation, usage, restricted modes, refinement, preview and undo checks.")
