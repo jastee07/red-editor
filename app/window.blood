@@ -128,6 +128,13 @@ pub enum Msg {
     ResetShortcuts
     FitZoom
     Source { what: SourceDo }
+    /// Cuts the clip off before or after the playhead.
+    Trim { start: bool }
+    Copy
+    Paste
+    Duplicate
+    /// Cmd-click on the timeline: picks a clip as well as the ones already picked.
+    Pick { x: f64, y: f64, width: f64 }
 }
 
 /// A drag on the timeline: what is held, and where the pointer went down.
@@ -164,6 +171,9 @@ pub struct Model {
     /// Play was pressed and the sound is still being mixed.
     starting: bool = false
     selected: u64 = 0
+    /// Clips picked besides `selected`.
+    also: Vec<u64> = []
+    clipboard: Vec<Copied> = []
     pen: bool = false
     drawing: bool = false
     strokes: Vec<Stroke> = []
@@ -306,13 +316,16 @@ pub fn Model.take(mut s: Model, move p: Project) needs { std.sys.Fs } {
     s.line = .None
     s.struck = []
     let kept = s.selected
+    let others = [id for id in s.also if s.shown.find_clip(id) is .Some(_)]
     s.choose(if s.shown.find_clip(kept) is .None { 0 } else { kept })
+    s.also = move others
     s.at = std.num.clamp<i64>(s.at, 0, std.num.max<i64>(s.shown.length() - 1, 0))
 }
 
 /// Selects clip `id`, or nothing for 0.
 pub fn Model.choose(mut s: Model, id: u64) {
     s.selected = id
+    s.also = []
     s.wording = if s.shown.find_clip(id) is .Some((ti, ci)) { s.shown.tracks[ti].clips[ci].text.clone() } else { "" }
 }
 
@@ -512,7 +525,7 @@ pub fn update(mut s: Model, move m: Msg, mut c: ui.Cmds<Msg>) needs { std.sys.Fs
         _ => ()
     }
     match m {
-        .Play | .Faster | .Use { .. } | .Split | .Remove | .Undo | .Redo | .Seek { .. } | .FitZoom =>
+        .Play | .Faster | .Use { .. } | .Split | .Trim { .. } | .Copy | .Paste | .Duplicate | .Remove | .Undo | .Redo | .Seek { .. } | .FitZoom =>
             c.focus(ui.key("root").child("work").child("bench").child("field"))
         _ => ()
     }
@@ -725,8 +738,24 @@ pub fn update(mut s: Model, move m: Msg, mut c: ui.Cmds<Msg>) needs { std.sys.Fs
             s.act("Split a clip", [.Split { clip: id, at: seconds(s.at) }])
         }
         .Remove => {
+            if !s.also.is_empty() { s.remove_chosen(); return }
             let .Some((ti, _)) = s.shown.find_clip(s.selected) else { s.notice = "Click a clip first."; return }
             s.act("Removed a clip", [.Remove { clip: s.selected, ripple: is_main(s.shown, ti) }])
+        }
+        .Trim { start } => s.trim_here(start)
+        .Copy => {
+            let what = s.shown.lift_copies(s.chosen())
+            if what.is_empty() { s.notice = "Click a clip first."; return }
+            s.notice = if what.len() == 1 { "Copied a clip. Paste puts it at the playhead." } else { "Copied ${what.len()} clips. Paste puts them at the playhead." }
+            s.clipboard = move what
+        }
+        .Paste => s.paste()
+        .Duplicate => s.duplicate()
+        .Pick { x, y, width } => {
+            let all = lanes(s.shown, LANES)
+            let scale = Scale.around(s.shown.length(), s.zoom, s.at, width)
+            if y < RULER { return }
+            if grab(s.shown, all, scale, x, y - RULER) is .Clip { id, .. } { s.pick(id) }
         }
         .Undo => s.go(true)
         .Redo => s.go(false)
@@ -994,6 +1023,75 @@ priv fn Model.under(s: Model) -> u64 {
     0
 }
 
+/// The clips that are picked.
+pub fn Model.chosen(s: Model) -> Vec<u64> {
+    let out: Vec<u64> = []
+    if s.selected != 0 { out.push(s.selected) }
+    for id in s.also { out.push(id) }
+    out
+}
+
+/// Adds a clip to what is picked, or takes it back out.
+priv fn Model.pick(mut s: Model, id: u64) {
+    if s.also.find_index({ o => o == id }) is .Some(i) { let _ = s.also.try_remove(i); return }
+    if s.selected == id {
+        let next = s.also.try_remove(0) ?? 0
+        let others = s.also.clone()
+        s.choose(next)
+        s.also = move others
+        return
+    }
+    if s.selected == 0 { s.choose(id) } else { s.also.push(id) }
+}
+
+priv fn Model.remove_chosen(mut s: Model) needs { std.sys.Fs } {
+    let ids = s.chosen()
+    s.playing = false
+    s.starting = false
+    try {
+        let p = change(s.root, .You, "Removed ${ids.len()} clips", { mut e => try { e.remove_all(ids)? } })?
+        s.notice = ""
+        s.take(move p)
+    } catch { Refused { why } => s.notice = why.clone() }
+}
+
+priv fn Model.trim_here(mut s: Model, start: bool) needs { std.sys.Fs } {
+    let id = s.under()
+    let .Some((ti, ci)) = s.shown.find_clip(id) else { s.notice = "Put the playhead on a clip first."; return }
+    let c = s.shown.tracks[ti].clips[ci].clone()
+    if s.at <= c.start || s.at >= c.end() { s.notice = "Put the playhead inside the clip first."; return }
+    let ripple = is_main(s.shown, ti)
+    let edge: Option<f64> = .Some(seconds(s.at))
+    if start {
+        s.act("Trimmed the start of a clip", [.Trim { clip: id, start: edge, ripple }])
+        // The rest of the clip has moved up to where it began.
+        if ripple && s.notice.is_empty() { s.at = c.start }
+    } else { s.act("Trimmed the end of a clip", [.Trim { clip: id, end: edge, ripple }]) }
+}
+
+priv fn Model.paste(mut s: Model) needs { std.sys.Fs } {
+    if s.clipboard.is_empty() { s.notice = "Copy a clip first."; return }
+    let (what, at) = (s.clipboard.clone(), s.at)
+    s.playing = false
+    s.starting = false
+    try {
+        let p = change(s.root, .You, "Pasted", { mut e => try { let _ = e.paste(what, at)? } })?
+        s.notice = ""
+        s.take(move p)
+    } catch { Refused { why } => s.notice = why.clone() }
+}
+
+priv fn Model.duplicate(mut s: Model) needs { std.sys.Fs } {
+    let ids = s.chosen()
+    s.playing = false
+    s.starting = false
+    try {
+        let p = change(s.root, .You, "Duplicated", { mut e => try { let _ = e.duplicate(ids)? } })?
+        s.notice = ""
+        s.take(move p)
+    } catch { Refused { why } => s.notice = why.clone() }
+}
+
 /// Refresh the Footage list away from the draw path, including photos
 /// and previously analysed files that never pass through the job queue.
 pub fn Model.check_files(mut s: Model) -> bool needs { std.sys.Fs } {
@@ -1090,6 +1188,44 @@ test "play cancels a pending fast start and recording locks the edit" {
         assert s.booth.live() && s.wants.is_empty() && s.at == 25
         update(mut s, .Play, mut cmds)
         assert s.booth.halt && !s.starting
+    }
+}
+
+test "trim to the playhead, pick two, copy and paste, and delete them together" {
+    provide { std.sys.MemFs } {
+        try {
+            open_project("/v", .Youtube)?
+            let p = change("/v", .You, "Set up", { mut e =>
+                e.media.push(Media { id: 50, name: "a.mp4", path: "footage/a.mp4", kind: .Video, frames: 900, w: 16, h: 9, sound: true })
+                e.next_id = 51
+                try {
+                    let _ = e.put(.Append, 50, 0, 0, 90)?
+                    let _ = e.put(.Append, 50, 0, 100, 160)?
+                }
+            })?
+            let s = Model.open("/v", p, Talk {}, "")
+            let cmds = ui.Cmds.new<Msg>()
+            s.at = 30
+            update(mut s, .Trim { start: true }, mut cmds)
+            assert s.notice == "" && s.shown.length() == 120 && s.at == 0 && s.shown.tracks[0].clips[0].src_in == 30
+            s.at = 40
+            update(mut s, .Trim { start: false }, mut cmds)
+            assert s.shown.length() == 100
+            let (a, b) = (s.shown.tracks[0].clips[0].id, s.shown.tracks[0].clips[1].id)
+            s.choose(a)
+            s.pick(b)
+            assert s.chosen() == [a, b]
+            update(mut s, .Copy, mut cmds)
+            s.at = 99
+            s.choose(0)
+            s.at = 100
+            update(mut s, .Paste, mut cmds)
+            assert s.shown.length() == 200
+            s.choose(a)
+            s.pick(b)
+            update(mut s, .Remove, mut cmds)
+            assert s.notice == "" && s.shown.length() == 100 && s.chosen().is_empty()
+        } catch { Refused { why } => { assert why == "" } }
     }
 }
 

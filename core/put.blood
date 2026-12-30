@@ -75,6 +75,108 @@ pub fn Edit.put(mut e: Edit, how: How, media: u64, at: i64, from: i64, to: i64) 
 
 priv fn spans(e: Edit, ti: u64) -> Vec<(u64, i64, i64)> { [(c.media, c.start, c.len) for c in e.tracks[ti].clips] }
 
+/// A clip taken from the timeline, to be put down again.
+pub struct Copied { pub clip: Clip, pub track: u64 }
+
+/// The clips named, in timeline order, as they can be pasted.
+pub fn Edit.lift_copies(e: Edit, ids: Vec<u64>) -> Vec<Copied> {
+    let out: Vec<Copied> = []
+    for t in e.tracks { for c in t.clips { if ids.contains(c.id) { out.push(Copied { clip: c.clone(), track: t.id }) } } }
+    out
+}
+
+/// Puts copied clips down with the first of them at `at`, as far apart as they were. Main footage
+/// makes room for itself. A layer whose place is taken goes on a free track. Returns the new ids.
+pub fn Edit.paste(mut e: Edit, what: Vec<Copied>, at: i64) -> Vec<u64> fails { Refused } {
+    if what.is_empty() { fail Refused { why: "Copy a clip first." } }
+    let main = main_track(e)?
+    let first = what[0].clip.start
+    for one in what { first = std.num.min<i64>(first, one.clip.start) }
+    let (from, to) = (at, at)
+    for one in what {
+        if one.track == main { to = std.num.max<i64>(to, at + one.clip.end() - first) }
+    }
+    if to > from && e.find_track(main) is .Some(ti) && !clear_from(e.tracks[ti], from, to) { make_room(mut e, at, to - from) }
+    let made: Vec<u64> = []
+    for one in what {
+        if one.clip.media != 0 && e.find_media(one.clip.media) is .None { fail Refused { why: "The file for a copied clip is no longer in this video." } }
+        let c = one.clip.clone()
+        c.id = e.new_id()
+        c.start = at + one.clip.start - first
+        // A copy starts and ends clean rather than blending with what is beside it.
+        c.crossfade = 0
+        c.dissolve = 0
+        let (start, end) = (c.start, c.end())
+        let home = e.find_track(one.track)
+        let kind = if home is .Some(ti) { e.tracks[ti].kind } else if one.clip.media == 0 { TrackKind.Text } else { TrackKind.Video }
+        let found: Option<u64> = if home is .Some(ti) && clear_from(e.tracks[ti], start, end) { .Some(one.track) } else { .None }
+        if found is .None {
+            for t in e.tracks { if t.kind == kind && t.id != main && !t.hidden && !t.muted && clear_from(t, start, end) { found = .Some(t.id); break } }
+        }
+        let track = if found is .Some(id) { id } else {
+            let id = e.next_id
+            let name = match kind { .Video => "B-roll", .Audio => "Sound", .Text => "Text" }
+            e.apply(.AddTrack { name, kind, music: false })?
+            id
+        }
+        let .Some(ti) = e.find_track(track) else { fail Refused { why: "There is no track ${track}." } }
+        made.push(c.id)
+        settle(mut e, ti, move c)?
+    }
+    made
+}
+
+/// Copies the clips and puts the copies right after them.
+pub fn Edit.duplicate(mut e: Edit, ids: Vec<u64>) -> Vec<u64> fails { Refused } {
+    let what = e.lift_copies(ids)
+    if what.is_empty() { fail Refused { why: "Click a clip first." } }
+    let end: i64 = 0
+    for one in what { end = std.num.max<i64>(end, one.clip.end()) }
+    e.paste(what, end)?
+}
+
+/// Removes clips. On the main track the video closes up over them.
+pub fn Edit.remove_all(mut e: Edit, ids: Vec<u64>) fails { Refused } {
+    let main = main_track(e)?
+    let layers: Vec<u64> = []
+    let footage: Vec<(i64, u64)> = []
+    for t in e.tracks {
+        for c in t.clips {
+            if !ids.contains(c.id) { continue }
+            if t.id == main { footage.push((c.start, c.id)) } else { layers.push(c.id) }
+        }
+    }
+    if layers.is_empty() && footage.is_empty() { fail Refused { why: "Click a clip first." } }
+    for id in layers { e.apply(.Remove { clip: id, ripple: false })? }
+    // From the end, so that closing one gap does not move the next.
+    for i in 0..footage.len() {
+        let id = footage[footage.len() - 1 - i].1
+        e.apply(.Remove { clip: id, ripple: true })?
+    }
+}
+
+test "copy, paste and duplicate keep the spacing and never land on top of a clip" {
+    let e = Edit.start(.Youtube)
+    e.media.push(Media { id: 10, name: "a", path: "footage/a.mp4", kind: .Video, frames: 900, w: 16, h: 9, sound: true })
+    e.next_id = 20
+    try {
+        let _ = e.put(.Append, 10, 0, 0, 60)?
+        let _ = e.put(.Append, 10, 0, 100, 130)?
+        let _ = e.put(.Layer, 10, 10, 0, 20)?
+        let ids: Vec<u64> = [e.tracks[0].clips[0].id, e.tracks[1].clips[0].id]
+        let made = e.duplicate(ids)?
+        assert made.len() == 2 && e.fault() is .None
+        assert spans(e, 0) == [(10u64, 0i64, 60i64), (10, 60, 60), (10, 120, 30)]
+        assert spans(e, 1) == [(10u64, 10i64, 20i64), (10, 70, 20)]
+        e.remove_all(made)?
+        assert spans(e, 0) == [(10u64, 0i64, 60i64), (10, 60, 30)] && spans(e, 1) == [(10u64, 10i64, 20i64)]
+        // Pasting at the end needs no room made.
+        let held = e.lift_copies([e.tracks[0].clips[1].id])
+        let _ = e.paste(held, 90)?
+        assert e.length() == 120
+    } catch { Refused { why } => { assert why == "" } }
+}
+
 test "add, insert, layer and overwrite each keep what they should" {
     let e = Edit.start(.Youtube)
     e.media.push(Media { id: 10, name: "a", path: "footage/a.mp4", kind: .Video, frames: 900, w: 16, h: 9, sound: true })

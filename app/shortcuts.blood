@@ -128,7 +128,12 @@ pub fn Model.message_for(s: Model, command: Command) -> Option<Msg> {
         .GoStart => .Seek { at: 0 }
         .GoEnd => .Seek { at: s.shown.length() }
         .Split => .Split
+        .TrimStart => .Trim { start: true }
+        .TrimEnd => .Trim { start: false }
         .Delete => .Remove
+        .Copy => .Copy
+        .Paste => .Paste
+        .Duplicate => .Duplicate
         .Undo => .Undo
         .Redo => .Redo
         .Draw => .Pen
