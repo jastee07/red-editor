@@ -164,6 +164,9 @@ pub enum Msg {
     NewTrack { kind: TrackKind }
     Step { at: u64 }
     ToggleSteps
+    SideMore
+    EditMore
+    ShapeList
     CheckVideo
     CloseCheck
     Goto { at: i64, clip: u64 }
@@ -290,8 +293,13 @@ pub struct Model {
     lesson: Lesson
     point: Pointer = Pointer {}
     shortcuts: Option<ShortcutsPage> = .None
-    /// The step being worked on.
+    /// The step picked by hand, and where the video was when it was picked.
     step: u64 = 0
+    step_from: Option<u64> = .None
+    /// The less used buttons are showing: in the side panel, the timeline bar and the shape list.
+    side_more: bool = false
+    edit_more: bool = false
+    shapes_open: bool = false
     steps_hidden: bool = false
     snap_off: bool = false
     /// The row of built-in sounds is showing.
@@ -929,7 +937,10 @@ pub fn update(mut s: Model, move m: Msg, mut c: ui.Cmds<Msg>) needs { std.sys.Fs
         }
         .Paste => s.paste()
         .Duplicate => s.duplicate()
-        .Step { at } => s.step = at
+        .Step { at } => { s.step = at; s.step_from = .Some(s.reached()) }
+        .SideMore => s.side_more = !s.side_more
+        .EditMore => { s.edit_more = !s.edit_more; s.sounds = false }
+        .ShapeList => s.shapes_open = !s.shapes_open
         .Mark => s.mark()
         .Snap => { s.snap_off = !s.snap_off; s.notice = if s.snap_off { "Snapping is off." } else { "Snapping is on." } }
         .Sounds => s.sounds = !s.sounds

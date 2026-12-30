@@ -104,18 +104,18 @@ Drag a thumbnail or filename from **Footage** to a timeline track. The outline s
 
 ### A repeatable order to work in
 
-The step bar above the video names six steps, says whether each is required and when it is done, and offers the tool or request that fits it. It locks and hides nothing, and **Hide steps** puts it away.
+The step bar above the video names four steps and moves on by itself as the video does. It locks and hides nothing, and **Hide** puts it away. Press a step to look at it.
 
-| Step | Done when |
+| Step | It moves on when |
 | --- | --- |
-| 1. Gather | every clip you need is imported |
-| 2. Build | the story is in order, start to finish |
-| 3. Tighten | nothing drags and mistakes are gone |
-| 4. Show (optional) | a viewer can always follow along |
-| 5. Sound (voice required, music optional) | the voice is clear over everything |
-| 6. Finish | you watched it once all the way through |
+| 1. Add footage | something is imported |
+| 2. Build | a clip is on the main track |
+| 3. Tighten | a layer, title or sound is added |
+| 4. Finish | |
 
-**Check video** in the top bar lists black gaps, missing files, cut-off words and text that runs off the edge, each with a button that takes you there.
+Less used buttons are put away. **More** in the side panel shows Graphics, Script, Style, Words, sessions, the AI choice and the Ask and Suggest modes. **More tools** above the timeline shows trimming, transitions, extra tracks, markers, snapping and sound effects.
+
+**Check video**, in the last step, lists black gaps, missing files, cut-off words and text that runs off the edge, each with a button that takes you there.
 
 ### Pick the part you want first
 
@@ -164,7 +164,7 @@ These follow Final Cut Pro. To change them, press **Shortcuts** above the pictur
 
 Cmd-click (Ctrl-click on Linux) picks more than one clip. Delete, Copy and Duplicate then work on all of them. The same actions are buttons above the timeline.
 
-**Add title**, **Transition**, **+ Video track** and **+ Sound track** are beside them. A selected clip's panel has fades, speed and **Separate the sound**. A speed change on the main track keeps the later clips joined.
+**Add title** is beside them, with the rest under **More tools**. A selected clip's panel has fades, speed and **Separate the sound**. A speed change on the main track keeps the later clips joined.
 
 **Marker** puts a flag on the ruler to come back to. Markers move with the footage around them, dragged clips snap to them, and Up and Down stop at them. **Snapping** turns the snapping of dragged clips off and on. **Sound effects** lays a whoosh, pop, ding, click, thud or riser at the playhead; Red makes them itself.
 
