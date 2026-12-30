@@ -100,6 +100,7 @@ pub enum Msg {
     Instructions { text: str }
     SaveControls
     Chats
+    InspectContext
     ChatTitle { text: str }
     Brief { text: str }
     ManageChat { action: ChatAction }
@@ -179,6 +180,7 @@ pub struct Model {
     instructions_error: str = ""
     missing_agents: Vec<Provider> = []
     show_chats: bool = false
+    show_context: bool = false
     chat_title: str = ""
     brief_draft: str = ""
     notice: str = ""
@@ -435,7 +437,7 @@ pub fn Model.ask(mut s: Model, text: str, context: str) needs { std.sys.Fs } {
     let generation = s.talk.generation
     let chat = s.talk.chat
     // Never pass a prior editing provider session into a restricted run.
-    let session = if s.mode == .Edit { s.settings.resume(s.instructions, s.talk) } else { "" }
+    let session = s.next_session()
     let extra = s.added_context(context, over)
     if extra.len > CONTEXT_BYTES {
         s.notice = "Too much context. Narrow the selection or shorten the session brief."
@@ -449,6 +451,16 @@ pub fn Model.ask(mut s: Model, text: str, context: str) needs { std.sys.Fs } {
     s.notice = ""
     s.tab = 0
     s.wants.push(.Agent { text: "${text}${extra}", chat, generation, session: move session, access: move access })
+}
+
+fn Model.next_session(s: Model) -> str {
+    if s.mode == .Edit { s.settings.resume(s.instructions, s.talk) } else { "" }
+}
+
+fn Model.draft_context(s: Model) -> str {
+    let passage = if s.attached_words is .Some(a) { a.context.clone() } else { "" }
+    let over: Option<Pointed> = if s.mode == .Suggest && s.attached_words is .Some(a) { .Some(a.point.clone()) } else { s.pointed() }
+    s.added_context(passage, over)
 }
 
 fn Model.added_context(s: Model, context: str, over: Option<Pointed>) -> str {
@@ -561,7 +573,9 @@ pub fn update(mut s: Model, move m: Msg, mut c: ui.Cmds<Msg>) needs { std.sys.Fs
         .Preference { text } => s.panel.defaults.preference = move text
         .Instructions { text } => s.panel.project = move text
         .SaveControls => s.save_controls()
+        .InspectContext => if s.show_chats { s.show_context = !s.show_context }
         .Chats => {
+            s.show_context = false
             s.panel.open = false
             if !s.busy.is_empty() { s.notice = "Wait for the editor or press Stop before changing sessions."; return }
             s.show_chats = !s.show_chats
