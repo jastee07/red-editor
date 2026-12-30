@@ -24,17 +24,17 @@ pub fn draw(s: Model, mut v: ui.View<Msg>) {
             if many { version_row(s, mut v) }
             let reading = s.booth.open && !s.shown.cues.is_empty()
             let high = h - 46.0 - 44.0 - bench_height(s) - (if many { 34.0 } else { 0.0 }) - (if reading { PROMPT.to_f32() } else { 0.0 })
-            if s.booth.open {
-                v.row("middle", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-                    stage(s, w - SIDE.to_f32() - PANEL.to_f32(), high, mut v)
-                    voice_panel(s, mut v)
-                }
-            } else if s.shown.find_clip(s.selected) is .Some((ti, ci)) {
-                v.row("middle", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-                    stage(s, w - SIDE.to_f32() - PANEL.to_f32(), high, mut v)
+            let picked = s.shown.find_clip(s.selected)
+            let room = w - SIDE.to_f32() - (if s.booth.open || picked is .Some(_) { PANEL.to_f32() } else { 0.0 })
+            // With a recording open, it and the video share the room.
+            let source = if s.source is .Some(_) && !s.booth.open { std.f32.floor(room / 2.0) } else { 0.0 }
+            v.row("middle", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                if source > 0.0 { source_panel(s, source, high, mut v) }
+                stage(s, room - source, high, mut v)
+                if s.booth.open { voice_panel(s, mut v) } else if picked is .Some((ti, ci)) {
                     clip_panel(s, s.shown.tracks[ti].clips[ci], s.shown.tracks[ti].kind, mut v)
                 }
-            } else { stage(s, w - SIDE.to_f32(), high, mut v) }
+            }
             if reading { prompter(s, mut v) }
             transport(s, mut v)
             bench(s, w - SIDE.to_f32(), mut v)
@@ -382,7 +382,7 @@ priv fn footage(s: Model, mut v: ui.View<Msg>) {
             press(mut v, "choose", "Import media…", .Main, .AddFiles)
             press(mut v, "folder", "Open footage folder", .Plain, .ShowFootage)
         }
-        v.text("guide", "Drag a thumbnail or filename to the timeline, or use the button to append it.", words(mut v, 12.5, ui.FACE_REGULAR, c_soft()))
+        v.text("guide", "View a file to pick the part you want, or drag it to the timeline.", words(mut v, 12.5, ui.FACE_REGULAR, c_soft()))
         let waiting = s.shown.media.find_index({ m => s.analysis.waiting(m.id) }) is .Some(_)
         let working = s.analysis.running != 0 || !s.analysis.wanted.is_empty()
         if waiting || working {
@@ -420,7 +420,12 @@ priv fn footage(s: Model, mut v: ui.View<Msg>) {
                     }
                 }
                 if missing { press(mut v, "relink", "Locate file", .Plain, .Relink { media: m.id }) }
-                else { press(mut v, "use", if s.shown.length() == 0 { "Add to timeline" } else { "Add to end" }, if s.shown.length() == 0 { .Main } else { .Plain }, .Use { media: m.id }) }
+                else {
+                    v.col("actions", ui.Box { gap: 4.0, align: .End }) { mut v =>
+                        press(mut v, "view", "View", if s.source is .Some(view) && view.media == media { .On } else { .Plain }, .Source { what: .Open { media } })
+                        press(mut v, "use", if s.shown.length() == 0 { "Add to timeline" } else { "Add to end" }, if s.shown.length() == 0 { .Main } else { .Plain }, .Use { media })
+                    }
+                }
             }
             if missing { continue }
             if s.analysis.failures.get_view(m.id) is .Some(why) {

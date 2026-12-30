@@ -98,6 +98,17 @@ Build the Mac bundle with `app/mac/bundle_macos.sh ./red Red.app`. Use `Red.app/
 
 Drag a thumbnail or filename from **Footage** to a timeline track. The outline shows where the clip will land. Video and photos go on **Main** or **B-roll**, and audio goes on an audio track. Drop on occupied **Main** footage to insert and shift later edits, leaving music in place. Other tracks require free space. Release outside the tracks to cancel. Undo reverses a drop in one step.
 
+### Pick the part you want first
+
+Press **View** beside a file in **Footage** to open it next to your video. Play it with Space, mark where the part starts with **I** and ends with **O**, then:
+
+- **Add to end** (E) puts it after the last clip.
+- **Insert** (W) puts it at the playhead and pushes the rest later.
+- **Layer** (Q) puts it over the video there, for B-roll or a sound.
+- D writes over the main track from the playhead, and nothing moves.
+
+The transport keys follow whichever viewer you used last. Click the timeline to move the video's playhead, then press W or Q.
+
 ### Keyboard shortcuts
 
 Click the timeline or preview to focus the editor. While typing, spaces and letters stay in the text field.
@@ -117,6 +128,8 @@ Click the timeline or preview to focus the editor. While typing, spaces and lett
 | Highlight part of the timeline | H |
 | Remove the selected clip | Delete |
 | Undo or redo | Cmd+Z or Cmd+Shift+Z (Ctrl on Linux) |
+| Mark the start or end in the source viewer | I or O; Option+X clears both |
+| Add to end, insert, layer, write over | E, W, Q, D |
 | Import media | Cmd+I |
 | Export | Cmd+E |
 | Zoom the timeline in, out, or show all of it | Cmd+= , Cmd+- , Shift+Z |

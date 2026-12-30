@@ -127,6 +127,7 @@ pub enum Msg {
     KeepShortcut
     ResetShortcuts
     FitZoom
+    Source { what: SourceDo }
 }
 
 /// A drag on the timeline: what is held, and where the pointer went down.
@@ -231,6 +232,12 @@ pub struct Model {
     lesson: Lesson
     point: Pointer = Pointer {}
     shortcuts: Option<ShortcutsPage> = .None
+    /// The recording in the source viewer, and the picture of it.
+    source: Option<SourceView> = .None
+    /// Goes up whenever the source player needs to start afresh.
+    source_gen: i64 = 0
+    source_picture: ui.ImageId = ui.ImageId.none()
+    scrubbing: bool = false
 }
 
 pub fn Model.open(root: str, project: Project, talk: Talk, shelf_dir: str) -> Model {
@@ -275,6 +282,11 @@ pub fn Model.take(mut s: Model, move p: Project) needs { std.sys.Fs } {
         s.notice = "The draft changed. Ask for updated takes."
     }
     if p.edit != s.project.edit { s.version += 1; s.point.changed = [] }
+    // The source player mixes from the saved project, so it starts again after a change.
+    if p.revision != s.project.revision || p.edit.format != s.project.edit.format {
+        s.source_gen += 1
+        if s.source is .Some(v) && p.edit.find_media(v.media) is .None { s.source = .None }
+    }
     // Relink, Undo and Redo keep IDs. Revisit only files whose path changed.
     for i in 0..p.edit.media.len() {
         let m = p.edit.media[i]
@@ -490,6 +502,15 @@ pub fn update(mut s: Model, move m: Msg, mut c: ui.Cmds<Msg>) needs { std.sys.Fs
     }
     // Return focus to the preview after a button click. Space and printable
     // letters still belong to a focused text field while typing.
+    // Playing or moving in the video gives the keys back to it.
+    match m {
+        .Play | .Faster | .Press { .. } | .Seek { .. } | .Voice { .. } | .Audition { .. } | .PlayReview { .. } => s.leave_source()
+        _ => ()
+    }
+    match m {
+        .Source { what } => if !(what is .Scrub { .. } || what is .ScrubEnd) { c.focus(ui.key("root").child("work").child("bench").child("field")) }
+        _ => ()
+    }
     match m {
         .Play | .Faster | .Use { .. } | .Split | .Remove | .Undo | .Redo | .Seek { .. } | .FitZoom =>
             c.focus(ui.key("root").child("work").child("bench").child("field"))
@@ -514,6 +535,7 @@ pub fn update(mut s: Model, move m: Msg, mut c: ui.Cmds<Msg>) needs { std.sys.Fs
         .KeepShortcut => { if s.shortcuts is .Some(_) { s.shortcuts = .Some(ShortcutsPage {}) } }
         .ResetShortcuts => s.reset_keys()
         .FitZoom => s.zoom = 1
+        .Source { what } => s.source_do(move what)
         .Analyze => s.analysis.start(s.project.edit)
         .PickProvider { choice } => {
             let provider = provider_at(choice)

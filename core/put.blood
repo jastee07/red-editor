@@ -1,0 +1,99 @@
+/// Putting a chosen part of a recording on the timeline, the four ways an editor does it.
+namespace red
+
+/// `Append` goes after the last clip. `Insert` pushes the rest of the video later to make room at the
+/// playhead. `Layer` goes over what is there, on a track of its own. `Overwrite` replaces the main
+/// track from the playhead, and nothing moves.
+@derive(Copy, Eq, Show)
+pub enum How { Append, Insert, Layer, Overwrite }
+
+pub fn How.past(h: How) -> str {
+    match h { .Append => "Added a clip to the end", .Insert => "Inserted a clip", .Layer => "Added a layer", .Overwrite => "Wrote over the video with a clip" }
+}
+
+/// The main track: the lowest one that shows footage.
+priv fn main_track(e: Edit) -> u64 fails { Refused } {
+    for t in e.tracks { if t.kind == .Video { return t.id } }
+    fail Refused { why: "This video has no track for footage." }
+}
+
+priv fn clear_from(t: Track, from: i64, to: i64) -> bool { t.clips.find_index({ c => c.start < to && from < c.end() }) is .None }
+
+/// Puts frames `from` up to `to` of `media` on the timeline. `at` is the playhead. Returns the frame
+/// the new clip ends on.
+pub fn Edit.put(mut e: Edit, how: How, media: u64, at: i64, from: i64, to: i64) -> i64 fails { Refused } {
+    let .Some(mi) = e.find_media(media) else { fail Refused { why: "There is no file ${media}." } }
+    let kind = e.media[mi].kind
+    let len = to - from
+    if len < 1 { fail Refused { why: "Mark an end that comes after the start." } }
+    // A photo has no length of its own, so no part of it is chosen.
+    let a: Option<f64> = if kind == .Image { .None } else { .Some(seconds(from)) }
+    let b: Option<f64> = .Some(seconds(if kind == .Image { len } else { to }))
+    match how {
+        .Append => {
+            e.apply(.Place { media, from: a, to: b })?
+            for t in e.tracks { for c in t.clips { if c.id == e.next_id - 1 { return c.end() } } }
+            at
+        }
+        .Insert | .Overwrite => {
+            if kind == .Audio { fail Refused { why: "Sound goes under the picture. Use Layer to add it at the playhead." } }
+            let main = main_track(e)?
+            if how == .Insert {
+                e.apply(.Place { media, track: .Some(main), start: .Some(seconds(at)), from: a, to: b, insert: true })?
+            } else {
+                for edge in [at, at + len] {
+                    let .Some(ti) = e.find_track(main) else { continue }
+                    let crossing: Option<u64> = if e.tracks[ti].clips.find_index({ c => c.start < edge && edge < c.end() }) is .Some(ci) { .Some(e.tracks[ti].clips[ci].id) } else { .None }
+                    if crossing is .Some(id) { e.apply(.Split { clip: id, at: seconds(edge) })? }
+                }
+                let under: Vec<u64> = []
+                if e.find_track(main) is .Some(ti) {
+                    for c in e.tracks[ti].clips { if c.start >= at && c.end() <= at + len { under.push(c.id) } }
+                }
+                for id in under { e.apply(.Remove { clip: id, ripple: false })? }
+                e.apply(.Place { media, track: .Some(main), start: .Some(seconds(at)), from: a, to: b })?
+            }
+            at + len
+        }
+        .Layer => {
+            let main = main_track(e)?
+            let want: TrackKind = if kind == .Audio { .Audio } else { .Video }
+            let found: Option<u64> = .None
+            for t in e.tracks {
+                if t.kind == want && t.id != main && !t.hidden && !t.muted && clear_from(t, at, at + len) { found = .Some(t.id); break }
+            }
+            let track = if found is .Some(id) { id } else {
+                let id = e.next_id
+                e.apply(.AddTrack { name: if want == .Audio { "Sound" } else { "B-roll" }, kind: want, music: false })?
+                id
+            }
+            e.apply(.Place { media, track: .Some(track), start: .Some(seconds(at)), from: a, to: b })?
+            at + len
+        }
+    }
+}
+
+priv fn spans(e: Edit, ti: u64) -> Vec<(u64, i64, i64)> { [(c.media, c.start, c.len) for c in e.tracks[ti].clips] }
+
+test "add, insert, layer and overwrite each keep what they should" {
+    let e = Edit.start(.Youtube)
+    e.media.push(Media { id: 10, name: "a", path: "footage/a.mp4", kind: .Video, frames: 900, w: 16, h: 9, sound: true })
+    e.media.push(Media { id: 11, name: "b", path: "footage/b.mp4", kind: .Video, frames: 900, w: 16, h: 9, sound: true })
+    e.next_id = 20
+    try {
+        assert e.put(.Append, 10, 0, 30, 130)? == 100
+        assert e.put(.Append, 10, 0, 200, 250)? == 150
+        assert spans(e, 0) == [(10u64, 0i64, 100i64), (10, 100, 50)]
+        assert e.put(.Insert, 11, 40, 0, 20)? == 60
+        assert spans(e, 0) == [(10u64, 0i64, 40i64), (11, 40, 20), (10, 60, 60), (10, 120, 50)]
+        assert e.put(.Overwrite, 11, 50, 100, 130)? == 80
+        assert spans(e, 0) == [(10u64, 0i64, 40i64), (11, 40, 10), (11, 50, 30), (10, 80, 40), (10, 120, 50)]
+        assert e.length() == 170
+        let before = spans(e, 0)
+        assert e.put(.Layer, 11, 10, 0, 30)? == 40
+        assert spans(e, 0) == before && spans(e, 1) == [(11u64, 10i64, 30i64)]
+        let tracks = e.tracks.len()
+        let _ = e.put(.Layer, 11, 20, 0, 30)?
+        assert e.tracks.len() == tracks + 1 && e.fault() is .None
+    } catch { Refused { why } => { assert why == "" } }
+}

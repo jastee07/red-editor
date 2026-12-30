@@ -83,6 +83,37 @@ fn text_reply(s: Model, text: str, mods: ui.Mods) -> ui.Reply<Msg> {
 /// What a command means right now, or nothing.
 pub fn Model.message_for(s: Model, command: Command) -> Option<Msg> {
     let moving = s.playing || s.starting
+    let marking: Option<SourceDo> = match command {
+        .MarkIn => .Some(.MarkIn)
+        .MarkOut => .Some(.MarkOut)
+        .ClearMarks => .Some(.ClearMarks)
+        .AppendClip => .Some(.Put { how: .Append })
+        .InsertClip => .Some(.Put { how: .Insert })
+        .LayerClip => .Some(.Put { how: .Layer })
+        .OverwriteClip => .Some(.Put { how: .Overwrite })
+        _ => .None
+    }
+    if marking is .Some(what) {
+        if s.source is .None { return .None }
+        return .Some(.Source { what: move what })
+    }
+    if s.source is .Some(v) && v.active {
+        let end = if s.viewed() is .Some(m) { source_length(m) } else { 0 }
+        let looking: Option<SourceDo> = match command {
+            .Play => .Some(.Play)
+            .Back => .Some(.Seek { at: v.at - FPS })
+            .Stop => .Some(.Stop)
+            .Forward => .Some(.Faster)
+            .FrameBack => .Some(.Seek { at: v.at - 1 })
+            .FrameForward => .Some(.Seek { at: v.at + 1 })
+            .SecondBack => .Some(.Seek { at: v.at - FPS })
+            .SecondForward => .Some(.Seek { at: v.at + FPS })
+            .GoStart => .Some(.Seek { at: 0 })
+            .GoEnd => .Some(.Seek { at: end })
+            _ => .None
+        }
+        if looking is .Some(what) { return .Some(.Source { what: move what }) }
+    }
     let m: Msg = match command {
         .Play => .Play
         .Back => .Seek { at: s.at - FPS }
@@ -107,6 +138,7 @@ pub fn Model.message_for(s: Model, command: Command) -> Option<Msg> {
         .ZoomIn => .Closer { by: 1 }
         .ZoomOut => .Closer { by: -1 }
         .ZoomFit => .FitZoom
+        .MarkIn | .MarkOut | .ClearMarks | .AppendClip | .InsertClip | .LayerClip | .OverwriteClip => { return .None }
     }
     .Some(move m)
 }
