@@ -72,6 +72,13 @@ final class Editor: Surface {
   private var token = UUID().uuidString
   private var lastError = ""
   private var observer: Any?
+  private var clicks: Any?
+  let chat = ChatPanel()
+  private lazy var chatButton = Button("Chat  ⌘K") { [weak self] in self?.toggleChat() }
+  private var chatRun: ChatRun?
+  var chatting: Bool { chatRun != nil }
+  var saving: Bool { busy }
+  private var seen: Date?
   private let help =
     "Skim sideways   ·   I / O mark range   ·   Drag down from footage or the yellow range   ·   E append   ·   W insert   ·   J K L play, faster each press   ·   ← → step"
 
@@ -132,7 +139,21 @@ final class Editor: Surface {
     (versionMenu.cell as? NSPopUpButtonCell)?.lineBreakMode = .byTruncatingTail
     addSubview(versionMenu)
     listVersions()
-    for button in top + a + b + tools { addSubview(button) }
+    for button in top + a + b + tools + [chatButton] { addSubview(button) }
+    chat.isHidden = true
+    addSubview(chat)
+    chat.send = { [weak self] text in self?.ask(text) }
+    chat.stop = { [weak self] in self?.chatRun?.stop() }
+    chat.fresh = { [weak self] in self?.newChat() }
+    // A click anywhere else gives the keys back to the editor.
+    clicks = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] e in
+      guard let self, let window = self.window, e.window == window, window.firstResponder is NSTextView
+      else { return e }
+      if self.chat.isHidden || !self.chat.bounds.contains(self.chat.convert(e.locationInWindow, from: nil)) {
+        window.makeFirstResponder(nil)
+      }
+      return e
+    }
     tabs.selectedSegment = 0
     tabs.target = self
     tabs.action = #selector(chooseTab)
@@ -165,6 +186,13 @@ final class Editor: Surface {
       guard let self, self.window?.isKeyWindow == true, self.window?.attachedSheet == nil else {
         return e
       }
+      if e.modifierFlags.contains(.command) && e.charactersIgnoringModifiers?.lowercased() == "k" {
+        if !e.isARepeat { self.toggleChat() }
+        return nil
+      }
+      // Keys typed into the chat are words, not shortcuts.
+      // The transcript can hold the focus too, for copying, and leaves the shortcuts alone.
+      if let text = self.window?.firstResponder as? NSTextView, text.isEditable { return e }
       if e.keyCode == 53, NSEvent.pressedMouseButtons != 0 {
         for view: RangeSurface in [self.browser, self.sourceBar, self.dragHandle] {
           view.cancelRange()
@@ -190,22 +218,26 @@ final class Editor: Surface {
   required init?(coder: NSCoder) { fatalError() }
   override func layout() {
     super.layout()
-    let w = bounds.width
+    let side = chat.isHidden ? 0 : min(340, max(280, floor(bounds.width * 0.22)))
+    let w = bounds.width - side
     let h = bounds.height
+    place(chat, w, 44, side, h - 73)
     let sidebar = min(300, max(205, w * 0.20))
     let col = floor((w - sidebar - 42) / 2)
     let x = sidebar + 14
     let y = x + col + 14
     let bottom = h - max(215, CGFloat(timeline.lanes.count) * timeline.row + 62)
     let viewer = max(130, bottom - 199)
-    let titleWidth = min(w - 790, title.intrinsicContentSize.width + 4)
+    let titleWidth = max(60, min(bounds.width - 860, title.intrinsicContentSize.width + 4))
     place(title, 15, 13, titleWidth, 24)
     place(versionMenu, 25 + titleWidth, 9, 200, 28)
-    var offset: CGFloat = w - 12
+    var offset: CGFloat = bounds.width - 12
     for (button, width) in zip(top.reversed(), [85, 100, 83, 66, 75] as [CGFloat]) {
       offset -= width
       place(button, offset, 7, width - 4, 32)
     }
+    offset -= 88
+    place(chatButton, offset, 7, 84, 32)
     let progressX = max(versionMenu.frame.maxX + 8, offset - 345)
     place(progress, progressX, 15, min(330, offset - progressX - 6), 18)
     place(tabs, 12, 50, sidebar - 24, 24)
@@ -243,7 +275,7 @@ final class Editor: Surface {
       dx += width
     }
     place(timeline, 0, bottom + 8, w, h - bottom - 37)
-    place(note, 14, h - 23, w - 28, 20)
+    place(note, 14, h - 23, bounds.width - 28, 20)
   }
   override func draw(_ dirtyRect: NSRect) {
     box(NSRect(x: 0, y: 0, width: bounds.width, height: 44), panelFill)
@@ -274,7 +306,7 @@ final class Editor: Surface {
     } catch { report(error) }
   }
   func open(_ folder: URL) {
-    guard !busy else { return }
+    guard !busy && !chatting else { return }
     let dir = URL(fileURLWithPath: folder.path, isDirectory: true)
     do {
       let p = try Project.read(dir)
@@ -300,6 +332,8 @@ final class Editor: Surface {
       window?.title = "Red Cuts  —  \(dir.lastPathComponent)"
       UserDefaults.standard.set(dir.path, forKey: "redCutsLastProject")
       apply(p)
+      chat.load(Talk.read(dir))
+      chat.show(working: false, doing: "")
       note.stringValue = help
     } catch { report(problem("Choose a Red project folder. \(error.localizedDescription)")) }
   }
@@ -476,6 +510,7 @@ final class Editor: Surface {
     if let pos { jump(true, Int(pos * Double(m.frames))) } else { focus(true) }
   }
   private func check() {
+    if chatting { follow() }
     if delayedSwap && !source.playing && !program.playing && NSEvent.pressedMouseButtons == 0 {
       delayedSwap = false
       let wasSource = activeSource
@@ -562,7 +597,10 @@ final class Editor: Surface {
     top[0].isEnabled = !busy
     top[1].isEnabled = !busy
     top[3].isEnabled = !busy
-    versionMenu.isEnabled = !busy && project != nil
+    // Leaving the project or the version would move the AI's edits somewhere else.
+    if chatting { for button in [top[0], top[1], top[3]] { button.isEnabled = false } }
+    chatButton.isEnabled = project != nil
+    versionMenu.isEnabled = !busy && !chatting && project != nil
   }
   // The menu's title says which version is open. The tick marks it in the list.
   private func listVersions() {
@@ -587,7 +625,7 @@ final class Editor: Surface {
   }
   @objc private func chooseVersion(_ item: NSMenuItem) { openVersion(item.tag) }
   @objc private func newVersion() {
-    guard !busy, let project, let root else { return }
+    guard !busy, !chatting, let project, let root else { return }
     let names = Set(project.versions(root).map(\.name))
     var number = names.count + 1
     while names.contains("Version \(number)") { number += 1 }
@@ -611,7 +649,7 @@ final class Editor: Surface {
     }
   }
   func openVersion(_ id: Int) {
-    guard let project, let root, id != project.current.version,
+    guard !chatting, let project, let root, id != project.current.version,
       let next = project.versions(root).first(where: { $0.version == id })
     else { return }
     work("Opening “\(next.name)”…", success: "Now editing “\(next.name)”.") { root in
@@ -818,7 +856,7 @@ final class Editor: Surface {
     }
   }
   private func classic() {
-    guard !busy else { return }
+    guard !busy && !chatting else { return }
     let p = Process()
     p.executableURL = engine
     p.arguments = root.map { [$0.path] } ?? []
@@ -827,7 +865,78 @@ final class Editor: Surface {
       NSApp.terminate(nil)
     } catch { report(error) }
   }
+  // The chat panel: hidden until asked for, so it does not crowd the editor.
+  func toggleChat() {
+    guard project != nil else { return }
+    chat.isHidden.toggle()
+    if let window {
+      let narrowest: CGFloat = chat.isHidden ? 1000 : 1240
+      window.contentMinSize.width = narrowest
+      if window.frame.width < narrowest {
+        var frame = window.frame
+        frame.size.width = narrowest
+        window.setFrame(frame, display: true)
+      }
+    }
+    needsLayout = true
+    layoutSubtreeIfNeeded()
+    window?.makeFirstResponder(chat.isHidden ? nil : chat.field)
+  }
+  func ask(_ text: String) {
+    guard !busy, !chatting, let root else { return }
+    var request: Object = ["message": text, "playhead": program.cursorFrame]
+    if timeline.selected >= 0 { request["clip"] = timeline.selected }
+    if let other = viewed, let mark = sourceMark {
+      request["view"] = ["version": other.version.version, "from": mark.lo, "to": mark.hi]
+    }
+    do {
+      chatRun = try ChatRun(
+        root, request,
+        doing: { [weak self] what in
+          guard let self else { return }
+          self.chat.show(working: true, doing: "\(what)…")
+          self.chat.load(Talk.read(root))
+        },
+        finished: { [weak self] trouble in
+          guard let self else { return }
+          let stopped = self.chatRun?.cancelled == true
+          self.chatRun = nil
+          self.follow()
+          self.chat.load(Talk.read(root))
+          self.chat.show(working: false, doing: stopped ? "Stopped." : trouble ?? "")
+          // Keep the words so they can be sent again.
+          if trouble != nil && !stopped { self.chat.field.stringValue = text }
+          self.sync()
+        })
+      chat.field.stringValue = ""
+      chat.show(working: true, doing: "Sending…")
+      sync()
+    } catch { report(error) }
+  }
+  private func newChat() {
+    guard !chatting, let root else { return }
+    do {
+      try run(engine, ["chat", root.path], input: JSONSerialization.data(withJSONObject: ["fresh": true]))
+      chat.load(Talk.read(root))
+      chat.show(working: false, doing: "")
+    } catch { report(error) }
+  }
+  // Shows the AI's edits as it makes them.
+  private func follow() {
+    guard !busy, NSEvent.pressedMouseButtons == 0, handles.drawing == nil, let root else { return }
+    let file = root.appendingPathComponent(".red/project.json")
+    let changed = (try? FileManager.default.attributesOfItem(atPath: file.path))?[.modificationDate] as? Date
+    if chatting && changed == seen { return }
+    guard let fresh = try? Project.read(root) else { return }
+    seen = changed
+    if fresh.revision != project?.revision || fresh.current.version != project?.current.version {
+      let kept = timeline.selected
+      apply(fresh)
+      timeline.selected = kept
+    }
+  }
   func stop() {
+    chatRun?.stop(everything: true)
     queue.cancel()
     source.pause()
     program.pause()

@@ -18,6 +18,14 @@ int main(int argc, char **argv) {
         err(1, "Red could not set PATH");
     free(expanded);
 
+    // Claude Code's own installer puts it here.
+    const char *home = getenv("HOME");
+    if (home && *home) {
+        if (asprintf(&expanded, "%s:%s/.local/bin", getenv("PATH"), home) < 0 ||
+            setenv("PATH", expanded, 1) != 0) err(1, "Red could not set PATH");
+        free(expanded);
+    }
+
     uint32_t size = 0;
     _NSGetExecutablePath(NULL, &size);
     char *self = malloc(size);

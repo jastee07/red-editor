@@ -1,0 +1,10 @@
+namespace red.tests
+
+test "the chat names the versions and the one on screen" {
+    let all: Vec<(u64, str)> = [(1, "Original"), (2, "Tighter")]
+    assert red.versions_note([(1, "Original")], 1, .None).is_empty()
+    let plain = red.versions_note(all, 1, .None)
+    assert plain.contains("1 \"Original\" (open)") && plain.contains("2 \"Tighter\".")
+    let seen = red.versions_note(all, 1, .Some(red.ChatView { version: 2, from: 90, to: 255 }))
+    assert seen.contains("has version 2 \"Tighter\" on screen, marked from 3 to 8.5 seconds")
+}

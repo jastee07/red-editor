@@ -1,0 +1,156 @@
+/// One message to the agent from a window that does not run it itself (Red Cuts on the Mac). It
+/// keeps the same talk as the full editor, and says how it is going on standard output, one line of
+/// JSON at a time.
+namespace red
+
+/// What `red chat` reads from standard input.
+@derive(std.Json)
+pub struct ChatRequest {
+    pub message: str = ""
+    /// Where the person is on the timeline, as a frame, and the clip they have selected.
+    pub playhead: i64 = 0
+    pub clip: u64 = 0
+    /// Another version the person has on screen, and the stretch they marked in it.
+    pub view: Option<ChatView> = .None
+    /// Starts a new conversation and sends nothing.
+    pub fresh: bool = false
+}
+
+@derive(std.Json)
+pub struct ChatView { pub version: u64, pub from: i64 = 0, pub to: i64 = 0 }
+
+/// A line of `red chat`'s output: `doing`, then one `done` or `failed`.
+@derive(std.Json)
+priv struct ChatLine { kind: str, text: str }
+
+/// How one run of the provider's program ended.
+priv struct Answer { text: str, session: str, failed: bool, retry: bool, usage: str }
+
+/// Names the versions, so "the intro from Tighter" can be followed, and says what is on screen.
+pub fn versions_note(all: Vec<(u64, str)>, open: u64, view: Option<ChatView>) -> str {
+    if all.len() < 2 { return "" }
+    let out = "\nVersions of this video:"
+    for (id, name) in all { out.push(" ${id} \"${name}\"${if id == open { " (open)" } else { "" }}.") }
+    if view is .Some(v) {
+        for (id, name) in all {
+            if id != v.version || id == open { continue }
+            out.push("\nThe person also has version ${id} \"${name}\" on screen")
+            if v.to > v.from { out.push(", marked from ${decimal(seconds(v.from), 2)} to ${decimal(seconds(v.to), 2)} seconds of it") }
+            out.push(".")
+        }
+    }
+    out
+}
+
+fn chat_line(kind: str, text: str) needs { std.sys.Stdio } {
+    let line = std.json.encode<ChatLine>(ChatLine { kind: kind.clone(), text: text.clone() })
+    let _ = try std.sys.Stdio.write_out(std.bytes.of_str("${line}\n"))
+}
+
+fn chat_not_ready(settings: Settings) -> Option<str> needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    let provider = settings.provider
+    for program in provider.programs() {
+        if std.sys.which(program, .AllowScripts) is .None { return .Some("`${program}` is not installed. ${provider.setup()}") }
+    }
+    if !valid_model(settings.model) { return .Some("Check the model ID in Agent settings, in the full editor.") }
+    if provider == .Ollama && settings.model.is_empty() { return .Some("Choose a local model in the full editor first.") }
+    .None
+}
+
+/// Runs the provider's program once and follows its output to the end.
+fn ask_provider(settings: Settings, root: str, me: str, session: str, said: str) -> Answer needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Refused } {
+    let provider = settings.provider
+    agent_setup(provider, root, me)?
+    let cmd = agent_command(settings, root, me, session)
+    let options = std.sys.SpawnOptions.piped()
+    options.stderr = .MergeStdout
+    let program = cmd.program.clone()
+    let child = try { std.sys.spawn_io(cmd, options)? } catch { e => fail Refused { why: "Could not start ${program}: ${e}." } }
+    // A program that ends before reading its input says why in its output.
+    let _ = try child.write_all(std.bytes.of_str(agent_input(provider, session, said)))
+    child.close_stdin()
+    let heard = std.bytes.Bytes.new()
+    let words = ""
+    let kept = ""
+    let grumble = ""
+    let done: Option<Answer> = .None
+    while done is .None {
+        let n = try { child.read_stdout_some(mut heard)? } catch { _ => 0u64 }
+        // What follows the last line break is a line too once nothing more is coming.
+        if n == 0 && !heard.view_of().is_empty() { heard.push_bytes(std.bytes.of_str("\n")) }
+        for line in take_lines(mut heard) {
+            match agent_said(provider, line) {
+                .None => {
+                    let plain = line.trim()
+                    // Keep the line that says why, not the trace or advice printed after it.
+                    if !line.starts_with("{") && !plain.is_empty() && !plain.starts_with("at ") && !lost_session(grumble) && sign_in_trouble(provider, grumble) is .None { grumble = plain }
+                }
+                .Some(.Doing { what }) => chat_line("doing", what)
+                .Some(.Session { id }) => kept = id.clone()
+                .Some(.Words { text, more }) => if more { words.push(text) } else { words = text.clone() }
+                .Some(.Done { text, session: named, failed }) => {
+                    let answered = if text.is_empty() { words.trim() } else { text.clone() }
+                    let out = if failed { "Something went wrong: ${answered}" } else if answered.is_empty() { "Done." } else { answered.clone() }
+                    if failed && sign_in_trouble(provider, answered) is .Some(how) { out = how }
+                    done = .Some(Answer {
+                        text: out
+                        session: if failed { "" } else if named.is_empty() { kept.clone() } else { named.clone() }
+                        failed
+                        retry: failed && !session.is_empty() && lost_session(text)
+                        usage: line.clone()
+                    })
+                }
+            }
+        }
+        if n == 0 { break }
+    }
+    child.abort()
+    if done is .Some(a) { return a }
+    // It ended without an answer.
+    let why = if sign_in_trouble(provider, grumble) is .Some(how) { how }
+        else if grumble.is_empty() { "I stopped before I was done. Send your message again." }
+        else { "I stopped before I was done: ${grumble}" }
+    Answer { text: why, session: "", failed: true, retry: !session.is_empty() && lost_session(grumble), usage: "" }
+}
+
+/// Answers one request in the project at `root`. `me` is this program, which gives the agent its
+/// tools. The settings, and so the choice of AI, are the full editor's.
+pub fn chat(root: str, me: str, settings: Settings, request: ChatRequest) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio, std.sys.Clock } fails { Refused } {
+    if request.fresh {
+        let _ = change_talk(root, { mut t => try t.manage(.New, "Chat ${t.next_chat}") })?
+        return
+    }
+    let message = request.message.trim()
+    if message.is_empty() { fail Refused { why: "Write a message first." } }
+    if chat_not_ready(settings) is .Some(why) { fail Refused { why } }
+    let p = load(root)?
+    let talk = load_talk(root)?
+    let chat = talk.chat
+    let generation = talk.generation
+    let instructions = project_instructions(root)?
+    let extra = request_context(p.edit, talk.brief, versions_note(versions(root)?, p.version, request.view), request.playhead, request.clip, 0, .None)
+    extra.push(settings.editorial.guidance(instructions))
+    if extra.len > CONTEXT_BYTES { fail Refused { why: "Too much context. Shorten the session brief." } }
+    let session = settings.resume(instructions, talk)
+    let _ = say(root, p.edit, Note { id: 0, who: .You, text: message.clone() }, chat)?
+    chat_line("doing", "Reading your message")
+    let sent = "${message}${extra}"
+    for attempt in 0..2 {
+        let started = std.sys.Clock.now()
+        let answer = try { ask_provider(settings, root, me, session, sent)? } catch {
+            Refused { why } => Answer { text: "I could not start. ${why}", session: "", failed: true, retry: false, usage: "" }
+        }
+        let retry = answer.retry && attempt == 0
+        let status = if retry { "retry" } else if answer.failed { "failed" } else { "ok" }
+        let run = run_usage(chat, settings.provider, settings.model, status, (std.sys.Clock.now() - started) / 1_000_000, answer.usage)
+        // The answer matters more than the record of what it used.
+        try { record_usage(root, run)? } catch { Refused { .. } => () }
+        if retry {
+            session = ""
+            continue
+        }
+        let _ = change_talk(root, { mut t => try t.receive(chat, settings.owner(instructions), answer.session, answer.text, generation) })?
+        chat_line(if answer.failed { "failed" } else { "done" }, answer.text)
+        return
+    }
+}

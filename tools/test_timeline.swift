@@ -205,9 +205,36 @@ import AppKit
     editor.mark("x")
     editor.placeRange(insert: false)
     let whole = shorterLength + originalLength
-    try wait("the copy") { (try? Project.read(root).edit.length) == whole }
+    try wait("the copy") { (try? Project.read(root).edit.length) == whole && !editor.saving }
     let mixed = try mainLengths()
     precondition(mixed == shorter + original, "Main is \(mixed)")
+
+    // The chat panel, with a stand-in for Claude Code that makes a new version through Red's tools.
+    let bin = root.appendingPathComponent("bin")
+    try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+    let fake = bin.appendingPathComponent("claude")
+    try #"""
+      #!/usr/bin/env python3
+      import json, subprocess, sys
+      sys.stdin.read()
+      server = json.loads(sys.argv[sys.argv.index("--mcp-config") + 1])["mcpServers"]["red"]
+      call = dict(jsonrpc="2.0", id=1, method="tools/call", params=dict(name="versions", arguments={"new": "Mix"}))
+      subprocess.run([server["command"], *server["args"]], input=json.dumps(call) + "\n", text=True, check=True, stdout=subprocess.DEVNULL)
+      print(json.dumps(dict(type="result", result="Put the mix in a new version called Mix.", session_id="s")))
+      """#.write(to: fake, atomically: true, encoding: .utf8)
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fake.path)
+    setenv("PATH", "\(bin.path):" + String(cString: getenv("PATH")), 1)
+    setenv("RED_SETTINGS_FILE", root.appendingPathComponent("settings.json").path, 1)
+    precondition(editor.chat.isHidden, "The chat should start closed")
+    editor.toggleChat()
+    editor.chat.field.stringValue = "Mix the two versions"
+    editor.chat.submit()
+    precondition(editor.chatting, "The message was not sent")
+    try wait("the answer") { !editor.chatting }
+    try wait("the AI's new version") { open() == "Version: Mix" }
+    let said = Talk.read(root).map(\.text)
+    precondition(
+      said == ["Mix the two versions", "Put the mix in a new version called Mix."], "The chat says \(said)")
 
     RunLoop.current.run(until: Date(timeIntervalSinceNow: 2))
     editor.layoutSubtreeIfNeeded()
