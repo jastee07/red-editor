@@ -396,6 +396,14 @@ pub fn versions(root: str) -> Vec<(u64, str)> needs { std.sys.Fs } fails { Refus
     out
 }
 
+/// Version `id` as it stands, without opening it.
+pub fn version_project(root: str, id: u64) -> Project needs { std.sys.Fs } fails { Refused } {
+    let now = load(root)?
+    if now.version == id { return now }
+    if !there(version_file(root, id)) { fail Refused { why: "There is no version ${id}." } }
+    project_in(root, read_bytes(version_file(root, id))?)?
+}
+
 /// Starts a new version from the one that is open, and opens it. The old one stays as it is.
 pub fn new_version(root: str, who: Author, name: str) -> Project needs { std.sys.Fs } fails { Refused } {
     if name.trim().is_empty() { fail Refused { why: "Give the new version a name." } }

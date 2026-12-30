@@ -19,6 +19,21 @@ pub fn done(mut e: red.Edit, actions: Vec<red.Action>) {
     assert e.fault() == .None
 }
 
+test "a stretch of another version comes in with what lies over it" {
+    let mine = sample()
+    done(mut mine, [.Place { media: 10, to: .Some(10.0) }])
+    let theirs = mine.clone()
+    done(mut theirs, [.Text { text: "Hello", start: 6.0, duration: 2.0 }])
+    let why = try { mine.take(theirs, 150, 240, 0)?; "" } catch { red.Refused { why } => why }
+    assert why == ""
+    assert mine.fault() == .None
+    assert mine.length() == 390
+    assert mine.tracks[0].clips.len() == 2
+    assert mine.tracks[0].clips[0].src_in == 150 && mine.tracks[0].clips[0].len == 90
+    assert mine.tracks[0].clips[1].start == 90 && mine.tracks[0].clips[1].len == 300
+    assert mine.tracks[2].clips[0].start == 30 && mine.tracks[2].clips[0].len == 60
+}
+
 priv fn refusal(mut e: red.Edit, a: red.Action) -> str {
     let before = e.clone()
     let why = try { e.apply_all([a.clone()])?; "" } catch { red.Refused { why } => why }

@@ -85,6 +85,33 @@ class RangeSurface: Surface {
   }
 }
 
+// The other versions, in the sidebar. Clicking one plays it in the left viewer.
+final class VersionList: Surface {
+  var rows = [(version: Version, frames: Int)]()
+  var current = 0
+  var selected = -1
+  var choose: (Int) -> Void = { _ in }
+  let row: CGFloat = 52
+  override func draw(_ dirtyRect: NSRect) {
+    box(bounds, ink)
+    for (i, entry) in rows.enumerated() {
+      let y = CGFloat(i) * row
+      let id = entry.version.version
+      if id == selected { box(NSRect(x: 5, y: y + 3, width: bounds.width - 10, height: row - 6), panelFill, 6) }
+      label(entry.version.name, 14, y + 9, bounds.width - 24, id == current ? accent : .white)
+      let note = id == current ? "open in the timeline" : "click to view"
+      label("\(stamp(entry.frames))  ·  \(note)", 14, y + 28, bounds.width - 24, detail, 11)
+    }
+    if rows.count < 2 {
+      label("Command-D makes a new version.", 14, CGFloat(rows.count) * row + 14, bounds.width - 24, detail, 11)
+    }
+  }
+  override func mouseDown(with e: NSEvent) {
+    let i = Int(point(e).y / row)
+    if rows.indices.contains(i), rows[i].version.version != current { choose(rows[i].version.version) }
+  }
+}
+
 final class Browser: RangeSurface {
   private var down: (id: Int, origin: CGPoint, film: Bool)?
   private var scrubbing = false
