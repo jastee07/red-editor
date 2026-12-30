@@ -77,6 +77,7 @@ final class Editor: Surface {
   private lazy var chatButton = Button("Chat  ⌘K") { [weak self] in self?.toggleChat() }
   private var chatRun: ChatRun?
   var chatting: Bool { chatRun != nil }
+  var saving: Bool { busy }
   private var seen: Date?
   private let help =
     "Skim sideways   ·   I / O mark range   ·   Drag down from footage or the yellow range   ·   E append   ·   W insert   ·   J K L play, faster each press   ·   ← → step"

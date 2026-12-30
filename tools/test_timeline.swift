@@ -205,7 +205,7 @@ import AppKit
     editor.mark("x")
     editor.placeRange(insert: false)
     let whole = shorterLength + originalLength
-    try wait("the copy") { (try? Project.read(root).edit.length) == whole }
+    try wait("the copy") { (try? Project.read(root).edit.length) == whole && !editor.saving }
     let mixed = try mainLengths()
     precondition(mixed == shorter + original, "Main is \(mixed)")
 
