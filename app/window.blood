@@ -133,6 +133,15 @@ pub enum Msg {
     Copy
     Paste
     Duplicate
+    /// Half a second of fade at one end of the selected clip, on or off.
+    Fade { end: bool }
+    /// Half a second of blending with the clip before, on or off.
+    Blend
+    Speed { percent: i64 }
+    /// Puts the sound of the selected clip on a track of its own.
+    Separate
+    AddTitle
+    NewTrack { kind: TrackKind }
     /// Cmd-click on the timeline: picks a clip as well as the ones already picked.
     Pick { x: f64, y: f64, width: f64 }
 }
@@ -525,7 +534,7 @@ pub fn update(mut s: Model, move m: Msg, mut c: ui.Cmds<Msg>) needs { std.sys.Fs
         _ => ()
     }
     match m {
-        .Play | .Faster | .Use { .. } | .Split | .Trim { .. } | .Copy | .Paste | .Duplicate | .Remove | .Undo | .Redo | .Seek { .. } | .FitZoom =>
+        .Play | .Faster | .Use { .. } | .Split | .Trim { .. } | .Copy | .Paste | .Duplicate | .Fade { .. } | .Blend | .Speed { .. } | .Separate | .AddTitle | .NewTrack { .. } | .Remove | .Undo | .Redo | .Seek { .. } | .FitZoom =>
             c.focus(ui.key("root").child("work").child("bench").child("field"))
         _ => ()
     }
@@ -751,6 +760,15 @@ pub fn update(mut s: Model, move m: Msg, mut c: ui.Cmds<Msg>) needs { std.sys.Fs
         }
         .Paste => s.paste()
         .Duplicate => s.duplicate()
+        .Fade { end } => s.fade(end)
+        .Blend => s.blend()
+        .Speed { percent } => s.retime_selected(percent)
+        .Separate => s.act("Separated the sound", [.DetachSound { clip: s.selected }])
+        .AddTitle => s.add_title()
+        .NewTrack { kind } => {
+            let name = if kind == .Audio { "Sound" } else { "B-roll" }
+            s.act("Added a track", [.AddTrack { name, kind }])
+        }
         .Pick { x, y, width } => {
             let all = lanes(s.shown, LANES)
             let scale = Scale.around(s.shown.length(), s.zoom, s.at, width)
@@ -1092,6 +1110,61 @@ priv fn Model.duplicate(mut s: Model) needs { std.sys.Fs } {
     } catch { Refused { why } => s.notice = why.clone() }
 }
 
+const EASE: i64 = 15
+
+priv fn Model.fade(mut s: Model, end: bool) needs { std.sys.Fs } {
+    let .Some((ti, ci)) = s.shown.find_clip(s.selected) else { s.notice = "Click a clip first."; return }
+    let c = s.shown.tracks[ti].clips[ci].clone()
+    let on = (if end { c.fade_out } else { c.fade_in }) > 0
+    let v: Option<f64> = .Some(if on { 0.0 } else { seconds(std.num.min<i64>(EASE, c.len)) })
+    let style = if end { Style { fade_out: v } } else { Style { fade_in: v } }
+    let which = if end { "fade out" } else { "fade in" }
+    s.act(if on { "Removed a ${which}" } else { "Added a ${which}" }, [.Set { clip: c.id, style }])
+}
+
+priv fn Model.blend(mut s: Model) needs { std.sys.Fs } {
+    let id = if s.selected != 0 { s.selected } else { s.under() }
+    let .Some((ti, ci)) = s.shown.find_clip(id) else { s.notice = "Click the second of the two clips first."; return }
+    let c = s.shown.tracks[ti].clips[ci].clone()
+    let on = c.dissolve > 0
+    if !on && s.shown.tracks[ti].clips.find_index({ o => o.end() == c.start }) is .None {
+        s.notice = "A blend needs a clip that ends where this one starts."
+        return
+    }
+    let v: Option<f64> = .Some(if on { 0.0 } else { seconds(std.num.min<i64>(EASE, c.len)) })
+    s.act(if on { "Removed a blend" } else { "Blended two clips" }, [.Set { clip: id, style: Style { dissolve: v } }])
+}
+
+priv fn Model.retime_selected(mut s: Model, percent: i64) needs { std.sys.Fs } {
+    let id = s.selected
+    s.playing = false
+    s.starting = false
+    try {
+        let p = change(s.root, .You, "Changed the speed", { mut e => try { e.retime(id, percent)? } })?
+        s.notice = ""
+        s.take(move p)
+    } catch { Refused { why } => s.notice = why.clone() }
+}
+
+/// Three seconds of title at the playhead, picked so its words can be typed straight away.
+priv fn Model.add_title(mut s: Model) needs { std.sys.Fs } {
+    let at = s.at
+    // A text track with room there, or a new one.
+    let free = [t.id for t in s.shown.tracks if t.kind == .Text && t.name != "Captions" && t.clips.find_index({ c => c.start < at + 3 * FPS && at < c.end() }) is .None]
+    let id: Option<u64> = if free.is_empty() { .None } else { .Some(free[0]) }
+    let next = s.shown.next_id
+    let actions: Vec<Action> = []
+    if id is .None { actions.push(.AddTrack { name: "Titles", kind: .Text }) }
+    actions.push(.Text { text: "Title", start: seconds(at), duration: 3.0, track: .Some(id ?? next) })
+    let before = s.shown.clone()
+    s.act("Added a title", actions)
+    for t in s.shown.tracks {
+        for c in t.clips {
+            if t.kind == .Text && c.start == at && before.find_clip(c.id) is .None { s.choose(c.id); return }
+        }
+    }
+}
+
 /// Refresh the Footage list away from the draw path, including photos
 /// and previously analysed files that never pass through the job queue.
 pub fn Model.check_files(mut s: Model) -> bool needs { std.sys.Fs } {
@@ -1225,6 +1298,46 @@ test "trim to the playhead, pick two, copy and paste, and delete them together" 
             s.pick(b)
             update(mut s, .Remove, mut cmds)
             assert s.notice == "" && s.shown.length() == 100 && s.chosen().is_empty()
+        } catch { Refused { why } => { assert why == "" } }
+    }
+}
+
+test "a title, fades, a blend, speed and separate sound from buttons" {
+    provide { std.sys.MemFs } {
+        try {
+            open_project("/v", .Youtube)?
+            let p = change("/v", .You, "Set up", { mut e =>
+                e.media.push(Media { id: 50, name: "a.mp4", path: "footage/a.mp4", kind: .Video, frames: 900, w: 16, h: 9, sound: true })
+                e.next_id = 51
+                try {
+                    let _ = e.put(.Append, 50, 0, 0, 90)?
+                    let _ = e.put(.Append, 50, 0, 100, 160)?
+                }
+            })?
+            let s = Model.open("/v", p, Talk {}, "")
+            let cmds = ui.Cmds.new<Msg>()
+            update(mut s, .AddTitle, mut cmds)
+            assert s.notice == "" && s.wording == "Title"
+            update(mut s, .AddTitle, mut cmds)
+            assert s.notice == "" && s.wording == "Title"
+            let b = s.shown.tracks[0].clips[1].id
+            s.choose(b)
+            update(mut s, .Fade { end: false }, mut cmds)
+            update(mut s, .Fade { end: true }, mut cmds)
+            update(mut s, .Blend, mut cmds)
+            assert s.notice == "" && s.shown.tracks[0].clips[1].fade_out == 15 && s.shown.tracks[0].clips[1].dissolve == 15
+            update(mut s, .Fade { end: true }, mut cmds)
+            assert s.shown.tracks[0].clips[1].fade_out == 0
+            update(mut s, .Speed { percent: 200 }, mut cmds)
+            assert s.notice == "" && s.shown.tracks[0].clips[1].len == 30
+            update(mut s, .Separate, mut cmds)
+            assert s.notice == "" && s.shown.tracks[0].clips[1].volume == 0
+            let tracks = s.shown.tracks.len()
+            update(mut s, .NewTrack { kind: .Video }, mut cmds)
+            assert s.shown.tracks.len() == tracks + 1
+            s.choose(s.shown.tracks[0].clips[0].id)
+            update(mut s, .Blend, mut cmds)
+            assert !s.notice.is_empty()
         } catch { Refused { why } => { assert why == "" } }
     }
 }

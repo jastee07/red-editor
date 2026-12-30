@@ -155,6 +155,34 @@ pub fn Edit.remove_all(mut e: Edit, ids: Vec<u64>) fails { Refused } {
     }
 }
 
+/// A new speed for a clip. On the main track the later clips move to stay joined to it.
+pub fn Edit.retime(mut e: Edit, id: u64, percent: i64) fails { Refused } {
+    let .Some((ti, ci)) = e.find_clip(id) else { fail Refused { why: "Click a clip first." } }
+    let c = e.tracks[ti].clips[ci].clone()
+    if percent < 25 || percent > 400 { fail Refused { why: "Speed goes from a quarter to four times." } }
+    let set = Action.Set { clip: id, style: Style { speed: .Some(percent) } }
+    if e.tracks[ti].id != main_track(e)? { e.apply(set)?; return }
+    let longer = std.num.max<i64>(c.len * c.speed / percent, 1) - c.len
+    if longer > 0 { make_room(mut e, c.end(), longer) }
+    e.apply(set)?
+    if longer < 0 { cut(mut e, c.end() + longer, c.end()) }
+}
+
+test "a faster or slower main clip keeps the next one joined to it" {
+    let e = Edit.start(.Youtube)
+    e.media.push(Media { id: 10, name: "a", path: "footage/a.mp4", kind: .Video, frames: 900, w: 16, h: 9, sound: true })
+    e.next_id = 20
+    try {
+        let _ = e.put(.Append, 10, 0, 0, 60)?
+        let _ = e.put(.Append, 10, 0, 100, 130)?
+        let id = e.tracks[0].clips[0].id
+        e.retime(id, 200)?
+        assert spans(e, 0) == [(10u64, 0i64, 30i64), (10, 30, 30)]
+        e.retime(id, 50)?
+        assert spans(e, 0) == [(10u64, 0i64, 120i64), (10, 120, 30)] && e.fault() is .None
+    } catch { Refused { why } => { assert why == "" } }
+}
+
 test "copy, paste and duplicate keep the spacing and never land on top of a clip" {
     let e = Edit.start(.Youtube)
     e.media.push(Media { id: 10, name: "a", path: "footage/a.mp4", kind: .Video, frames: 900, w: 16, h: 9, sound: true })

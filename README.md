@@ -129,6 +129,9 @@ Click the timeline or preview to focus the editor. While typing, spaces and lett
 | Remove the selected clips | Delete |
 | Trim the start or end of a clip to the playhead | Option+[ or Option+] (Alt on Linux) |
 | Copy, paste at the playhead, duplicate | Cmd+C, Cmd+V, Option+D |
+| Add a title at the playhead | Option+T (Alt on Linux) |
+| Blend with the clip before | Cmd+T |
+| Separate a clip's sound | Option+Shift+S |
 | Undo or redo | Cmd+Z or Cmd+Shift+Z (Ctrl on Linux) |
 | Mark the start or end in the source viewer | I or O; Option+X clears both |
 | Add to end, insert, layer, write over | E, W, Q, D |
@@ -139,6 +142,8 @@ Click the timeline or preview to focus the editor. While typing, spaces and lett
 These follow Final Cut Pro. To change them, press **Shortcuts** above the picture, click a key and press the new one. A key already in use moves to the new command, and Red says which one lost it. **Reset to default** puts every shortcut back. J jumps back; it does not play in reverse.
 
 Cmd-click (Ctrl-click on Linux) picks more than one clip. Delete, Copy and Duplicate then work on all of them. The same actions are buttons above the timeline.
+
+**Add title**, **Transition**, **+ Video track** and **+ Sound track** are beside them. A selected clip's panel has fades, speed and **Separate the sound**. A speed change on the main track keeps the later clips joined.
 
 Up and Down stop at both edges of gaps and B-roll clips. They skip hidden video tracks, captions and music.
 

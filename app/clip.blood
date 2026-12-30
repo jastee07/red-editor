@@ -137,6 +137,7 @@ pub fn clip_panel(s: Model, c: Clip, kind: TrackKind, mut v: ui.View<Msg>) {
             if idle && media is .Some(m) && m.kind == .Video && !m.steady { press(mut v, "steady", "Steady a shaky shot", .Plain, .Fix { what: "steady" }) }
             topic_link(mut v, "camerawords", "Words for camera moves", .Camera)
         }
+        if kind != .Text { joins(c, kind, media, mut v) }
         if kind != .Text && media is .Some(m) && m.sound {
             group(mut v, "Sound", c.treated() || c.volume != 100, false)
             // Noise and clarity are about talking, so a song only gets the rest.
@@ -147,6 +148,33 @@ pub fn clip_panel(s: Model, c: Clip, kind: TrackKind, mut v: ui.View<Msg>) {
                 knob(s, c, k, mut v)
             }
         }
+    }
+}
+
+/// How a clip starts, ends and how fast it runs.
+priv fn joins(c: Clip, kind: TrackKind, media: Option<Media>, mut v: ui.View<Msg>) {
+    part(mut v, "gjoins", "Fades")
+    v.row("fades", ui.Box { gap: 4.0 }) { mut v =>
+        press(mut v, "in", "Fade in", if c.fade_in > 0 { .Main } else { .Plain }, .Fade { end: false })
+        press(mut v, "out", "Fade out", if c.fade_out > 0 { .Main } else { .Plain }, .Fade { end: true })
+    }
+    press(mut v, "blend", "Blend with clip before", if c.dissolve > 0 { .Main } else { .Plain }, .Blend)
+    if media is .Some(m) && m.kind != .Image && c.speed_keys.is_empty() {
+        part(mut v, "gspeed", "Speed")
+        v.row("speeds", ui.Box { gap: 4.0 }) { mut v =>
+            for p in [50i64, 100, 150, 200] {
+                let label = match p { 50 => "Half", 100 => "Normal", 150 => "1.5x", _ => "2x" }
+                press(mut v, "s${p}", label, if c.speed == p { .Main } else { .Plain }, .Speed { percent: p })
+            }
+        }
+        if kind == .Video && m.sound && c.volume > 0 { press(mut v, "separate", "Separate the sound", .Plain, .Separate) }
+    }
+}
+
+priv fn part(mut v: ui.View<Msg>, key: str, name: str) {
+    let st = v.style(ui.Style { pad: ui.Insets { left: 0.0, right: 0.0, top: 8.0, bottom: 0.0 } })
+    v.row(key, ui.Box { h: .Fixed(34.0), align: .Center, style: st }) { mut v =>
+        v.text("n", name, words(mut v, 13.0, ui.FACE_SEMIBOLD, c_soft()))
     }
 }
 

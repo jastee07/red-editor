@@ -134,6 +134,9 @@ pub fn Model.message_for(s: Model, command: Command) -> Option<Msg> {
         .Copy => .Copy
         .Paste => .Paste
         .Duplicate => .Duplicate
+        .AddTitle => .AddTitle
+        .Transition => .Blend
+        .SeparateSound => .Separate
         .Undo => .Undo
         .Redo => .Redo
         .Draw => .Pen

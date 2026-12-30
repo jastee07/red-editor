@@ -738,6 +738,12 @@ priv fn edit_bar(s: Model, mut v: ui.View<Msg>) {
         }
         if picked { press(mut v, "remove", if s.also.is_empty() { "Delete" } else { "Delete ${s.also.len() + 1}" }, .Plain, .Remove) } else { faded(mut v, "remove-off", "Delete") }
         if picked { press(mut v, "duplicate", "Duplicate", .Plain, .Duplicate) } else { faded(mut v, "duplicate-off", "Duplicate") }
+        v.spacer("gap", .Fixed(12.0), .Fill)
+        press(mut v, "title", "Add title", .Plain, .AddTitle)
+        if s.shown.length() > 0 { press(mut v, "blend", "Transition", .Plain, .Blend) } else { faded(mut v, "blend-off", "Transition") }
+        v.space()
+        press(mut v, "video-track", "+ Video track", .Quiet, .NewTrack { kind: .Video })
+        press(mut v, "sound-track", "+ Sound track", .Quiet, .NewTrack { kind: .Audio })
     }
 }
 
