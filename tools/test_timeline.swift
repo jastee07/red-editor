@@ -347,6 +347,20 @@ import AppKit
     print("Titles and adjust passed")
 
     // Pictures of the start screen and the shortcuts list, for a person to look at.
+    // Another program saves a file into footage, then edits the project. Both show by themselves.
+    editor.showTab(0)
+    let count = editor.browser.media.count
+    try FileManager.default.copyItem(
+      atPath: sources[0], toPath: root.appendingPathComponent("footage/from-outside.mp4").path)
+    try wait("the new footage") { editor.browser.media.contains { $0.name == "from-outside.mp4" } }
+    precondition(editor.browser.media.count == count + 1, "Footage was added twice")
+    let outside = words().count
+    try Project.read(root).change(
+      root, actions: [["do": "add_track", "name": "Outside", "kind": "text"]])
+    try wait("the outside edit") { names().contains("Outside") }
+    precondition(words().count == outside)
+    print("Outside changes passed")
+
     editor.showWelcome()
     try picture(editor, "welcome")
     let list = ShortcutList(frame: NSRect(x: 0, y: 0, width: 520, height: 0))
