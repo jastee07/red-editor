@@ -169,6 +169,7 @@ priv fn note_height(n: Note) -> f64 {
 }
 
 priv fn sessions(s: Model, mut v: ui.View<Msg>) {
+    if s.show_context { context_panel(s, mut v); return }
     v.scroll("sessions", ui.Box { w: .Fill, h: .Fill, gap: 10.0, style: v.style(ui.Style { pad: ui.Insets.all(14.0) }) }) { mut v =>
         notice(s, mut v)
         let field = typing(s.chat_title.is_empty(), mut v)
@@ -178,10 +179,7 @@ priv fn sessions(s: Model, mut v: ui.View<Msg>) {
             press(mut v, "branch", "Branch", .Plain, .ManageChat { action: .Branch })
             press(mut v, "rename", "Rename", .Plain, .ManageChat { action: .Rename })
         }
-        let passage = if s.attached_words is .Some(a) { a.context.clone() } else { "" }
-        let over: Option<Pointed> = if s.mode == .Suggest && s.attached_words is .Some(a) { .Some(a.point.clone()) } else { s.pointed() }
-        let used = s.added_context(passage, over).len
-        v.text("usage", "Added context · ${used} / ${CONTEXT_BYTES} bytes", words(mut v, 13.0, ui.FACE_MEDIUM, c_ink()))
+        press(mut v, "context", "Review added context · ${s.draft_context().len} / ${CONTEXT_BYTES} bytes", .Plain, .InspectContext)
         v.text("help", "Compact starts a fresh AI conversation. Keep decisions below. Red saves the chat.", words(mut v, 12.0, ui.FACE_REGULAR, c_soft()))
         let brief = typing(s.brief_draft.is_empty(), mut v)
         v.field("brief", "Decisions to keep (optional)", s.brief_draft, ui.FieldSpec { w: .Fill, h: .Fixed(38.0), style: brief }, |move text| .Brief { text: move text })
