@@ -152,6 +152,8 @@ Choose **General** for no preset, or edit the instructions for Story, Pacing, So
 
 **Talk → Agent** shows session and project totals. Each completed attempt, including failed starts, retries and cancellations, adds a record in `.red/usage.json`. The log contains the session number, provider, requested model ID (blank for provider default), elapsed milliseconds, status and any reported token counts or USD cost. It omits prompts, responses, media paths and provider session IDs.
 
+The five most recent attempts in this session appear newest first. A dash marks an unreported token count. A reported zero stays visible. Incomplete attempts lack at least one of the two counts.
+
 Tokens reflect the provider's input and output fields. Cache and reasoning accounting can differ between providers. Costs include only reported amounts, with coverage shown next to the total. Missing prices are unavailable, including for local models. No cost is inferred from the token count. The display is not a billing statement.
 
 On Linux, `tools/cloud-run.sh python3 tools/test_agent_controls.py "$PWD/red"` drives the window on an isolated virtual display using a local Claude fixture.
