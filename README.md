@@ -158,6 +158,31 @@ In **Talk → Sessions**, write the decisions you want to carry forward, then cl
 
 **Added context** counts the bytes Red adds to the next message for the saved brief, selection, playhead, drawing reference and attached transcript. Red limits that text to 8,192 bytes, including up to 1,200 bytes for the brief. This excludes your typed message, provider history, tool definitions and tool results. Large passages use exact word numbers and transcript pages. If a selection still exceeds the limit, Red keeps the draft and asks you to narrow the selection.
 
+### Try alternatives without changing the cut
+
+Use `red propose FOLDER SCOPE` as the command for a separate MCP server. Pass SCOPE as one JSON argument. Read the current `version` and `revision` from `.red/project.json`. This example permits changes to the first second of the Text track and to seconds four through six of Main.
+
+```json
+{"version":1,"revision":7,"windows":[{"track":3,"from":0,"to":30},{"track":1,"from":120,"to":180}]}
+```
+
+Frame numbers start at zero and exclude the end frame. Use track IDs, not row numbers. Select whole clips. An edit that changes a clip crossing a boundary, ripples other clips outside the windows, changes track settings or touches a protected range is refused.
+
+The agent can use `look` to see the project overview, including timeline text, media names and comments. Add `"transcript":true` to allow the transcript tool across the project. To keep this workflow proposal-only, give the agent just this server with no shell, file writes or regular Red MCP connection. The normal Talk window and `red mcp` retain their usual editing permissions.
+
+Ask for three openings. The agent can dry-run each action list with `plan_edit` and save it with `propose_edit`, using a distinct summary for each. Each completed proposal survives a stopped agent in `.red/proposals.json`. The original timeline and undo history stay untouched.
+
+- `red proposals FOLDER` lists the saved proposals in ID order, starting at 1.
+- `red proposals FOLDER 2` shows the duration, warnings and affected clips.
+- `red proposals FOLDER 2 preview.mp4` renders the entire alternative to a new file.
+- `red proposals FOLDER 2 apply` applies it as one undoable change. Editing or switching versions invalidates proposals from the old revision, even after undo.
+
+#### Compare openings offline
+
+Run `python3 tools/compare_proposals.py ./red FOLDER review.html 1 2 3` with FFmpeg installed. Open the resulting file in a browser. Pick an option during playback to keep the same timeline position, or use **Play from start** to hear the transition again. The page is read-only. Return to Red to apply the saved ID.
+
+Choose proposals from the same selection and revision. The page includes the original and each alternative from the earliest selected frame through the last, plus two seconds on either side where available. Set `--handles 4` for four seconds. For disjoint selections, the intervening material is included. The page embeds video and audio, so check the contents before sharing it. The script temporarily renders each full cut in turn and needs space for one full MP4 plus the excerpts.
+
 ## Motion graphics
 
 Tell the agent what you want to see: "Count up to 12,000 when I say it", "Draw an arrow from the oven to the bread". It designs the graphic, times it to your words and puts it on the timeline.

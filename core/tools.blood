@@ -357,7 +357,7 @@ priv fn whole_path(p: Option<str>) fails { Refused } {
 priv struct ScriptArgs { lines: Vec<ReadLine>, from: Option<f64> = .None, to: Option<f64> = .None }
 
 /// Reads a tool's arguments, saying which one is wrong when they do not fit.
-priv fn read_args<T: std.Json>(args: str) -> T fails { Refused } {
+pub fn read_args<T: std.Json>(args: str) -> T fails { Refused } {
     try { std.json.decode<T>(args)? } catch {
         std.json.Bad { field, expected, .. } => {
             let which = if field is .Some(f) { "\"${f}\"" } else { "the arguments" }

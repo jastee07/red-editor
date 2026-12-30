@@ -22,6 +22,8 @@ pub const HELP: str = """
     red fix FOLDER sound|color|steady|pauses [CLIP...]   repair clips
     red style FOLDER [use|learn|font FILE|logo FILE]   see or change your style
     red mics                list the microphones Red can record with
+    red propose FOLDER SCOPE   serve proposal-only tools with JSON frame windows
+    red proposals FOLDER [ID [apply|OUT.mp4]]   list, review, apply or render an alternative
     red mcp FOLDER          serve the editing tools to an agent
     red recover FOLDER      rebuild a project that is damaged and will not open
     red doctor              check that everything Red needs is installed
@@ -30,7 +32,7 @@ pub const HELP: str = """
 /// Runs one command and returns the exit status, or `None` when it is not one of these.
 pub fn run(args: Vec<str>) -> Option<u8> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     if args.is_empty() { return .None }
-    let known: Vec<str> = ["levels", "fix", "style", "take", "mics", "hear", "guide", "new", "add", "ingest", "relink", "analyze", "edit", "protect", "unprotect", "look", "thumbnails", "frame", "export", "package", "import-subtitles", "subtitles", "chapters", "mcp", "mix", "recover", "doctor", "help", "--help", "-h"]
+    let known: Vec<str> = ["propose", "proposals", "levels", "fix", "style", "take", "mics", "hear", "guide", "new", "add", "ingest", "relink", "analyze", "edit", "protect", "unprotect", "look", "thumbnails", "frame", "export", "package", "import-subtitles", "subtitles", "chapters", "mcp", "mix", "recover", "doctor", "help", "--help", "-h"]
     if !known.contains(args[0]) {
         // One name is a video to open. More than that is a mistyped command.
         if args.len() < 2 { return .None }
@@ -93,6 +95,35 @@ priv fn command(args: Vec<str>) needs { std.sys.Env, std.sys.Fs, std.sys.Process
     if verb == "recover" { say(red.recover(root)?); return }
     if !red.is_project(root) { fail red.Refused { why: "${root} is not a Red project. `red new` makes one." } }
     match verb {
+        "propose" => {
+            let scope = red.read_args<red.ProposalScope>(need(args, 2, "the proposal scope")?)?
+            scope.check(red.load(root)?)?
+            if red.mcp.serve(root, .Some(move scope)) != 0 { fail red.Refused { why: "Could not write the proposal response." } }
+        }
+        "proposals" => {
+            if args.len() == 2 {
+                say(std.json.encode<Vec<red.Proposal>>(red.proposals(root)?))
+                return
+            }
+            let id = number(args[2])?
+            if args.len() > 4 { fail red.Refused { why: "Choose one alternative and a single output or apply." } }
+            if args.len() == 4 && args[3] == "apply" {
+                let saved = red.accept_proposal(root, id)?
+                say("Applied alternative ${id}. Revision ${saved.revision}.")
+                return
+            }
+            let a = red.proposal_at(root, id)?
+            let p = red.load(root)?
+            let e = a.candidate(p)?
+            if args.len() == 3 {
+                say(std.json.encode<red.PlanReport>(red.preview_edit(root, p, a.name, a.actions)?))
+            } else {
+                let out = full_path(args[3])
+                if !out.ends_with(".mp4") || red.there(out) { fail red.Refused { why: "Choose an unused .mp4 path." } }
+                red.export_video(root, e, out, { percent => say("${percent}%") })?
+                say(out)
+            }
+        }
         "relink" => {
             let id = try { std.num.parse_u64(need(args, 2, "which media ID")?)? } catch {
                 _ => fail red.Refused { why: "Choose a numeric media ID from red look." }
