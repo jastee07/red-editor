@@ -1,5 +1,6 @@
 """Exercise proposal-only MCP and review against a synthetic Red project."""
 import json
+import select
 import subprocess
 import sys
 import tempfile
@@ -63,10 +64,33 @@ def exercise(red, folder):
     call("propose_edit", error=True, limits=partial, expected_revision=rev, summary="Partial", actions=[a])
     plan = json.loads(call("plan_edit", expected_revision=rev, summary="Two", actions=[a, rename(last, "Z")]))
     assert len(plan["changed_clips"]) == 2 and not json.loads(cli("proposals"))
-    for i, name in enumerate(["A", "B", "C"], 1):
-        saved = json.loads(call("propose_edit", expected_revision=rev, summary=name,
+    # Stop a live server after one complete proposal and half another request.
+    # The saved ID and remaining allowance must survive a new server process.
+    batch = dict(scope, batch=42, limit=3)
+    with subprocess.Popen([red, "propose", root, json.dumps(batch)], stdin=subprocess.PIPE,
+                          stdout=subprocess.PIPE, text=True) as server:
+        try:
+            request = dict(jsonrpc="2.0", id=1, method="tools/call", params=dict(
+                name="propose_edit", arguments=dict(expected_revision=rev, summary="A", actions=[a])))
+            server.stdin.write(json.dumps(request) + "\n")
+            server.stdin.flush()
+            assert select.select([server.stdout], [], [], 20)[0], "No response to first proposal"
+            first_reply = json.loads(server.stdout.readline())["result"]
+            assert not first_reply["isError"]
+            saved = json.loads(first_reply["content"][0]["text"])
+            assert saved["id"] == 1 and saved["plan"]["duration_after"] == 3
+            server.stdin.write(json.dumps(request)[:30])
+            server.stdin.flush()
+        finally:
+            server.terminate()
+            server.wait(timeout=5)
+    assert [item["name"] for item in json.loads(cli("proposals"))] == ["A"]
+    assert state.read_bytes() == original
+    for i, name in enumerate(["B", "C"], 2):
+        saved = json.loads(call("propose_edit", limits=batch, expected_revision=rev, summary=name,
                                 actions=[rename(first, name)]))
         assert saved["id"] == i and saved["plan"]["duration_after"] == 3
+    call("propose_edit", limits=batch, error=True, expected_revision=rev, summary="D", actions=[rename(first, "D")])
     call("propose_edit", error=True, expected_revision=rev, summary="Duplicate", actions=[a])
     assert len(json.loads(cli("proposals"))) == 3
     assert json.loads(cli("proposals", 2))["summary"] == "B"

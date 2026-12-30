@@ -6,6 +6,10 @@ struct Alternatives {
     open: bool = false
     saved: Vec<Proposal> = []
     selected: u64 = 0
+    compared: u64 = 0
+    details: str = ""
+    hidden: Vec<u64> = []
+    show_hidden: bool = false
     return_at: i64 = 0
     playing_until: i64 = 0
 }
@@ -40,7 +44,7 @@ fn Model.play_choice(mut s: Model, id: u64) {
         let e = s.project.edit.clone()
         let start = s.choices.return_at
         let end = e.length()
-        let compare = if id == 0 { s.choices.selected } else { id }
+        let compare = if id == 0 { s.choices.compared } else { id }
         if compare > 0 {
             let a = s.choices.saved[compare - 1]
             if id != 0 { e = a.candidate(s.project)? }
@@ -54,6 +58,10 @@ fn Model.play_choice(mut s: Model, id: u64) {
             end = std.num.min<i64>(e.length(), end + FPS)
         }
         if e.length() == 0 { fail Refused { why: "Nothing to play." } }
+        if id != 0 {
+            s.choices.compared = id
+            s.choices.details = change_summary(s.project, e)
+        }
         s.shown = move e
         s.choices.selected = id
         s.choices.playing_until = end
@@ -77,6 +85,26 @@ fn Model.keep_choice(mut s: Model, id: u64) needs { std.sys.Fs } {
     } catch { Refused { why } => { s.close_choices(); s.notice = why.clone() } }
 }
 
+priv fn change_summary(p: Project, e: Edit) -> str {
+    let r = plan_clip_changes(p.edit, e, p.revision, "")
+    let tracks: Vec<str> = []
+    for t in p.edit.tracks {
+        if e.find_track(t.id) is .Some(i) && e.tracks[i] != t { tracks.push(t.name.clone()) }
+    }
+    let names = std.text.join(tracks, ", ")
+    "Cut length · ${decimal(r.duration_before, 2)} s → ${decimal(r.duration_after, 2)} s\nClips · ${r.changed_clips.len()} changed · ${r.added_clips.len()} added · ${r.removed_clips.len()} removed\nTracks · ${names}"
+}
+
+fn Model.hide_choice(mut s: Model, id: u64) {
+    if !s.choices.open || id == 0 || id > s.choices.saved.len() { return }
+    if s.choices.hidden.contains(id) {
+        s.choices.hidden.retain({ n => n != id })
+        return
+    }
+    s.choices.hidden.push(id)
+    if s.choices.selected == id { s.play_choice(0) }
+}
+
 fn choices_panel(s: Model, mut v: ui.View<Msg>) {
     v.scroll("choices", ui.Box { w: .Fill, h: .Fill, gap: 10.0, style: v.style(ui.Style { pad: ui.Insets.all(14.0) }) }) { mut v =>
         notice(s, mut v)
@@ -88,6 +116,10 @@ fn choices_panel(s: Model, mut v: ui.View<Msg>) {
             if a.scope.revision != s.project.revision || a.scope.version != s.project.version { continue }
             found = true
             let n = i + 1
+            if s.choices.hidden.contains(n) {
+                if s.choices.show_hidden { press(mut v, "restore${n}", "Restore ${n} · ${short(a.name, 24)}", .Quiet, .HideChoice { id: n }) }
+                continue
+            }
             v.text("name${n}", "${n} · ${a.name}", words(mut v, 13.0, ui.FACE_MEDIUM, c_ink()))
             if !a.scope.windows.is_empty() {
                 let w = a.scope.windows[0]
@@ -99,7 +131,14 @@ fn choices_panel(s: Model, mut v: ui.View<Msg>) {
             v.row("option${n}", ui.Box { gap: 8.0 }) { mut v =>
                 press(mut v, "play", if id == n { "Replay" } else { "Preview" }, .Plain, .PlayChoice { id: n })
                 if id == n { press(mut v, "apply", "Apply", .Main, .KeepChoice { id: n }) }
+                press(mut v, "hide", "Hide", .Quiet, .HideChoice { id: n })
             }
+            if id == n {
+                v.text("details${n}", s.choices.details, words(mut v, 12.0, ui.FACE_REGULAR, c_soft()))
+            }
+        }
+        if !s.choices.hidden.is_empty() {
+            press(mut v, "hidden", if s.choices.show_hidden { "Collapse hidden" } else { "Show hidden · ${s.choices.hidden.len()}" }, .Quiet, .ShowHidden)
         }
         if !found {
             v.text("empty", "No alternatives for this revision. Select a clip or range and choose Suggest in Talk.", words(mut v, 13.0, ui.FACE_REGULAR, c_soft()))
@@ -143,6 +182,12 @@ test "Talk suggests only inside an explicit selection and Choices previews and a
             update(mut s, .Choices, mut cmds)
             update(mut s, .PlayChoice { id: 1 }, mut cmds)
             assert s.shown.tracks[2].clips[0].text == "New" && s.starting
+            assert s.choices.details.contains("1 changed") && s.choices.details.contains("Text")
+            update(mut s, .HideChoice { id: 1 }, mut cmds)
+            assert s.shown == p.edit && s.choices.hidden == [1] && s.choices.selected == 0
+            update(mut s, .HideChoice { id: 1 }, mut cmds)
+            assert s.choices.hidden.is_empty()
+            update(mut s, .PlayChoice { id: 1 }, mut cmds)
             update(mut s, .Remove, mut cmds)
             assert load("/v")? == p && s.project == p
             update(mut s, .PlayChoice { id: 0 }, mut cmds)

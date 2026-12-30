@@ -91,6 +91,8 @@ pub enum Msg {
     CountOptions
     Choices
     PlayChoice { id: u64 }
+    HideChoice { id: u64 }
+    ShowHidden
     KeepChoice { id: u64 }
     Controls
     ModelId { text: str }
@@ -517,7 +519,7 @@ pub fn update(mut s: Model, move m: Msg, mut c: ui.Cmds<Msg>) needs { std.sys.Fs
     }
     if s.choices.open {
         match m {
-            .Tick | .Play | .Faster | .Seek { .. } | .Dismiss | .Choices | .PlayChoice { .. } | .KeepChoice { .. } => ()
+            .Tick | .Play | .Faster | .Seek { .. } | .Dismiss | .Choices | .PlayChoice { .. } | .HideChoice { .. } | .ShowHidden | .KeepChoice { .. } => ()
             .Tab { .. } => s.close_choices()
             _ => return
         }
@@ -565,6 +567,8 @@ pub fn update(mut s: Model, move m: Msg, mut c: ui.Cmds<Msg>) needs { std.sys.Fs
         .CountOptions => if s.busy.is_empty() { s.option_count = s.option_count % 3 + 1 }
         .Choices => s.open_choices()
         .PlayChoice { id } => s.play_choice(id)
+        .ShowHidden => s.choices.show_hidden = !s.choices.show_hidden
+        .HideChoice { id } => s.hide_choice(id)
         .KeepChoice { id } => s.keep_choice(id)
         .Controls => s.controls()
         .ModelId { text } => s.panel.model = move text
