@@ -233,7 +233,7 @@ final class MenuBar: NSObject, NSMenuDelegate, NSMenuItemValidation {
       ) { [weak self] in self?.editor.show(page) }
     }
     view.addItem(.separator())
-    for (name, tab) in [("Footage", Editor.Tab.footage), ("Graphics", .graphics), ("Sounds", .sounds), ("Words", .words)] {
+    for (name, tab) in [("Footage", Editor.Tab.footage), ("Graphics", .graphics), ("Sounds", .sounds), ("Transcript", .words)] {
       add(
         view, name, ready: { [weak self] in self?.open == true },
         ticked: { [weak self] in self?.editor.page == .edit && self?.editor.tab == tab }
@@ -253,6 +253,12 @@ final class MenuBar: NSObject, NSMenuDelegate, NSMenuItemValidation {
     add(view, "Show or Hide Chat", .CutsChat, ready: { [weak self] in self?.open == true }) { [weak self] in
       self?.editor.toggleChat()
     }
+
+    let help = menu(bar, "Help")
+    add(help, "Editing Dictionary", ready: { [weak self] in self?.editor.project != nil }) { [weak self] in
+      self?.editor.showDictionary()
+    }
+    NSApp?.helpMenu = help
     return bar
   }
 

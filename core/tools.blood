@@ -214,6 +214,12 @@ pub fn tool_list() -> Vec<(str, str, str)> {
     ]
 }
 
+priv fn joined(all: Vec<str>) -> str {
+    let out = ""
+    for one in all { out.push("${if out.is_empty() { "" } else { ", " }}${one}") }
+    out
+}
+
 priv fn revision_schema(properties: str, required: str) -> str {
     schema("\"expected_revision\":{\"type\":\"integer\",\"minimum\":0,\"description\":\"Revision from look. Refuse if the timeline changed.\"},${properties}", required)
 }
@@ -590,7 +596,14 @@ pub fn call_tool(root: str, name: str, args: str) -> Reply
             .Text("${said}${load_brand(dir)?.describe()}")
         }
         "dictionary" => {
-            let found = look_up(dictionary(), read_args<FindArgs>(args)?.find)
+            let find = read_args<FindArgs>(args)?.find
+            // Nothing looked for lists every word, for a window to show.
+            if find.trim().is_empty() {
+                let all = ""
+                for t in dictionary() { all.push("${t.topic.name()}\t${t.word}\t${t.what}\t${t.when}\t${t.like}\t${joined(t.also)}\n") }
+                return .Text(all)
+            }
+            let found = look_up(dictionary(), find)
             if found.is_empty() { return .Text("The dictionary has nothing like that. Explain it in your own plain words, and say so if Red cannot do it.") }
             let out = ""
             for i in 0..std.num.min<u64>(found.len(), 3) { out.push(found[i].entry()) }

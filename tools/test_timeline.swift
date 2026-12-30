@@ -372,7 +372,7 @@ import AppKit
     let menus = MenuBar(editor)
     let bar = menus.build()
     precondition(
-      bar.items.map(\.title) == ["Red Cuts", "File", "Edit", "Clip", "Text", "Fix", "Version", "View"],
+      bar.items.map(\.title) == ["Red Cuts", "File", "Edit", "Clip", "Text", "Fix", "Version", "View", "Help"],
       "Menus are \(bar.items.map(\.title))")
     line.selected = -1
     editor.show(.color)
@@ -456,6 +456,15 @@ import AppKit
 
     editor.showTab(.sounds)
     precondition(editor.browser.media.allSatisfy { $0.kind == "audio" }, "Sounds lists pictures")
+    editor.loadDictionary()
+    try wait("the dictionary") { editor.dictionary.terms.count > 20 }
+    precondition(editor.dictionary.text.contains("Jump cut"), "The dictionary does not list its words")
+    editor.dictionary.find("see the next shot")
+    editor.dictionary.find("J-cut")
+    precondition(
+      editor.dictionary.text.contains("J-cut") && !editor.dictionary.text.contains("Jump cut"), "Search did not narrow")
+    editor.dictionary.find("")
+    try picture(editor.dictionary.window.contentView!, "dictionary")
     print("Menus and views passed")
 
     // Pictures of the start screen and the shortcuts list, for a person to look at.

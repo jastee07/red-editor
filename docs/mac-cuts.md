@@ -14,7 +14,7 @@ With no video open the window offers a new one (16:9, 9:16 or 1:1), a folder, or
 
 The switcher at the top moves between **Edit**, **Color** and **Sound** (⌘1, ⌘2, ⌘3). They share the video, the timeline and the playhead. Color and Sound show the video large with the settings of the selected clip, or of the one at the playhead. Each change is one Undo. The preview shows the colour as the export will. Fades, noise, voice, bass and treble are only heard in the export.
 
-Above the footage, **Footage** lists pictures, **Graphics** puts words and motion graphics at the playhead, **Sounds** lists sound files and **Words** lists what is said. What is used now and then, such as masks, new tracks, speed and pause removal, is in the menu bar.
+Above the footage, **Footage** lists pictures, **Graphics** puts words and motion graphics at the playhead, and **Sounds** lists sound files. **View ▸ Transcript** lists what is said, and **Help ▸ Editing Dictionary** opens the words of editing in a window of their own. What is used now and then, such as masks, new tracks, speed and pause removal, is in the menu bar.
 
 Photos sit with the footage and go in for five seconds. **Record voiceover** (in the Sound view) records while the video plays with its speakers muted, then puts your voice on the Voice track. A motion graphic's words and numbers are changed with **Adjust**. **Clip** also has a zoom at the playhead and steadying, and **File ▸ Find Moved Files…** reconnects footage that was moved.
 
@@ -23,9 +23,9 @@ Photos sit with the footage and go in for five seconds. **Record voiceover** (in
 - The **Graphics** tab and the **Text** menu add a title, hook, name label or caption at the playhead, or caption everything that is said. The viewer draws the words as it plays. Motion graphics show only in the export.
 - **Adjust** (or double-click a clip) changes the words, style, position and size, or a clip's framing, speed, dissolve, volume and fades, and separates its sound.
 - **Fix ▾** removes pauses or ums, improves sound or colour on the selected clip (or all), and checks the video for gaps, missing files and badly placed words.
-- The **Words** tab lists what is said. Click a line to go there; right-click to cut it.
+- **View ▸ Transcript** lists what is said. Click a line to go there; right-click to cut it.
 
-Captions, Words and pause removal listen with `whisper-cli`. Exporting words needs an ffmpeg that has `drawtext` (ffmpeg-full).
+Captions, the transcript and pause removal listen with `whisper-cli`. Exporting words needs an ffmpeg that has `drawtext` (ffmpeg-full).
 
 ## Footage from other tools
 
@@ -51,7 +51,7 @@ stage=$(mktemp -d)
 mkdir -p "$stage/MacOS" "$stage/Resources"
 cp "$app/Contents/MacOS/red-engine" "$stage/MacOS/"
 cp app/mac/proxy.sh "$stage/Resources/"
-swiftc -swift-version 5 app/mac/Cuts/{Chat,Compositor,Editor,Grade,Guide,Handles,Inspector,Keymap,Masking,Menus,Panels,Playback,Project,Shortcuts,Stills,TimelineModel,Titles,Tools,Transcript,Views,Voice,Welcome}.swift tools/test_mac_cuts.swift -o "$stage/MacOS/test-cuts"
+swiftc -swift-version 5 app/mac/Cuts/{Chat,Compositor,Dictionary,Editor,Grade,Guide,Handles,Inspector,Keymap,Masking,Menus,Panels,Playback,Project,Shortcuts,Stills,TimelineModel,Titles,Tools,Transcript,Views,Voice,Welcome}.swift tools/test_mac_cuts.swift -o "$stage/MacOS/test-cuts"
 PATH="$app/Contents/Helpers:$PATH" "$stage/MacOS/test-cuts" "$project"
 swiftc -D LAYOUT_TEST -swift-version 5 app/mac/Cuts/*.swift -o "$stage/MacOS/test-startup"
 "$stage/MacOS/test-startup" "$project"

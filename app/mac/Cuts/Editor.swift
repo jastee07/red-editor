@@ -41,7 +41,7 @@ struct Mark {
 final class Editor: Surface {
   /// The three views of the one window. The project, the timeline and the playhead stay as they are.
   enum Page: Int { case edit, color, sound }
-  /// What the sidebar shows. The versions are reached from the menus, so they have no tab of their own.
+  /// What the sidebar shows. The transcript (words) and the versions are reached from the menus.
   enum Tab: Int { case footage, graphics, sounds, words, versions }
   private(set) var page = Page.edit
   private(set) var tab = Tab.footage
@@ -62,9 +62,10 @@ final class Editor: Surface {
   let welcome = Welcome()
   private let steps = StepBar()
   private lazy var shortcuts = ShortcutsWindow()
+  private(set) lazy var dictionary = DictionaryWindow()
   private let scroll = NSScrollView()
   private let title = textField("Red   /   Cuts", 15, .white)
-  let tabs = NSSegmentedControl(labels: ["Footage", "Graphics", "Sounds", "Words"], trackingMode: .selectOne, target: nil, action: nil)
+  let tabs = NSSegmentedControl(labels: ["Footage", "Graphics", "Sounds"], trackingMode: .selectOne, target: nil, action: nil)
   let versionList = VersionList()
   // The other version in the left viewer, if it is showing one instead of footage.
   private(set) var viewed: (version: Version, edit: Edit)?
@@ -182,7 +183,7 @@ final class Editor: Surface {
       }
       return e
     }
-    // Four names have to fit a narrow sidebar, so each takes the room its own word needs.
+    // Each name takes the room its own word needs.
     tabs.controlSize = .small
     tabs.font = .systemFont(ofSize: 11, weight: .medium)
     tabs.segmentDistribution = .fillProportionally
@@ -429,6 +430,18 @@ final class Editor: Surface {
     needsLayout = true
   }
   func showShortcuts() { shortcuts.show() }
+  func showDictionary() {
+    loadDictionary()
+    dictionary.show()
+  }
+  /// The words are the same for every video, so they are asked for once.
+  func loadDictionary() {
+    guard let root, dictionary.terms.isEmpty else { return }
+    DispatchQueue.global(qos: .userInitiated).async {
+      let reply = (try? Project.call(root, "dictionary", ["find": ""])) ?? ""
+      DispatchQueue.main.async { [weak self] in self?.dictionary.terms = Term.read(reply) }
+    }
+  }
   var stepsHidden: Bool { UserDefaults.standard.bool(forKey: "redCutsHideSteps") }
   func toggleSteps() {
     UserDefaults.standard.set(!stepsHidden, forKey: "redCutsHideSteps")
@@ -599,7 +612,7 @@ final class Editor: Surface {
   func showTab(_ next: Tab) {
     if page != .edit { show(.edit) }
     tab = next
-    tabs.selectedSegment = next == .versions ? -1 : next.rawValue
+    tabs.selectedSegment = next == .versions || next == .words ? -1 : next.rawValue
     switch next {
     case .footage, .sounds:
       scroll.documentView = browser
@@ -643,7 +656,7 @@ final class Editor: Surface {
     func entry(_ title: String, _ about: String = "", _ run: (() -> Void)? = nil) -> GraphicsList.Entry {
       GraphicsList.Entry(title: title, about: about, run: run)
     }
-    var entries = [entry("Words")]
+    var entries = [entry("Text")]
     for (name, about, look) in [
       ("Title", "Large, in the middle", "title"), ("Hook", "Big opening words", "hook"),
       ("Name label", "Who or where", "label"), ("Caption", "One line, low", "caption"),
