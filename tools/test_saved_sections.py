@@ -1,6 +1,7 @@
 """Exercise disjoint Talk selections in the Linux editor with a local provider."""
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -11,21 +12,27 @@ from benchmark_desktop import display, running, wait_until
 FAKE = '''#!/usr/bin/env python3
 import json, pathlib, sys
 pathlib.Path("../request").write_text(json.dumps([sys.argv, sys.stdin.read()]))
-print(json.dumps(dict(type="result", result="Checked")))
+if pathlib.Path(sys.argv[0]).name == "codex":
+    print(json.dumps(dict(type="turn.completed")))
+else:
+    print(json.dumps(dict(type="result", result="Checked")))
 '''
 
 
-def exercise(red, folder, env):
+def exercise(red, folder, env, codex=None):
     project = folder / "SectionsCheck"
-    stub = folder / "claude"
+    provider = "codex" if codex else "claude"
+    stub = folder / provider
     stub.write_text(FAKE)
     stub.chmod(0o700)
+    if codex:
+        (folder / "claude").symlink_to(stub)
     env.update(PATH=f"{folder}:{env['PATH']}", HOME=str(folder), RED_PLAYBACK_TRACE="0")
     subprocess.run([red, "new", project], env=env, check=True)
     titles = [dict(do="text", text=t, start=i, duration=1)
               for i, t in enumerate(["Intro", "Middle", "Outro"])]
     subprocess.run([red, "edit", project, json.dumps(titles)], env=env, check=True)
-    Path(env["RED_SETTINGS_FILE"]).write_text(json.dumps(dict(model="fixture")))
+    Path(env["RED_SETTINGS_FILE"]).write_text(json.dumps(dict(provider=provider.title(), model="fixture")))
     state = project / ".red/project.json"
     sections = project / ".red/sections.json"
     before = state.read_bytes()
@@ -42,11 +49,11 @@ def exercise(red, folder, env):
     with running([red, project], env=env) as process:
         w = wait_until(window, "sections window", process)
         x("windowfocus", "--sync", w)
-        time.sleep(2)
+        time.sleep(4)
 
         def click(left, top):
             x("mousemove", "--window", w, str(left), str(top), "click", "1")
-            time.sleep(0.55)
+            time.sleep(0.85)
 
         def save(name, count):
             click(105, 440)
@@ -71,8 +78,18 @@ def exercise(red, folder, env):
         x("key", "Return")
         wait_until(lambda: (project / ".red/usage.json").exists(), "provider response", process)
         argv, prompt = json.loads((folder / "request").read_text())
-        servers = json.loads(argv[argv.index("--mcp-config") + 1])["mcpServers"]
-        command, root, scope = servers["red"]["args"]
+        if codex:
+            import tomllib
+            # Validate the real CLI syntax offline. Only parse flags, never send a prompt.
+            assert argv[1] == "exec" and argv[-1] == "-" and "resume" not in argv
+            subprocess.run([codex, *argv[1:-1], "--help"], env=env, check=True,
+                           stdout=subprocess.DEVNULL, timeout=10)
+            config = tomllib.loads("\n".join(argv[i + 1] for i, arg in enumerate(argv) if arg == "-c"))
+            assert config["web_search"] == "disabled" and config["sandbox_mode"] == "read-only"
+            command, root, scope = config["mcp_servers"]["red"]["args"]
+        else:
+            servers = json.loads(argv[argv.index("--mcp-config") + 1])["mcpServers"]
+            command, root, scope = servers["red"]["args"]
         assert command == "propose" and Path(root) == project and "--resume" not in argv
         assert json.loads(scope)["windows"] == [
             {"track": 3, "from": 0, "to": 30}, {"track": 3, "from": 60, "to": 90}]
@@ -82,5 +99,10 @@ def exercise(red, folder, env):
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp, display(Path(tmp)) as environment:
-        exercise(Path(sys.argv[1]).resolve(), Path(tmp), environment)
+        codex = None
+        if "--codex" in sys.argv:
+            codex = shutil.which("codex")
+            if not codex:
+                raise SystemExit("--codex needs Codex CLI and Python 3.11 or later")
+        exercise(Path(sys.argv[1]).resolve(), Path(tmp), environment, codex)
     print("Passed disjoint section selection, provider scope and timeline isolation.")

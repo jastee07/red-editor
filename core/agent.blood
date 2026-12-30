@@ -93,7 +93,7 @@ priv fn codex_command(root: str, red: str, session: str, model: str, local: bool
     cmd.cwd = root.clone()
     cmd.args = [
         "exec", "--json", "--skip-git-repo-check", "--ignore-user-config"
-        "--web-search", "disabled", "--disable", "shell_tool", "--disable", "goals", "--disable", "multi_agent"
+        "-c", "web_search=\"disabled\"", "--disable", "shell_tool", "--disable", "goals", "--disable", "multi_agent"
         "-c", "approval_policy=\"never\"", "-c", "sandbox_mode=\"read-only\""
         "-c", "developer_instructions=${std.json.encode<str>(if access.mode == .Edit { GUIDE.clone() } else { access.instructions() })}"
         "-c", "mcp_servers.red.command=${std.json.encode<str>(red)}"

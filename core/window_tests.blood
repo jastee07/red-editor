@@ -91,6 +91,10 @@ test "the agent is started with only the editing tools" {
     assert !codex.args.contains("--oss")
     let local = red.agent_command(red.Settings { provider: .Ollama, model: "llama3" }, "/v", "/bin/red", "")
     assert local.args.contains("--oss") && local.args.contains("llama3") && !local.args.contains("resume")
+    for c in [codex.clone(), local.clone()] {
+        let search = c.args.find_index({ a => a == "web_search=\"disabled\"" }) ?? 0
+        assert search > 0 && c.args[search - 1] == "-c" && !c.args.contains("--web-search")
+    }
     let gemini = red.agent_command(red.Settings { provider: .Gemini }, "/v", "/bin/red", "")
     assert gemini.args.contains("--policy") && gemini.args.contains("red") && !gemini.args.contains("--resume")
 }
