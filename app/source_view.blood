@@ -1,0 +1,284 @@
+/// The source viewer: a recording beside the video, where the part to use is marked and then put on
+/// the timeline. It has its own player and playhead, so looking never moves the video's.
+namespace red
+
+@derive(Copy)
+pub struct SourceView {
+    media: u64
+    at: i64 = 0
+    mark_in: Option<i64> = .None
+    mark_out: Option<i64> = .None
+    /// Keys that play and move go here rather than to the video.
+    active: bool = true
+    starting: bool = false
+    playing: bool = false
+    rate: u64 = 1
+}
+
+pub enum SourceDo {
+    Open { media: u64 }
+    Close
+    Play
+    Faster
+    Stop
+    Seek { at: i64 }
+    /// The bar under the picture is held, at this share of its width.
+    Scrub { x: f64 }
+    ScrubEnd
+    MarkIn
+    MarkOut
+    ClearMarks
+    Put { how: How }
+}
+
+/// A photo has no length, so it gets the usual five seconds.
+fn source_length(m: Media) -> i64 { if m.kind == .Image { 5 * FPS } else { std.num.max<i64>(m.frames, 1) } }
+
+/// The file in the source viewer.
+pub fn Model.viewed(s: Model) -> Option<Media> {
+    let .Some(v) = s.source else { return .None }
+    let .Some(i) = s.project.edit.find_media(v.media) else { return .None }
+    .Some(s.project.edit.media[i].clone())
+}
+
+/// A timeline with only the whole viewed file on it, for the source player.
+pub fn Model.source_edit(s: Model) -> Option<Edit> {
+    let m = s.viewed()?
+    let e = Edit.start(s.project.edit.format)
+    e.media.push(m.clone())
+    e.next_id = s.project.edit.next_id
+    let to: Option<f64> = .Some(seconds(source_length(m)))
+    if (try e.apply(.Place { media: m.id, to, style: Style { fit: .Some(.Contain) } })) is .Err(_) { return .None }
+    .Some(move e)
+}
+
+/// The part that is marked, or the whole file.
+pub fn Model.marked(s: Model) -> (i64, i64) {
+    let .Some(v) = s.source else { return (0, 0) }
+    let .Some(m) = s.viewed() else { return (0, 0) }
+    (v.mark_in ?? 0, v.mark_out ?? source_length(m))
+}
+
+/// Keys and Play go back to the video.
+pub fn Model.leave_source(mut s: Model) {
+    let .Some(v) = s.source else { return }
+    s.source = .Some(SourceView { media: v.media, at: v.at, mark_in: v.mark_in, mark_out: v.mark_out, active: false })
+}
+
+pub fn Model.source_do(mut s: Model, move what: SourceDo) needs { std.sys.Fs } {
+    if what is .Open { media } {
+        if s.project.edit.find_media(media) is .None { return }
+        s.playing = false
+        s.starting = false
+        s.pen = false
+        s.source_gen += 1
+        s.source = .Some(SourceView { media })
+        return
+    }
+    let .Some(old) = s.source else { return }
+    let .Some(m) = s.viewed() else { s.source = .None; return }
+    let v = old
+    let last = source_length(m) - 1
+    // Anything done here brings the keys here, and stops the video.
+    v.active = true
+    s.playing = false
+    s.starting = false
+    match move what {
+        .Open { .. } => ()
+        .Close => { s.source = .None; s.scrubbing = false; return }
+        .Play => {
+            if m.kind == .Image { s.source = .Some(v); return }
+            if v.playing || v.starting { v.playing = false; v.starting = false } else {
+                if v.at >= last { v.at = 0 }
+                v.rate = 1
+                v.starting = true
+            }
+        }
+        .Faster => {
+            if m.kind == .Image { return }
+            v.rate = if v.playing || v.starting { std.num.min<u64>(8, v.rate * 2) } else { 1 }
+            v.playing = false
+            v.starting = true
+        }
+        .Stop => { v.playing = false; v.starting = false }
+        .Seek { at } => { v.at = std.num.clamp<i64>(at, 0, last); v.playing = false; v.starting = false }
+        .Scrub { x } => {
+            s.scrubbing = true
+            v.at = std.num.clamp<i64>(std.f64.round(x * last.to_f64()).to_i64(), 0, last)
+            v.playing = false
+            v.starting = false
+        }
+        .ScrubEnd => s.scrubbing = false
+        .MarkIn => {
+            v.mark_in = .Some(v.at)
+            // An end before the new start no longer means anything.
+            if v.mark_out is .Some(out) && out <= v.at { v.mark_out = .None }
+        }
+        .MarkOut => {
+            v.mark_out = .Some(v.at + 1)
+            if v.mark_in is .Some(start) && start > v.at { v.mark_in = .None }
+        }
+        .ClearMarks => { v.mark_in = .None; v.mark_out = .None }
+        .Put { how } => {
+            v.playing = false
+            v.starting = false
+            s.source = .Some(v)
+            s.put_source(how)
+            return
+        }
+    }
+    s.source = .Some(v)
+}
+
+/// Puts the marked part of the viewed file on the timeline, at the video's playhead.
+priv fn Model.put_source(mut s: Model, how: How) needs { std.sys.Fs } {
+    let .Some(v) = s.source else { return }
+    let (from, to) = s.marked()
+    let (media, at) = (v.media, s.at)
+    try {
+        let p = change(s.root, .You, how.past(), { mut e => try { let _ = e.put(how, media, at, from, to)? } })?
+        s.notice = ""
+        s.take(move p)
+        // Carry on editing after what was just put in.
+        if how == .Insert || how == .Overwrite { s.at = std.num.clamp<i64>(at + to - from, 0, std.num.max<i64>(s.shown.length() - 1, 0)) }
+    } catch { Refused { why } => s.notice = why.clone() }
+}
+
+priv fn key_label(s: Model, label: str, command: Command) -> str {
+    let keys = keys_of(s.settings.keys, command)
+    if keys.is_empty() { label.clone() } else { "${label}  ${key_name(keys[0], std.os.macos())}" }
+}
+
+/// Where frame `at` is on a bar `wide` for a file of `length` frames.
+priv fn along(at: i64, length: i64, wide: f32) -> f32 { wide * at.to_f32() / length.to_f32() }
+
+fn source_panel(s: Model, w: f32, h: f32, mut v: ui.View<Msg>) {
+    let .Some(view) = s.source else { return }
+    let .Some(m) = s.viewed() else { return }
+    let length = source_length(m)
+    let (from, to) = s.marked()
+    let inner = w - 20.0
+    v.col("source", ui.Box { w: .Fixed(w), h: .Fill, align: .Center, gap: 6.0, style: v.style(ui.Style { pad: ui.Insets.xy(10.0, 4.0) }) }) { mut v =>
+        v.row("head", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+            v.text("title", "Source · ${short(m.name, 24)}", words(mut v, 12.5, ui.FACE_MEDIUM, if view.active { c_ink() } else { c_soft() }))
+            v.space()
+            press(mut v, "close", "Close", .Quiet, .Source { what: .Close })
+        }
+        let tall = std.f32.max(h - 150.0, 90.0)
+        let (fw, fh) = s.shown.format.size()
+        let scale = std.f32.min(inner / fw.to_f32(), tall / fh.to_f32())
+        let (pw, ph) = (std.f32.floor(fw.to_f32() * scale), std.f32.floor(fh.to_f32() * scale))
+        let frame = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x000000, 1.0)), clip_children: true, border_w: if view.active { 1.5 } else { 0.0 }, border: .Some(c_ink()) })
+        v.stack("picture", ui.Box { w: .Fixed(pw), h: .Fixed(ph), style: frame }) { mut v =>
+            if m.kind == .Audio {
+                v.col("sound", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v => v.text("t", "Sound only", words(mut v, 13.0, ui.FACE_MEDIUM, c_soft())) }
+            } else if !s.source_picture.is_none() {
+                v.col("framed", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                    v.image("frame", ui.Size { w: pw, h: ph }, s.source_picture)
+                }
+            }
+        }
+        v.on_input { move e =>
+            match e.kind {
+                .Down { button: .Left, .. } => .Send(.Source { what: .Play })
+                .Key { key, .. } => key_reply(s, key, e.mods)
+                .Text { text } => text_reply(s, text, e.mods)
+                _ => .Pass
+            }
+        }
+        // The whole file, with the marked part lit and the playhead on it.
+        v.stack("bar", ui.Box { w: .Fixed(inner), h: .Fixed(18.0), style: v.style(ui.Style { bg: .Some(c_panel()), radius: 4.0, clip_children: true }) }) { mut v =>
+            if view.mark_in is .Some(_) || view.mark_out is .Some(_) {
+                v.row("range", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    v.spacer("before", .Fixed(along(from, length, inner)), .Fill)
+                    v.rect("part", ui.Box { w: .Fixed(std.f32.max(along(to, length, inner) - along(from, length, inner), 2.0)), h: .Fill, style: v.style(ui.Style { bg: .Some(c_words().with_alpha(0.55)) }) })
+                }
+            }
+            v.row("head", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                v.spacer("before", .Fixed(std.f32.min(along(view.at, length, inner), inner - 2.0)), .Fill)
+                v.rect("line", ui.Box { w: .Fixed(2.0), h: .Fill, style: v.style(ui.Style { bg: .Some(c_ink()) }) })
+            }
+        }
+        let scrubbing = s.scrubbing
+        v.on_input { move e =>
+            let across = (e.x / std.f32.max(e.rect.w, 1.0)).to_f64()
+            match e.kind {
+                .Down { button: .Left, .. } => .Send(.Source { what: .Scrub { x: across } })
+                .Move => if scrubbing { .Send(.Source { what: .Scrub { x: across } }) } else { .Pass }
+                .Up { .. } | .Cancel => .Send(.Source { what: .ScrubEnd })
+                .Key { key, .. } => key_reply(s, key, e.mods)
+                .Text { text } => text_reply(s, text, e.mods)
+                _ => .Pass
+            }
+        }
+        v.text("times", "${clock(view.at)} of ${clock(length)}  ·  using ${clock(from)} to ${clock(to)} (${clock(to - from)})", words(mut v, 12.0, ui.FACE_REGULAR, c_soft()))
+        v.row("marks", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+            if m.kind != .Image {
+                press(mut v, "play", if view.starting { "Getting ready" } else if view.playing { "Pause" } else { "Play" }, .Plain, .Source { what: .Play })
+                press(mut v, "in", key_label(s, "Mark start", .MarkIn), .Plain, .Source { what: .MarkIn })
+                press(mut v, "out", key_label(s, "Mark end", .MarkOut), .Plain, .Source { what: .MarkOut })
+                if view.mark_in is .Some(_) || view.mark_out is .Some(_) { press(mut v, "clear", "Clear", .Quiet, .Source { what: .ClearMarks }) }
+            }
+        }
+        v.row("put", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+            press(mut v, "append", key_label(s, "Add to end", .AppendClip), .Main, .Source { what: .Put { how: .Append } })
+            if m.kind != .Audio { press(mut v, "insert", key_label(s, "Insert", .InsertClip), .Plain, .Source { what: .Put { how: .Insert } }) }
+            press(mut v, "layer", key_label(s, "Layer", .LayerClip), .Plain, .Source { what: .Put { how: .Layer } })
+        }
+    }
+}
+
+test "marks choose the part that goes on the timeline, at the video's playhead" {
+    provide { std.sys.MemFs } {
+        try {
+            open_project("/v", .Youtube)?
+            let p = change("/v", .You, "Added a file", { mut e =>
+                e.media.push(Media { id: 50, name: "a.mp4", path: "footage/a.mp4", kind: .Video, frames: 300, w: 16, h: 9, sound: true })
+                e.next_id = 51
+                .Ok(())
+            })?
+            let s = Model.open("/v", p, Talk {}, "")
+            s.source_do(.Open { media: 50 })
+            assert s.marked() == (0i64, 300i64) && s.source_edit() is .Some(e) && e.length() == 300
+            s.source_do(.Seek { at: 30 })
+            s.source_do(.MarkIn)
+            s.source_do(.Seek { at: 89 })
+            s.source_do(.MarkOut)
+            assert s.marked() == (30i64, 90i64)
+            s.source_do(.Put { how: .Append })
+            s.source_do(.Put { how: .Append })
+            assert s.notice == "" && s.shown.length() == 120
+            s.at = 60
+            s.source_do(.Put { how: .Insert })
+            assert s.shown.length() == 180 && s.at == 120
+            // Marking a start after the end forgets the end.
+            s.source_do(.Seek { at: 200 })
+            s.source_do(.MarkIn)
+            assert s.marked() == (200i64, 300i64)
+            s.source_do(.Close)
+            assert s.source is .None
+        } catch { Refused { why } => { assert why == "" } }
+    }
+}
+
+test "transport keys follow the viewer that was used last" {
+    provide { std.sys.MemFs } {
+        let e = Edit.start(.Youtube)
+        e.media.push(Media { id: 50, name: "a.mp4", path: "footage/a.mp4", kind: .Video, frames: 300, w: 16, h: 9, sound: true })
+        e.tracks[0].clips.push(Clip { id: 51, media: 50, start: 0, len: 90 })
+        e.next_id = 52
+        let s = Model.open("/v", Project { edit: e.clone() }, Talk {}, "")
+        let cmds = ui.Cmds.new<Msg>()
+        assert s.message_for(.MarkIn) is .None && s.message_for(.InsertClip) is .None
+        update(mut s, .Source { what: .Open { media: 50 } }, mut cmds)
+        update(mut s, .Run { command: .Forward }, mut cmds)
+        assert s.source is .Some(v) && v.starting && !s.starting
+        update(mut s, .Run { command: .Stop }, mut cmds)
+        update(mut s, .Run { command: .SecondForward }, mut cmds)
+        assert s.source is .Some(a) && a.at == FPS && s.at == 0
+        // Clicking the timeline gives the keys back to the video.
+        update(mut s, .Seek { at: 10 }, mut cmds)
+        update(mut s, .Run { command: .SecondForward }, mut cmds)
+        assert s.at == 10 + FPS && s.source is .Some(b) && b.at == FPS && !b.active
+    }
+}

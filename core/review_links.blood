@@ -72,6 +72,18 @@ pub fn SourceRange.playable(r: SourceRange, p: Project) -> bool {
     p.edit.media[i].kind == .Video && r.to <= p.edit.media[i].frames
 }
 
+/// What the source viewer plays. It also plays a sound file, which a take offered by the AI is not.
+pub fn SourceRange.heard(r: SourceRange, p: Project) -> Edit fails { Refused } {
+    let audio = if p.edit.find_media(r.media) is .Some(i) { p.edit.media[i].kind == .Audio } else { false }
+    if !audio { return r.preview(p)? }
+    let e = Edit.start(p.edit.format)
+    let .Some(i) = p.edit.find_media(r.media) else { fail Refused { why: "Recording unavailable." } }
+    e.media.push(p.edit.media[i].clone())
+    e.next_id = p.edit.next_id
+    e.apply(.Place { media: r.media, from: .Some(seconds(r.from)), to: .Some(seconds(r.to)), style: Style { volume: .Some(100) } })?
+    e
+}
+
 /// Both the player and its audio worker construct the same temporary edit.
 pub fn SourceRange.preview(r: SourceRange, p: Project) -> Edit fails { Refused } {
     if !r.playable(p) { fail Refused { why: "That take is unavailable. Ask for updated options." } }

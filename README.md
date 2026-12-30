@@ -98,6 +98,32 @@ Build the Mac bundle with `app/mac/bundle_macos.sh ./red Red.app`. Use `Red.app/
 
 Drag a thumbnail or filename from **Footage** to a timeline track. The outline shows where the clip will land. Video and photos go on **Main** or **B-roll**, and audio goes on an audio track. Drop on occupied **Main** footage to insert and shift later edits, leaving music in place. Other tracks require free space. Release outside the tracks to cancel. Undo reverses a drop in one step.
 
+### A repeatable order to work in
+
+The step bar above the video names six steps, says whether each is required and when it is done, and offers the tool or request that fits it. It locks and hides nothing, and **Hide steps** puts it away.
+
+| Step | Done when |
+| --- | --- |
+| 1. Gather | every clip you need is imported |
+| 2. Build | the story is in order, start to finish |
+| 3. Tighten | nothing drags and mistakes are gone |
+| 4. Show (optional) | a viewer can always follow along |
+| 5. Sound (voice required, music optional) | the voice is clear over everything |
+| 6. Finish | you watched it once all the way through |
+
+**Check video** in the top bar lists black gaps, missing files, cut-off words and text that runs off the edge, each with a button that takes you there.
+
+### Pick the part you want first
+
+Press **View** beside a file in **Footage** to open it next to your video. Play it with Space, mark where the part starts with **I** and ends with **O**, then:
+
+- **Add to end** (E) puts it after the last clip.
+- **Insert** (W) puts it at the playhead and pushes the rest later.
+- **Layer** (Q) puts it over the video there, for B-roll or a sound.
+- D writes over the main track from the playhead, and nothing moves.
+
+The transport keys follow whichever viewer you used last. Click the timeline to move the video's playhead, then press W or Q.
+
 ### Keyboard shortcuts
 
 Click the timeline or preview to focus the editor. While typing, spaces and letters stay in the text field.
@@ -105,15 +131,40 @@ Click the timeline or preview to focus the editor. While typing, spaces and lett
 | To do this | Press |
 | --- | --- |
 | Play or pause, returning to normal speed on resume | Space |
-| Speed up the preview without changing the export | L for 2×, 4×, then 8× |
+| Stop | K |
+| Play, then speed up the preview without changing the export | L for 1×, 2×, 4×, then 8× |
+| Jump back a second | J |
 | Split the selected clip or main video at the playhead | Cmd+B (Ctrl+B on Linux) or S |
 | Jump to the previous or next video cut | Up or Down |
 | Move one frame | Left or Right |
 | Move one second | Shift + Left or Right |
 | Jump to the first or last frame | Home or End |
-| Draw a note | D |
-| Remove the selected clip | Delete |
+| Draw a note | Shift+D |
+| Highlight part of the timeline | H |
+| Remove the selected clips | Delete |
+| Trim the start or end of a clip to the playhead | Option+[ or Option+] (Alt on Linux) |
+| Copy, paste at the playhead, duplicate | Cmd+C, Cmd+V, Option+D |
+| Add a title at the playhead | Option+T (Alt on Linux) |
+| Blend with the clip before | Cmd+T |
+| Separate a clip's sound | Option+Shift+S |
+| Set or clear a marker | M |
+| Snapping on or off | N |
 | Undo or redo | Cmd+Z or Cmd+Shift+Z (Ctrl on Linux) |
+| Mark the start or end in the source viewer | I or O; Option+X clears both |
+| Add to end, insert, layer, write over | E, W, Q, D |
+| Import media | Cmd+I |
+| Export | Cmd+E |
+| Zoom the timeline in, out, or show all of it | Cmd+= , Cmd+- , Shift+Z |
+
+These follow Final Cut Pro. To change them, press **Shortcuts** above the picture, click a key and press the new one. A key already in use moves to the new command, and Red says which one lost it. **Reset to default** puts every shortcut back. J jumps back; it does not play in reverse.
+
+Cmd-click (Ctrl-click on Linux) picks more than one clip. Delete, Copy and Duplicate then work on all of them. The same actions are buttons above the timeline.
+
+**Add title**, **Transition**, **+ Video track** and **+ Sound track** are beside them. A selected clip's panel has fades, speed and **Separate the sound**. A speed change on the main track keeps the later clips joined.
+
+**Marker** puts a flag on the ruler to come back to. Markers move with the footage around them, dragged clips snap to them, and Up and Down stop at them. **Snapping** turns the snapping of dragged clips off and on. **Sound effects** lays a whoosh, pop, ding, click, thud or riser at the playhead; Red makes them itself.
+
+**Keep for other videos**, in a selected clip's panel, saves an intro, outro or song with its settings in `~/.red/kit`. It is then listed under **Footage** in every video. Saved graphics already work this way for title styles.
 
 Up and Down stop at both edges of gaps and B-roll clips. They skip hidden video tracks, captions and music.
 

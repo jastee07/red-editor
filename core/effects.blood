@@ -1,0 +1,59 @@
+/// A few short sounds that Red makes itself with ffmpeg, so no file has to be found or licensed.
+namespace red
+
+/// The name on the button and the sound, as something ffmpeg can generate.
+pub fn effects() -> Vec<(str, str)> {
+    [
+        ("Whoosh", "anoisesrc=d=0.6:c=pink:a=0.7:r=48000,highpass=f=300,lowpass=f=3500,afade=t=in:d=0.35,afade=t=out:st=0.35:d=0.25")
+        ("Pop", "aevalsrc=0.6*sin(2*PI*420*t)*exp(-28*t):d=0.2:s=48000")
+        ("Ding", "aevalsrc=0.4*sin(2*PI*1320*t)*exp(-4*t)+0.2*sin(2*PI*1980*t)*exp(-5*t):d=1.2:s=48000")
+        ("Click", "aevalsrc=0.6*sin(2*PI*2000*t)*exp(-90*t):d=0.2:s=48000")
+        ("Thud", "aevalsrc=0.8*sin(2*PI*70*t)*exp(-7*t):d=0.6:s=48000")
+        ("Riser", "aevalsrc=0.35*sin(2*PI*(200*t+250*t*t))*(t/1.5):d=1.5:s=48000,afade=t=out:st=1.4:d=0.1")
+    ]
+}
+
+/// Puts the sound file `media` at frame `at` on a sound track called Effects, or a second one when
+/// that moment is taken.
+pub fn Edit.lay_effect(mut e: Edit, media: u64, at: i64) fails { Refused } {
+    let .Some(i) = e.find_media(media) else { fail Refused { why: "There is no file ${media}." } }
+    let len = std.num.max<i64>(e.media[i].frames, 1)
+    let track: Option<u64> = .None
+    for t in e.tracks {
+        if t.kind == .Audio && t.name == "Effects" && t.clips.find_index({ c => c.start < at + len && at < c.end() }) is .None { track = .Some(t.id); break }
+    }
+    let to = if track is .Some(id) { id } else {
+        let id = e.next_id
+        e.apply(.AddTrack { name: "Effects", kind: .Audio })?
+        id
+    }
+    e.apply(.Place { media, start: .Some(seconds(at)), track: .Some(to) })?
+}
+
+/// Makes the sound called `name` in the project's footage, if it is not there yet, and lays it at `at`.
+pub fn add_effect(root: str, name: str, at: i64) -> Project needs { std.sys.Fs, std.sys.Process } fails { Refused } {
+    let all = effects()
+    let .Some(i) = all.find_index({ one => one.0 == name }) else { fail Refused { why: "There is no sound called ${name}." } }
+    let path = std.path.join(footage_dir(root), "${name}.wav")
+    if !there(path) {
+        try { std.sys.Fs.make_dir_all(footage_dir(root))? } catch { e => fail trouble("Could not make the footage folder", e) }
+        let cmd = std.sys.command("ffmpeg")
+        cmd.args = ["-hide_banner", "-nostdin", "-loglevel", "error", "-y", "-f", "lavfi", "-i", all[i].1.clone(), "-ac", "2", path.clone()]
+        let _ = run_tool(cmd, 1_000_000)?
+    }
+    let media = import_file(root, .You, path)?
+    change(root, .You, "Added the sound \"${name}\"", { mut e => try { e.lay_effect(media, at)? } })?
+}
+
+test "a sound effect goes on the Effects track, and a second one that overlaps gets its own" {
+    let e = Edit.start(.Youtube)
+    e.media.push(Media { id: 10, name: "Ding.wav", path: "footage/Ding.wav", kind: .Audio, frames: 36, sound: true })
+    e.next_id = 20
+    try {
+        e.lay_effect(10, 30)?
+        e.lay_effect(10, 40)?
+        e.lay_effect(10, 90)?
+        assert e.tracks.len() == 6 && e.tracks[4].name == "Effects" && e.tracks[4].clips.len() == 2 && e.tracks[5].clips.len() == 1
+        assert e.fault() is .None
+    } catch { Refused { why } => { assert why == "" } }
+}

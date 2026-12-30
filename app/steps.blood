@@ -1,0 +1,120 @@
+/// A repeatable order to work in, and a check of the video before it is exported. The steps only
+/// point the way: nothing is locked or hidden by them.
+namespace red
+
+/// The height of the step bar.
+const STEPS_HIGH: f32 = 62.0
+
+struct EditStep {
+    name: str
+    needed: str
+    done: str
+    ask: str
+}
+
+fn steps() -> Vec<EditStep> {
+    [
+        EditStep { name: "Gather", needed: "Required", done: "every clip you need is imported", ask: "Show me my longest takes" }
+        EditStep { name: "Build", needed: "Required", done: "the story is in order, start to finish", ask: "Make a first cut from my footage" }
+        EditStep { name: "Tighten", needed: "Required", done: "nothing drags and mistakes are gone", ask: "Take out the ums and pauses" }
+        EditStep { name: "Show", needed: "Optional", done: "a viewer can always follow along", ask: "Add a title to the opening" }
+        EditStep { name: "Sound", needed: "Voice required, music optional", done: "the voice is clear over everything", ask: "Balance my voice and the music" }
+        EditStep { name: "Finish", needed: "Required", done: "you watched it once all the way through", ask: "Check the video for problems" }
+    ]
+}
+
+/// What a finding of the timeline check means, in everyday words.
+fn plainly(code: str) -> str {
+    match code {
+        "picture_gap" => "Black screen: nothing is showing here."
+        "empty_timeline" => "There is nothing on the timeline yet."
+        "empty_text" => "A text box has no words."
+        "short_caption" => "A caption goes by too fast to read."
+        "unsafe_text" => "Words run off the edge or under the app's buttons."
+        "overlapping_captions" => "Two captions show at once."
+        "cut_word" => "A spoken word is cut off."
+        "missing_media" => "A file is missing. Find it again in Footage."
+        "unsafe_graphic" => "A graphic runs off the safe area."
+        "graphic_over_text" => "A graphic covers some words."
+        "graphic_jump" => "A graphic jumps suddenly."
+        "graphic_flicker" => "A graphic flickers."
+        "clipped_motion_text" => "Moving words get cut off."
+        _ => code.clone()
+    }
+}
+
+priv fn step_bar(s: Model, mut v: ui.View<Msg>) {
+    let all = steps()
+    let here = std.num.min<u64>(s.step, all.len() - 1)
+    let st = v.style(ui.Style { pad: ui.Insets.xy(16.0, 2.0) })
+    v.col("steps", ui.Box { w: .Fill, h: .Fixed(STEPS_HIGH), gap: 2.0, style: st }) { mut v =>
+        v.row("names", ui.Box { w: .Fill, h: .Fixed(28.0), align: .Center, gap: 2.0 }) { mut v =>
+            for i in 0..all.len() {
+                press(mut v, "step${i}", "${i + 1}. ${all[i].name}", if i == here { .Plain } else { .Quiet }, .Step { at: i })
+            }
+            v.space()
+            press(mut v, "hide", "Hide steps", .Quiet, .ToggleSteps)
+        }
+        v.row("hint", ui.Box { w: .Fill, h: .Fixed(28.0), align: .Center, gap: 6.0 }) { mut v =>
+            v.text("done", "${all[here].needed}. Done when ${all[here].done}.", words(mut v, 12.0, ui.FACE_REGULAR, c_soft()))
+            v.space()
+            match here {
+                0 | 1 => press(mut v, "do", "Open Footage", .Quiet, .Tab { choice: 1 })
+                3 => press(mut v, "do", "Add title", .Quiet, .AddTitle)
+                4 => press(mut v, "do", "Record voiceover", .Quiet, .Voice { what: .Open })
+                5 => press(mut v, "do", "Check video", .Quiet, .CheckVideo)
+                _ => ()
+            }
+            press(mut v, "ask", "Ask: ${all[here].ask}", .Quiet, .Suggest { text: all[here].ask.clone() })
+        }
+    }
+}
+
+priv fn check_panel(s: Model, report: EditReport, mut v: ui.View<Msg>) {
+    let st = v.style(ui.Style { bg: .Some(c_panel()), pad: ui.Insets.xy(14.0, 10.0) })
+    v.scroll("check", ui.Box { w: .Fixed(PANEL.to_f32()), h: .Fill, gap: 6.0, style: st }) { mut v =>
+        v.row("head", ui.Box { align: .Center }) { mut v =>
+            v.text("name", "Check video", words(mut v, 13.0, ui.FACE_SEMIBOLD, c_ink()))
+            v.space()
+            press(mut v, "close", "Close", .Quiet, .CloseCheck)
+        }
+        let body = words(mut v, 12.5, ui.FACE_REGULAR, c_ink())
+        let wide = PANEL.to_f32() - 28.0
+        if report.findings.is_empty() {
+            v.text_box("clean", "No problems found on the timeline. Watch it once all the way through before you export.", .Fixed(wide), .Hug, body)
+            return
+        }
+        for i in 0..report.findings.len() {
+            let f = report.findings[i]
+            v.col("f${i}", ui.Box { w: .Fill, gap: 2.0, align: .Start }) { mut v =>
+                v.text_box("what", plainly(f.code), .Fixed(wide), .Hug, body)
+                press(mut v, "show", "Show at ${clock(f.from)}", .Plain, .Goto { at: f.from, clip: f.clip })
+            }
+        }
+        if report.total > report.findings.len() { v.text("more", "And ${report.total - report.findings.len()} more.", words(mut v, 12.0, ui.FACE_REGULAR, c_soft())) }
+    }
+}
+
+test "steps only point the way, and the check finds a black gap" {
+    provide { std.sys.MemFs } {
+        try {
+            open_project("/v", .Youtube)?
+            let p = change("/v", .You, "Set up", { mut e =>
+                e.media.push(Media { id: 50, name: "a.mp4", path: "footage/a.mp4", kind: .Video, frames: 900, w: 16, h: 9, sound: false })
+                e.tracks[0].clips.push(Clip { id: 51, media: 50, start: 30, len: 60 })
+                e.next_id = 52
+                .Ok(())
+            })?
+            std.sys.Fs.write("/v/footage/a.mp4", [])?
+            let s = Model.open("/v", p, Talk {}, "")
+            let cmds = ui.Cmds.new<Msg>()
+            update(mut s, .Step { at: 3 }, mut cmds)
+            assert s.step == 3 && !s.steps_hidden
+            update(mut s, .CheckVideo, mut cmds)
+            assert s.check is .Some(r) && r.total == 1 && r.findings[0].code == "picture_gap"
+            // It looks again after a change.
+            s.act("Closed the gap", [.Move { clip: 51, start: 0.0 }])
+            assert s.check is .Some(after) && after.total == 0
+        } catch { _ => { assert false } }
+    }
+}

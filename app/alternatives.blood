@@ -31,6 +31,8 @@ fn Model.open_choices(mut s: Model) needs { std.sys.Fs } {
         let saved = proposals(s.root)?
         s.choices = Alternatives { open: true, saved: move saved, return_at: s.at }
         s.panel.open = false
+        s.source = .None
+        s.check = .None
         s.show_chats = false
         s.playing = false
         s.starting = false
@@ -200,6 +202,25 @@ test "Talk suggests only inside an explicit selection and Choices previews and a
             assert !s.choices.open && s.project.revision == p.revision + 1 && s.at == 24
             update(mut s, .Undo, mut cmds)
             assert s.shown == p.edit && load("/v")?.edit == p.edit
+        } catch { Refused { why } => { assert why == "" } }
+    }
+}
+
+test "comparing alternatives puts the source viewer and the check away" {
+    provide { std.sys.MemFs } {
+        try {
+            open_project("/v", .Youtube)?
+            let p = change("/v", .You, "Set up", { mut e =>
+                e.media.push(Media { id: 50, name: "a.mp4", path: "footage/a.mp4", kind: .Video, frames: 90, w: 16, h: 9, sound: true })
+                e.next_id = 51
+                .Ok(())
+            })?
+            let s = Model.open("/v", p, Talk {}, "")
+            let cmds = ui.Cmds.new<Msg>()
+            update(mut s, .Source { what: .Open { media: 50 } }, mut cmds)
+            update(mut s, .CheckVideo, mut cmds)
+            update(mut s, .Choices, mut cmds)
+            assert s.choices.open && s.source is .None && s.check is .None
         } catch { Refused { why } => { assert why == "" } }
     }
 }

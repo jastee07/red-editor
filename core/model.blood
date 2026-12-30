@@ -210,6 +210,8 @@ pub struct Edit {
     pub next_id: u64 = 1
     pub protected_ranges: Vec<ProtectedRange> = []
     pub duck_ms: i64 = 0
+    /// Frames the person marked to come back to, in order.
+    pub markers: Vec<i64> = []
 }
 
 /// A new, empty edit with the layers most videos use.

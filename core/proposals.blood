@@ -45,6 +45,8 @@ pub fn ProposalScope.check(s: ProposalScope, p: Project) fails { Refused } {
 priv fn outside(e: Edit, scope: ProposalScope) -> Edit {
     let rest = e.clone()
     rest.next_id = 0
+    // Markers are the person's own flags, not material in the video.
+    rest.markers = []
     for t in mut rest.tracks {
         let track = t.id
         t.clips.retain({ c =>

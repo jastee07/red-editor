@@ -7,6 +7,8 @@ namespace red
 /// Everything that is started here and must be stopped before the window closes.
 struct Crew {
     player: Player
+    /// Plays the recording in the source viewer.
+    viewer: Player
     agent: Kid
     heard: std.bytes.Bytes
     /// The last thing the agent printed that was not one of its messages: why it failed, if it did.
@@ -78,10 +80,12 @@ const FACE_W: i64 = 224
 const FACE_H: i64 = 126
 /// What a picture for the dictionary says it is of.
 const EXAMPLE: u64 = 18_446_744_073_709_551_615
+/// What a picture for the source viewer says it is of.
+const VIEWED: u64 = 18_446_744_073_709_551_614
 
 fn crew(me: str) -> Crew {
     Crew {
-        player: Player.new(), agent: Kid.empty(), heard: std.bytes.Bytes.new(), grumble: "", asked: "", export: Kid.empty(), export_said: std.bytes.Bytes.new()
+        player: Player.new(), viewer: Player.new(), agent: Kid.empty(), heard: std.bytes.Bytes.new(), grumble: "", asked: "", export: Kid.empty(), export_said: std.bytes.Bytes.new()
         helper: Kid.empty(), helper_said: std.bytes.Bytes.new(), picking: false, poster: Kid.empty(), poster_bytes: std.bytes.Bytes.new(), poster_for: 0
         analysis: Kid.empty(), report: std.bytes.Bytes.new()
         poster_of: 0, poster_size: (0, 0), drawn: [], shelf_stamp: 0, shelf_at: 0
@@ -91,8 +95,9 @@ fn crew(me: str) -> Crew {
 }
 
 fn Crew.end(move c: Crew) needs { std.sys.Process } {
-    let Crew { player, agent, export, helper, poster, analysis, fixer, ear, studio, listener, tutor, .. } = move c
+    let Crew { player, viewer, agent, export, helper, poster, analysis, fixer, ear, studio, listener, tutor, .. } = move c
     player.end()
+    viewer.end()
     agent.end()
     export.end()
     helper.end()
@@ -122,6 +127,7 @@ fn open_video(root: str) -> Model needs { std.sys.Env, std.sys.Fs } fails { Refu
     open_styled(style_home(), root, .Youtube)?
     ready(root)?
     let s = Model.open(root, load(root)?, load_talk(root)?, shelf_dir())
+    s.kit = kept(kit_dir())
     let path = settings_file()
     let settings = load_settings(path)
     settings.opened(root)
@@ -171,7 +177,7 @@ fn run(move s: Model) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Pr
     while r.next(mut s, { s, mut sh =>
         sh.window(.Main, if s.start is .Some(_) { "Red" } else { file_name(s.root) }, 1320.0, 860.0)
         // Look often while something is moving, and seldom while nothing is.
-        let soon = s.playing || s.starting || s.hold is .Some(_) || s.drawing || s.sliding || s.booth.live() || s.point.drag is .Some(_)
+        let soon = s.playing || s.starting || s.hold is .Some(_) || s.scrubbing || (s.source is .Some(v) && (v.playing || v.starting)) || s.drawing || s.sliding || s.booth.live() || s.point.drag is .Some(_)
         sh.every("tick", std.time.millis(if soon { 16 } else { 60 }), .Tick)
     }, { _, s, mut v => draw(s, mut v) }, { mut s, move m, mut cmds => update(mut s, move m, mut cmds) }) {
         trace.observe(s)
@@ -193,7 +199,7 @@ fn run(move s: Model) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Pr
                     if submitted && trace.active && of == 0 && one.2.frame >= 0 && s.playing && !s.booth.live() {
                         trace.event(s, if id.is_none() { "picture_submission_failed" } else { "picture_submitted" }, one.2.frame, s.at)
                     }
-                    if of == 0 { s.picture = id; s.picture_w = one.2.w.to_u64(); s.picture_h = one.2.h.to_u64() } else if of == EXAMPLE { s.lesson.picture = id } else if prior is .Some(i) { s.posters[i] = (of, id) } else { s.posters.push((of, id)) }
+                    if of == 0 { s.picture = id; s.picture_w = one.2.w.to_u64(); s.picture_h = one.2.h.to_u64() } else if of == EXAMPLE { s.lesson.picture = id } else if of == VIEWED { s.source_picture = id } else if prior is .Some(i) { s.posters[i] = (of, id) } else { s.posters.push((of, id)) }
                 }
                 if found.changed || !found.pictures.is_empty() { r.invalidate_all() }
             }
@@ -308,7 +314,8 @@ fn tend(mut s: Model, mut c: Crew, mut trace: PlaybackTrace, now: u64) -> Found
     }
 
     // The studio runs the player while it records.
-    if s.booth.live() { return found }
+    if s.booth.live() { c.viewer.pause(); return found }
+    watch_source(mut s, mut c, now, mut found)?
     // What was just recorded is written down, for captions and for cutting by reading.
     if s.booth.unheard && s.fixing.is_empty() && !c.fixer.busy() {
         s.booth.unheard = false
@@ -384,6 +391,37 @@ fn tend(mut s: Model, mut c: Crew, mut trace: PlaybackTrace, now: u64) -> Found
     found
 }
 
+/// Keeps the source viewer's picture and sound going.
+fn watch_source(mut s: Model, mut c: Crew, now: u64, mut found: Found) needs { std.sys.Clock, std.sys.Fs, std.sys.Process } fails { Refused } {
+    let .Some(view) = s.source else { if c.viewer.playing() { c.viewer.pause() }; return }
+    let .Some(edit) = s.source_edit() else { return }
+    let v = view
+    let sound = s.viewed() is .Some(m) && m.kind == .Audio
+    if v.starting {
+        if c.viewer.playing() { c.viewer.pause() }
+        let range = SourceRange { revision: s.project.revision, media: v.media, from: 0, to: edit.length() }
+        if c.viewer.mixed(s.root, s.source_gen, c.me, .None, .Some(range))? {
+            v.starting = false
+            v.playing = true
+            c.viewer.rate = v.rate
+            c.viewer.play(s.root, edit, v.at)?
+            found.changed = true
+        }
+    } else if v.playing {
+        match c.viewer.advance(s.root, edit, now)? {
+            .None => { v.playing = false; v.at = std.num.max<i64>(edit.length() - 1, 0); found.changed = true }
+            .Some((at, new)) => {
+                if at != v.at { v.at = at; found.changed = true }
+                if move new is .Some(p) { found.pictures.push((s.source_picture, VIEWED, move p)) }
+            }
+        }
+    } else {
+        if c.viewer.playing() { c.viewer.pause() }
+        if !sound && move c.viewer.still_of(s.root, edit, s.source_gen, v.at)? is .Some(p) { found.pictures.push((s.source_picture, VIEWED, move p)) }
+    }
+    s.source = .Some(v)
+}
+
 /// Does what a click asked for.
 fn grant(mut s: Model, mut c: Crew, move w: Want) needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Refused } {
     match move w {
@@ -437,6 +475,18 @@ fn grant(mut s: Model, mut c: Crew, move w: Want) needs { std.sys.Env, std.sys.F
             c.fixer.start(cmd, "", true)?
         }
         .StopExport => { c.export.stop(); s.percent = .None }
+        .Effect { name, at } => match try { add_effect(s.root, name, at)? } {
+            .Ok(p) => { s.notice = ""; s.take(move p) }
+            .Err(Refused { why }) => s.notice = why.clone()
+        }
+        .UseKept { name, at, at_end } => match try { use_kept(kit_dir(), s.root, name, at, at_end)? } {
+            .Ok(p) => { s.notice = ""; s.take(move p) }
+            .Err(Refused { why }) => s.notice = why.clone()
+        }
+        .Keep { clip } => match try { keep_clip(kit_dir(), s.root, clip)? } {
+            .Ok(name) => { s.kit = kept(kit_dir()); s.notice = "Kept \"${name}\". It is under Footage in every video." }
+            .Err(Refused { why }) => s.notice = why.clone()
+        }
         .OpenFolder { path } => open_folder(mut c, path)?
         .PickStyle { what } => {
             if c.helper.busy() { return }

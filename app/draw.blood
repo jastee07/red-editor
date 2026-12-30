@@ -13,30 +13,35 @@ pub fn draw(s: Model, mut v: ui.View<Msg>) {
         v.col("start", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: root }) { mut v => start_screen(s, page, h, mut v) }
         return
     }
-    v.key(.Char { ch: 'b' }, ui.Mods { cmd: true }, .Split)
-    v.key(.Char { ch: 'b' }, ui.Mods { ctrl: true }, .Split)
+    if s.shortcuts is .Some(page) { shortcuts_screen(s, page, h, mut v); return }
+    everywhere(s, mut v)
     if s.booth.live() { v.key(.Space, ui.Mods {}, .Play) }
     v.row("root", ui.Box { w: .Fill, h: .Fill, style: root }) { mut v =>
         side(s, h, mut v)
         v.col("work", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             top(s, mut v)
+            if !s.steps_hidden && !s.choices.open { step_bar(s, mut v) }
             let many = s.versions.len() > 1
             if many { version_row(s, mut v) }
             let reading = s.booth.open && !s.shown.cues.is_empty()
-            let high = h - 46.0 - 44.0 - bench_height(s) - (if many { 34.0 } else { 0.0 }) - (if reading { PROMPT.to_f32() } else { 0.0 })
-            if s.booth.open {
-                v.row("middle", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-                    stage(s, w - SIDE.to_f32() - PANEL.to_f32(), high, mut v)
-                    voice_panel(s, mut v)
-                }
-            } else if s.choices.open { stage(s, w - SIDE.to_f32(), high, mut v) } else if s.shown.find_clip(s.selected) is .Some((ti, ci)) {
-                v.row("middle", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-                    stage(s, w - SIDE.to_f32() - PANEL.to_f32(), high, mut v)
+            // While alternatives are compared, the picture gets the room and nothing else edits.
+            let comparing = s.choices.open
+            let high = h - 46.0 - 44.0 - EDIT_BAR - (if s.steps_hidden || comparing { 0.0 } else { STEPS_HIGH }) - bench_height(s) - (if many { 34.0 } else { 0.0 }) - (if reading { PROMPT.to_f32() } else { 0.0 })
+            let picked = s.shown.find_clip(s.selected)
+            let panel = !comparing && (s.booth.open || s.check is .Some(_) || picked is .Some(_))
+            let room = w - SIDE.to_f32() - (if panel { PANEL.to_f32() } else { 0.0 })
+            // With a recording open, it and the video share the room.
+            let source = if s.source is .Some(_) && !s.booth.open && !comparing { std.f32.floor(room / 2.0) } else { 0.0 }
+            v.row("middle", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                if source > 0.0 { source_panel(s, source, high, mut v) }
+                stage(s, room - source, high, mut v)
+                if s.booth.open { voice_panel(s, mut v) } else if comparing {} else if s.check is .Some(report) { check_panel(s, report, mut v) } else if picked is .Some((ti, ci)) {
                     clip_panel(s, s.shown.tracks[ti].clips[ci], s.shown.tracks[ti].kind, mut v)
                 }
-            } else { stage(s, w - SIDE.to_f32(), high, mut v) }
+            }
             if reading { prompter(s, mut v) }
             transport(s, mut v)
+            edit_bar(s, mut v)
             bench(s, w - SIDE.to_f32(), mut v)
         }
     }
@@ -390,7 +395,8 @@ priv fn footage(s: Model, mut v: ui.View<Msg>) {
             press(mut v, "choose", "Import media…", .Main, .AddFiles)
             press(mut v, "folder", "Open footage folder", .Plain, .ShowFootage)
         }
-        v.text("guide", "Drag a thumbnail or filename to the timeline, or use the button to append it.", words(mut v, 12.5, ui.FACE_REGULAR, c_soft()))
+        kit_list(s, mut v)
+        v.text("guide", "View a file to pick the part you want, or drag it to the timeline.", words(mut v, 12.5, ui.FACE_REGULAR, c_soft()))
         let waiting = s.shown.media.find_index({ m => s.analysis.waiting(m.id) }) is .Some(_)
         let working = s.analysis.running != 0 || !s.analysis.wanted.is_empty()
         if waiting || working {
@@ -428,7 +434,12 @@ priv fn footage(s: Model, mut v: ui.View<Msg>) {
                     }
                 }
                 if missing { press(mut v, "relink", "Locate file", .Plain, .Relink { media: m.id }) }
-                else { press(mut v, "use", if s.shown.length() == 0 { "Add to timeline" } else { "Add to end" }, if s.shown.length() == 0 { .Main } else { .Plain }, .Use { media: m.id }) }
+                else {
+                    v.col("actions", ui.Box { gap: 4.0, align: .End }) { mut v =>
+                        press(mut v, "view", "View", if s.source is .Some(view) && view.media == media { .On } else { .Plain }, .Source { what: .Open { media } })
+                        press(mut v, "use", if s.shown.length() == 0 { "Add to timeline" } else { "Add to end" }, if s.shown.length() == 0 { .Main } else { .Plain }, .Use { media })
+                    }
+                }
             }
             if missing { continue }
             if s.analysis.failures.get_view(m.id) is .Some(why) {
@@ -563,6 +574,9 @@ priv fn top(s: Model, mut v: ui.View<Msg>) {
             press(mut v, "shape${i}", shapes[i].1, if shapes[i].0 == s.shown.format { .Plain } else { .Quiet }, .Shape { choice: i })
         }
         v.space()
+        press(mut v, "keys", "Shortcuts", .Quiet, .Shortcuts)
+        if s.steps_hidden { press(mut v, "steps", "Steps", .Quiet, .ToggleSteps) }
+        if s.shown.length() > 0 { press(mut v, "check", "Check video", .Quiet, .CheckVideo) }
         if s.shown.length() > 0 { press(mut v, "copy", "New version", .Quiet, .NewVersion) }
         if s.project.can_undo() { press(mut v, "undo", "Undo", .Quiet, .Undo) } else { faded(mut v, "undo-off", "Undo") }
         if s.project.can_redo() { press(mut v, "redo", "Redo", .Quiet, .Redo) } else { faded(mut v, "redo-off", "Redo") }
@@ -642,8 +656,8 @@ priv fn stage(s: Model, w: f32, h: f32, mut v: ui.View<Msg>) {
                 .Down { button: .Left, .. } => if pen { .Send(.PenDown { x, y }) } else { .Send(.Play) }
                 .Move => if drawing { .Send(.PenMove { x, y }) } else { .Pass }
                 .Up { .. } | .Cancel => if drawing { .Send(.PenUp) } else { .Pass }
-                .Key { key, .. } => keys(s, key, e.mods)
-                .Text { text } => letter(text)
+                .Key { key, .. } => key_reply(s, key, e.mods)
+                .Text { text } => text_reply(s, text, e.mods)
                 _ => .Pass
             }
         }
@@ -652,8 +666,13 @@ priv fn stage(s: Model, w: f32, h: f32, mut v: ui.View<Msg>) {
 
 /// Move between picture changes without stopping on every caption or
 /// music cue. A gap has two edges. At a join, skip the current edge.
-priv fn video_cut(e: Edit, at: i64, back: bool) -> i64 {
+fn video_cut(e: Edit, at: i64, back: bool) -> i64 {
     let target = if back { 0i64 } else { std.num.max<i64>(0, e.length() - 1) }
+    // Markers are stops too.
+    for m in e.markers {
+        if back && m < at { target = std.num.max<i64>(target, m) }
+        if !back && m > at { target = std.num.min<i64>(target, m) }
+    }
     for track in e.tracks {
         if track.hidden || track.kind != .Video { continue }
         if back {
@@ -691,37 +710,6 @@ test "cut navigation skips the current join, hidden video, text and music" {
     assert video_cut(e, 0, false) == 20 && video_cut(e, 30, true) == 20
 }
 
-/// Keys that work once the picture or the timeline has been clicked, so they never get in the way
-/// of typing.
-priv fn keys(s: Model, key: ui.KeyIn, mods: ui.Mods) -> ui.Reply<Msg> {
-    let far: i64 = if mods.shift { FPS } else { 1 }
-    let command = mods.cmd || mods.ctrl
-    match key {
-        .Space => .Send(.Play)
-        .Left => .Send(.Seek { at: s.at - far })
-        .Right => .Send(.Seek { at: s.at + far })
-        .Up => .Send(.Seek { at: video_cut(s.shown, s.at, true) })
-        .Down => .Send(.Seek { at: video_cut(s.shown, s.at, false) })
-        .Home => .Send(.Seek { at: 0 })
-        .End => .Send(.Seek { at: s.shown.length() })
-        .Delete | .Backspace => .Send(.Remove)
-        .Escape => .Send(.Point { what: .Clear })
-        .Char { ch } => if command && ch == 'z' { .Send(if mods.shift { .Redo } else { .Undo }) } else { .Pass }
-        _ => .Pass
-    }
-}
-
-priv fn letter(text: str) -> ui.Reply<Msg> {
-    match text {
-        " " => .Send(.Play)
-        "l" | "L" => .Send(.Faster)
-        "s" => .Send(.Split)
-        "d" => .Send(.Pen)
-        "h" => .Send(.Point { what: .Arm })
-        _ => .Pass
-    }
-}
-
 priv fn transport(s: Model, mut v: ui.View<Msg>) {
     let bar = v.style(ui.Style { pad: ui.Insets.xy(16.0, 7.0) })
     v.row("transport", ui.Box { h: .Fixed(44.0), align: .Center, gap: 8.0, style: bar }) { mut v =>
@@ -745,11 +733,64 @@ priv fn transport(s: Model, mut v: ui.View<Msg>) {
         press(mut v, "pen", if s.pen { "Drawing" } else { "Draw" }, if s.pen { .On } else { .Plain }, .Pen)
         if !s.strokes.is_empty() { press(mut v, "wipe", "Clear drawing", .Quiet, .Wipe) }
         press(mut v, "mark", if s.point.armed { "Drag on the timeline" } else { "Highlight" }, if s.point.armed { .On } else { .Plain }, .Point { what: .Arm })
-        press(mut v, "split", "Split", .Plain, .Split)
         if s.graphic() is .Some(_) && s.tab != 2 { press(mut v, "words", "Change words", .Plain, .Tab { choice: 2 }) }
-        if s.selected != 0 { press(mut v, "remove", "Delete clip", .Plain, .Remove) } else { faded(mut v, "remove-off", "Delete clip") }
         if s.zoom > 1 { press(mut v, "out", "Zoom out", .Quiet, .Closer { by: -1 }) }
         press(mut v, "in", "Zoom in", .Quiet, .Closer { by: 1 })
+    }
+}
+
+/// Intros, outros and songs kept from any video.
+priv fn kit_list(s: Model, mut v: ui.View<Msg>) {
+    if s.kit.is_empty() { return }
+    v.text("kit", "Kept for every video", words(mut v, 13.0, ui.FACE_SEMIBOLD, c_soft()))
+    for i in 0..s.kit.len() {
+        let k = s.kit[i]
+        v.row("kit${i}", ui.Box { w: .Fill, gap: 4.0, align: .Center }) { mut v =>
+            v.text("n", short(k.name, 16), words(mut v, 13.0, ui.FACE_REGULAR, c_ink()))
+            v.space()
+            press(mut v, "here", "At playhead", .Plain, .Kit { name: k.name.clone(), at_end: false })
+            if k.kind != .Audio { press(mut v, "end", "At end", .Plain, .Kit { name: k.name.clone(), at_end: true }) }
+        }
+    }
+}
+
+const EDIT_BAR: f32 = 64.0
+
+/// What can be done to the clips, in reach of the timeline.
+priv fn edit_bar(s: Model, mut v: ui.View<Msg>) {
+    let bar = v.style(ui.Style { pad: ui.Insets.xy(16.0, 3.0) })
+    v.col("edit", ui.Box { w: .Fill, h: .Fixed(EDIT_BAR), style: bar }) { mut v =>
+    v.row("tools", ui.Box { w: .Fill, h: .Fixed(29.0), align: .Center, gap: 4.0 }) { mut v =>
+        if s.source_preview is .Some(_) || s.cut_preview is .Some(_) || s.choices.open { return }
+        let picked = s.selected != 0
+        if s.shown.length() > 0 {
+            press(mut v, "split", "Split", .Plain, .Split)
+            press(mut v, "trim-start", "Trim start", .Plain, .Trim { start: true })
+            press(mut v, "trim-end", "Trim end", .Plain, .Trim { start: false })
+        } else {
+            faded(mut v, "split-off", "Split")
+            faded(mut v, "trim-start-off", "Trim start")
+            faded(mut v, "trim-end-off", "Trim end")
+        }
+        if picked { press(mut v, "remove", if s.also.is_empty() { "Delete" } else { "Delete ${s.also.len() + 1}" }, .Plain, .Remove) } else { faded(mut v, "remove-off", "Delete") }
+        if picked { press(mut v, "duplicate", "Duplicate", .Plain, .Duplicate) } else { faded(mut v, "duplicate-off", "Duplicate") }
+        v.spacer("gap", .Fixed(12.0), .Fill)
+        press(mut v, "title", "Add title", .Plain, .AddTitle)
+        if s.shown.length() > 0 { press(mut v, "blend", "Transition", .Plain, .Blend) } else { faded(mut v, "blend-off", "Transition") }
+        v.space()
+        press(mut v, "video-track", "+ Video track", .Quiet, .NewTrack { kind: .Video })
+        press(mut v, "sound-track", "+ Sound track", .Quiet, .NewTrack { kind: .Audio })
+    }
+    v.row("more", ui.Box { w: .Fill, h: .Fixed(29.0), align: .Center, gap: 4.0 }) { mut v =>
+        if s.source_preview is .Some(_) || s.cut_preview is .Some(_) || s.choices.open { return }
+        press(mut v, "mark", "Marker", .Quiet, .Mark)
+        press(mut v, "snap", if s.snap_off { "Snapping off" } else { "Snapping on" }, .Quiet, .Snap)
+        press(mut v, "sounds", "Sound effects", if s.sounds { .Plain } else { .Quiet }, .Sounds)
+        if s.sounds {
+            let all = effects()
+            for i in 0..all.len() { press(mut v, "fx${i}", all[i].0, .Plain, .Effect { name: all[i].0.clone() }) }
+        }
+    }
     }
 }
 
@@ -803,11 +844,11 @@ priv fn bench(s: Model, w: f32, mut v: ui.View<Msg>) {
         v.on_input { move e =>
             let (x, y) = (e.x.to_f64(), e.y.to_f64())
             match e.kind {
-                .Down { button: .Left, .. } => if armed || e.mods.shift { .Send(.Point { what: .Down { x, y, width: e.rect.w.to_f64() } }) } else { .Send(.Press { x, y, width: e.rect.w.to_f64() }) }
+                .Down { button: .Left, .. } => if e.mods.cmd { .Send(.Pick { x, y, width: e.rect.w.to_f64() }) } else if armed || e.mods.shift { .Send(.Point { what: .Down { x, y, width: e.rect.w.to_f64() } }) } else { .Send(.Press { x, y, width: e.rect.w.to_f64() }) }
                 .Move => if marking { .Send(.Point { what: .Drag { x, y } }) } else if holding { .Send(.Drag { x }) } else { .Pass }
                 .Up { .. } | .Cancel => if marking { .Send(.Point { what: .Up }) } else if holding { .Send(.Release) } else { .Pass }
-                .Key { key, .. } => keys(s, key, e.mods)
-                .Text { text } => letter(text)
+                .Key { key, .. } => key_reply(s, key, e.mods)
+                .Text { text } => text_reply(s, text, e.mods)
                 _ => .Pass
             }
         }
@@ -834,6 +875,14 @@ priv fn ruler(s: Model, scale: Scale, mut v: ui.View<Msg>) {
                 v.text_box("t${at}", clock(at), .Fixed(w.to_f32()), .Fill, ink)
                 used = x + w
                 at += step
+            }
+        }
+        for at in s.shown.markers {
+            let x = scale.x(at)
+            if x < 0.0 || x > scale.width { continue }
+            v.row("m${at}", ui.Box { w: .Fill, h: .Fill, align: .End }) { mut v =>
+                v.spacer("s", .Fixed(std.f64.max(x - 1.5, 0.0).to_f32()), .Fill)
+                v.rect("flag", ui.Box { w: .Fixed(3.0), h: .Fixed(14.0), style: v.style(ui.Style { bg: .Some(c_words()) }) })
             }
         }
         // Your open comments, where they are now.
@@ -865,7 +914,7 @@ priv fn lane(s: Model, l: Lane, scale: Scale, mut v: ui.View<Msg>) {
             if b <= a { continue }
             if a > used { v.spacer("s${c.id}", .Fixed((a - used).to_f32()), .Fill) }
             let wide = std.f64.max(b - a - 1.0, 1.0)
-            let on = c.id == s.selected
+            let on = c.id == s.selected || s.also.contains(c.id)
             let st = v.style(ui.Style {
                 bg: .Some(ink.with_alpha(if on { 0.62 } else { 0.38 })), radius: 4.0, clip_children: true
                 border_w: if on { 1.5 } else { 0.0 }, border: .Some(c_ink())
