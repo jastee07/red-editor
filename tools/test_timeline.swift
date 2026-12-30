@@ -398,6 +398,62 @@ import AppKit
     editor.showTab(.graphics)
     try wait("the templates") { editor.graphics.entries.contains { $0.title == "Lower third" } }
     try picture(editor, "graphics")
+    // A motion graphic goes on from its tab, and its words are changed in Adjust.
+    func graphics() -> [Clip] {
+      (try? Project.read(root).edit.tracks.flatMap(\.clips).filter { $0.graphic != nil }) ?? []
+    }
+    editor.inspector = nil
+    editor.addGraphic("Lower third")
+    try wait("the graphic") { graphics().count == 1 && editor.inspector != nil && !editor.saving }
+    let words2 = editor.inspector!
+    precondition(words2.changes.isEmpty, "An untouched graphic would change \(words2.changes)")
+    precondition(words2.fields.map(\.name).contains("name"), "Fields are \(words2.fields.map(\.name))")
+    words2.fields.first { $0.name == "name" }!.box.stringValue = "Sam Lee"
+    words2.done()
+    try wait("the name") {
+      graphics().first?.graphic?.fields?.contains { $0.value == "Sam Lee" } == true && !editor.saving
+    }
+
+    // A photo is listed with the footage, plays in the viewer and goes on the timeline.
+    let photo = root.appendingPathComponent("footage/photo.png")
+    let paint = NSImage(size: NSSize(width: 640, height: 360), flipped: false) { rect in
+      NSColor.orange.setFill()
+      rect.fill()
+      return true
+    }
+    let pixels = NSBitmapImageRep(data: paint.tiffRepresentation!)!
+    try pixels.representation(using: .png, properties: [:])!.write(to: photo)
+    try wait("the photo") { editor.browser.media.contains { $0.kind == "image" } && !editor.saving }
+    let added = editor.browser.media.first { $0.kind == "image" }!
+    editor.browser.choose(added.id, nil)
+    precondition(editor.source.length == 150, "A photo is \(editor.source.length) frames")
+    let mainBefore = onMain().count
+    editor.placeRange(insert: false)
+    try wait("the photo on Main") { onMain().count == mainBefore + 1 && !editor.saving }
+    precondition(onMain().last?.len == 150 && editor.program.player.currentItem != nil, "The photo is not on Main")
+
+    // A recording lands on the voice track.
+    let voice = root.appendingPathComponent("recordings/Voice 1.wav")
+    try FileManager.default.createDirectory(
+      at: voice.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try run(
+      URL(fileURLWithPath: "/usr/bin/env"),
+      [
+        "ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i",
+        "aevalsrc=0.4*sin(2*PI*220*t)*gt(mod(t\\,0.6)\\,0.2):d=2:s=48000", voice.path,
+      ])
+    editor.land("Voice 1", at: 0, frames: 60)
+    try wait("the voiceover") {
+      (try? Project.read(root).edit.tracks.contains { $0.name == "Voice" && !$0.clips.isEmpty }) == true
+        && !editor.saving
+    }
+    editor.show(.sound)
+    editor.layoutSubtreeIfNeeded()
+    try picture(editor, "voice")
+    editor.show(.edit)
+    editor.showTab(.footage)
+    try picture(editor, "photo")
+
     editor.showTab(.sounds)
     precondition(editor.browser.media.allSatisfy { $0.kind == "audio" }, "Sounds lists pictures")
     print("Menus and views passed")

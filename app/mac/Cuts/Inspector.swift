@@ -12,6 +12,8 @@ final class Inspector: NSViewController {
   let speed = NSPopUpButton(), framing = NSPopUpButton()
   let dissolve = NSSlider(value: 0, minValue: 0, maxValue: 2, target: nil, action: nil)
   let text = NSTextField()
+  /// One box for each thing a motion graphic lets you change.
+  private(set) var fields = [(name: String, box: NSTextField)]()
   let look = NSPopUpButton(), position = NSPopUpButton()
   let size = NSSlider(value: 100, minValue: 50, maxValue: 200, target: nil, action: nil)
   let volume = NSSlider(value: 100, minValue: 0, maxValue: 200, target: nil, action: nil)
@@ -76,6 +78,14 @@ final class Inspector: NSViewController {
       }
       row("Position", position)
       slider("Size", size, Double(clip.scale), percent)
+    }
+    for field in clip.graphic?.fields ?? [] {
+      guard let name = field.name else { continue }
+      let entry = NSTextField(string: field.value ?? "")
+      entry.target = self
+      entry.action = #selector(done)
+      fields.append((name, entry))
+      row(name.prefix(1).uppercased() + name.dropFirst(), entry)
     }
     if pictured {
       framing.addItems(withTitles: Self.fits.map(\.0))
@@ -142,6 +152,10 @@ final class Inspector: NSViewController {
       let tenths = (s.doubleValue * 10).rounded() / 10
       if abs(tenths - Double(was) / 30) > 0.05 { style[name] = tenths }
     }
+    let was = Dictionary(
+      (clip.graphic?.fields ?? []).compactMap { f in f.name.map { ($0, f.value ?? "") } }, uniquingKeysWith: { a, _ in a })
+    let changed = fields.filter { $0.box.stringValue != was[$0.name] }.map { ["name": $0.name, "value": $0.box.stringValue] }
+    if !changed.isEmpty { action["fields"] = changed }
     if !style.isEmpty { action["style"] = style }
     var all = action.count > 2 ? [action] : []
     if timed && Self.speeds.indices.contains(speed.indexOfSelectedItem) {

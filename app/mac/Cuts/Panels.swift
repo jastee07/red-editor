@@ -39,6 +39,11 @@ final class ClipPanel: Surface {
   var change: (_ style: Object, _ everyClip: Bool) -> Void = { _, _ in }
   var improve: () -> Void = {}
   var separate: () -> Void = {}
+  var record: () -> Void = {}
+  var recording = false {
+    didSet { microphone.title = recording ? "Stop recording" : "Record voiceover" }
+  }
+  private lazy var microphone = Button("Record voiceover") { [weak self] in self?.record() }
   private(set) var knobs = [Knob]()
   private var sliders = [NSSlider](), readouts = [NSTextField](), labels = [NSTextField]()
   private var buttons = [Button]()
@@ -91,6 +96,8 @@ final class ClipPanel: Surface {
       ]
     }
     for button in buttons { addSubview(button) }
+    microphone.removeFromSuperview()
+    if !color { addSubview(microphone) }
     show(clip, named: name.stringValue)
     needsLayout = true
   }
@@ -140,17 +147,24 @@ final class ClipPanel: Surface {
     place(heading, 14, 8, w - 28, 18)
     place(name, 14, 27, w - 28, 16)
     var y: CGFloat = 50
+    // The rows close up in a short window.
+    let step = min(27, max(22, floor((bounds.height - 190) / 7)))
     for i in sliders.indices {
       place(labels[i], 14, y + 3, 82, 18)
       place(sliders[i], 98, y, w - 166, 22)
       place(readouts[i], w - 66, y + 3, 54, 18)
-      y += 27
+      y += step
     }
     y += 6
     if let first = buttons.first { place(first, 10, y, w - 20, 30) }
     let half = floor((w - 20) / 2)
     for (i, button) in buttons.dropFirst().enumerated() { place(button, 10 + CGFloat(i) * half, y + 32, half - 2, 28) }
-    place(foot, 14, y + 64, w - 28, 34)
+    y += 66
+    if microphone.superview != nil {
+      place(microphone, 10, y, w - 20, 30)
+      y += 34
+    }
+    place(foot, 14, y, w - 28, 34)
   }
   override func draw(_ dirtyRect: NSRect) { box(bounds, panelFill) }
 }

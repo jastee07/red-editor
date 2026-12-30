@@ -16,6 +16,8 @@ The switcher at the top moves between **Edit**, **Color** and **Sound** (⌘1, �
 
 Above the footage, **Footage** lists pictures, **Graphics** puts words and motion graphics at the playhead, **Sounds** lists sound files and **Words** lists what is said. What is used now and then, such as masks, new tracks, speed and pause removal, is in the menu bar.
 
+Photos sit with the footage and go in for five seconds. **Record voiceover** (in the Sound view) records while the video plays with its speakers muted, then puts your voice on the Voice track. A motion graphic's words and numbers are changed with **Adjust**. **Clip** also has a zoom at the playhead and steadying, and **File ▸ Find Moved Files…** reconnects footage that was moved.
+
 ## Titles, captions, sound and fixes
 
 - The **Graphics** tab and the **Text** menu add a title, hook, name label or caption at the playhead, or caption everything that is said. The viewer draws the words as it plays. Motion graphics show only in the export.
@@ -49,7 +51,7 @@ stage=$(mktemp -d)
 mkdir -p "$stage/MacOS" "$stage/Resources"
 cp "$app/Contents/MacOS/red-engine" "$stage/MacOS/"
 cp app/mac/proxy.sh "$stage/Resources/"
-swiftc -swift-version 5 app/mac/Cuts/{Chat,Compositor,Editor,Grade,Guide,Handles,Inspector,Keymap,Masking,Menus,Panels,Playback,Project,Shortcuts,TimelineModel,Titles,Tools,Transcript,Views,Welcome}.swift tools/test_mac_cuts.swift -o "$stage/MacOS/test-cuts"
+swiftc -swift-version 5 app/mac/Cuts/{Chat,Compositor,Editor,Grade,Guide,Handles,Inspector,Keymap,Masking,Menus,Panels,Playback,Project,Shortcuts,Stills,TimelineModel,Titles,Tools,Transcript,Views,Voice,Welcome}.swift tools/test_mac_cuts.swift -o "$stage/MacOS/test-cuts"
 PATH="$app/Contents/Helpers:$PATH" "$stage/MacOS/test-cuts" "$project"
 swiftc -D LAYOUT_TEST -swift-version 5 app/mac/Cuts/*.swift -o "$stage/MacOS/test-startup"
 "$stage/MacOS/test-startup" "$project"

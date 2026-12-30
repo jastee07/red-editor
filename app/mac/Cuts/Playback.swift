@@ -9,6 +9,7 @@ final class Library {
     private var assets = [URL: AVURLAsset]()
     init(_ root: URL) { self.root = root }
     func asset(_ m: Media, video: Bool) -> AVURLAsset {
+        // A photo plays from the small movie made of it.
         let url = (video ? proxies[m.id] : nil) ?? m.file(root)
         if let a = assets[url] { return a }
         let a = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
@@ -70,20 +71,21 @@ final class Library {
                 if c.start >= length { continue }
                 // Words are drawn over the viewer by TitleLayer.
                 if lane.kind == "text" && c.graphic == nil { continue }
-                guard let m = edit.media(c.media), ["video", "audio"].contains(m.kind),
+                guard let m = edit.media(c.media), m.kind != "image" || proxies[m.id] != nil,
                     c.speed > 0, c.speed_keys?.isEmpty != false
                 else {
                     simplified = true
                     continue
                 }
                 if c.fade_in != 0 || c.fade_out != 0 || c.fit == "blur" || (c.dissolve ?? 0) != 0
+                    || c.zoom != nil
                     || [c.clean, c.voice, c.bass, c.treble, c.level].contains(where: { ($0 ?? 0) != 0 })
                 {
                     simplified = true
                 }
                 for type in [AVMediaType.video, .audio] {
                     let video = type == .video
-                    if video ? (m.kind != "video" || lane.hidden) : (!m.sound || lane.muted || c.volume == 0)
+                    if video ? (m.kind == "audio" || lane.hidden) : (!m.sound || lane.muted || c.volume == 0)
                     {
                         continue
                     }

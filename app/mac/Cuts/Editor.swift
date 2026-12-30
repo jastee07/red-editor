@@ -85,6 +85,7 @@ final class Editor: Surface {
   private lazy var zoomIn = Button("+") { [weak self] in self?.zoom(2) }
   private var exported: URL?
   var keysChanged: () -> Void = {}
+  var recording: Recording?
   private var trimmed = false
   private var sourceMode = "", timelineMode = ""
   private var activeSource = true
@@ -201,6 +202,7 @@ final class Editor: Surface {
       if self.page == .color { self.fixColor(clip.id) } else { self.fixSound(clip.id) }
     }
     panel.separate = { [weak self] in self?.separateSound() }
+    panel.record = { [weak self] in self?.toggleRecording() }
     versionList.choose = { [weak self] id in self?.view(version: id) }
     phrases.choose = { [weak self] f in self?.jump(false, f) }
     phrases.cut = { [weak self] phrase in self?.cut(phrase) }
@@ -416,6 +418,7 @@ final class Editor: Surface {
   }
   func showWelcome() {
     guard !busy && !chatting else { return }
+    stopRecording(keep: false)
     source.pause()
     program.pause()
     welcome.refresh()
@@ -443,6 +446,7 @@ final class Editor: Surface {
   }
   func open(_ folder: URL) {
     guard !busy && !chatting else { return }
+    stopRecording(keep: false)
     let dir = URL(fileURLWithPath: folder.path, isDirectory: true)
     do {
       let p = try Project.read(dir)
@@ -499,7 +503,8 @@ final class Editor: Surface {
     titles.edit = p.edit
     timeline.selected = -1
     listVersions()
-    let media = p.edit.media.filter { $0.kind == "video" || $0.kind == "audio" }
+    let media = p.edit.media.filter { ["video", "audio", "image"].contains($0.kind) }
+    for m in media where m.kind == "image" { still(m, root, lib) }
     listMedia()
     for m in media where m.eligible {
       if let url = try? m.proxy(root), FileManager.default.fileExists(atPath: url.path) {
@@ -523,7 +528,7 @@ final class Editor: Surface {
           })
       }
     }
-    browser.proxies = Set(lib.proxies.keys)
+    browser.proxies = Set(media.filter { $0.kind == "video" && lib.proxies[$0.id] != nil }.map(\.id))
     for m in media where m.kind == "video" && browser.images[m.id] == nil {
       thumbnails(m, lib)
     }
@@ -543,6 +548,17 @@ final class Editor: Surface {
     needsLayout = true
     browser.needsDisplay = true
     sync()
+  }
+  private func still(_ m: Media, _ root: URL, _ lib: Library) {
+    guard lib.proxies[m.id] == nil else { return }
+    let movie = root.appendingPathComponent(".red/cache/still-\(m.id).mp4")
+    do {
+      try Stills.movie(m.file(root), to: movie)
+      lib.proxies[m.id] = movie
+      if let picture = Stills.picture(m.file(root), max: 220) {
+        browser.images[m.id] = [1: NSImage(cgImage: picture, size: .zero)]
+      }
+    } catch { report(error) }
   }
   private func thumbnails(_ m: Media, _ lib: Library) {
     let asset = lib.asset(m, video: true)
@@ -606,8 +622,8 @@ final class Editor: Surface {
   }
   // Footage lists what is seen, Sounds what is only heard.
   private func listMedia() {
-    let kind = tab == .sounds ? "audio" : "video"
-    browser.media = project?.edit.media.filter { $0.kind == kind } ?? []
+    let kinds: Set = tab == .sounds ? ["audio"] : ["video", "image"]
+    browser.media = project?.edit.media.filter { kinds.contains($0.kind) } ?? []
     browser.empty = tab == .sounds ? "Your sounds and music show here." : "Your footage shows here."
     browser.needsDisplay = true
   }
@@ -653,6 +669,8 @@ final class Editor: Surface {
       done: { [weak self] in
         guard let self, let edit = self.project?.edit else { return }
         self.timeline.selected = edit.tracks.flatMap(\.clips).first { !before.contains($0.id) }?.id ?? -1
+        // Its words are the template's until they are changed.
+        self.adjust()
       }
     ) { root in try project.change(root, actions: [["do": "graphic", "template": name, "start": Double(at) / 30]]) }
   }
@@ -769,10 +787,10 @@ final class Editor: Surface {
         let item = try lib.source(m)
         browser.selected = id
         token = UUID().uuidString
-        let mark = marks[id] ?? Mark(hi: m.frames)
+        let mark = marks[id] ?? Mark(hi: m.length)
         marks[id] = mark
         sourceMode = lib.videoLabel(item)
-        source.load(item, length: m.frames, at: mark.cursor)
+        source.load(item, length: m.length, at: mark.cursor)
         sync()
         browser.needsDisplay = true
       } catch {
@@ -780,7 +798,7 @@ final class Editor: Surface {
         return
       }
     }
-    if let pos { jump(true, Int(pos * Double(m.frames))) } else { focus(true) }
+    if let pos { jump(true, Int(pos * Double(m.length))) } else { focus(true) }
   }
   private func check() {
     follow()
@@ -788,7 +806,7 @@ final class Editor: Surface {
     if delayedSwap && !source.playing && !program.playing && NSEvent.pressedMouseButtons == 0 {
       delayedSwap = false
       let wasSource = activeSource
-      browser.proxies = Set(library?.proxies.keys.map { $0 } ?? [])
+      browser.proxies = Set(browser.media.filter { $0.kind == "video" && library?.proxies[$0.id] != nil }.map(\.id))
       if let other = viewed {
         view(version: other.version.version)
       } else {
@@ -860,7 +878,7 @@ final class Editor: Surface {
     rightTitle.textColor = activeSource ? detail : accent
     refreshCursor(true)
     refreshCursor(false)
-    let length = viewed?.edit.length ?? selected?.frames ?? 0
+    let length = viewed?.edit.length ?? selected?.length ?? 0
     let trimmed = mark.hi > 0 && (mark.lo > 0 || mark.hi < length)
     self.trimmed = trimmed
     range.stringValue =
@@ -974,6 +992,11 @@ final class Editor: Surface {
     if !active.playing && active.cursorFrame == target { return }
     active.seek(target)
   }
+  func togglePlayback() { play(false) }
+  func recordingChanged() {
+    panel.recording = recording != nil
+    needsDisplay = true
+  }
   private func play(_ left: Bool) {
     activeSource = left
     (left ? program : source).pause()
@@ -986,7 +1009,7 @@ final class Editor: Surface {
     sync()
   }
   func mark(_ key: String) {
-    guard var mark = sourceMark, let length = viewed?.edit.length ?? selected?.frames else { return }
+    guard var mark = sourceMark, let length = viewed?.edit.length ?? selected?.length else { return }
     let f = source.cursorFrame
     if key == "i" {
       mark.setIn(f)
@@ -1019,6 +1042,11 @@ final class Editor: Surface {
     }
     // Holding a key down repeats only the steps above.
     if e.isARepeat { return true }
+    // While recording, the play key ends the take.
+    if recording != nil && (command == .Play || command == .Stop) {
+      stopRecording()
+      return true
+    }
     switch command {
     case .Play: play(activeSource)
     case .Back: shuttle(-1)
@@ -1081,7 +1109,7 @@ final class Editor: Surface {
       report(problem("Pick a clip on the left first."))
       return
     }
-    guard !target.hidden && !target.muted && target.kind == m.kind else {
+    guard !target.hidden && !target.muted && target.kind == (m.kind == "audio" ? "audio" : "video") else {
       report(problem("Choose a visible, enabled \(m.kind) track for this range."))
       return
     }
@@ -1120,6 +1148,41 @@ final class Editor: Surface {
     let ripple = project?.edit.main?.clips.contains { $0.id == timeline.selected } ?? false
     commit(["do": "remove", "clip": timeline.selected, "ripple": ripple])
   }
+  /// Moves in on the picture at the playhead for two seconds, or takes that away.
+  func zoomPicture(_ clip: Clip, percent: Int) {
+    let at = min(max(program.cursorFrame, clip.start), clip.end - 3)
+    let long = min(60, clip.end - at)
+    commit(
+      [
+        "do": "zoom", "clip": clip.id, "at": Double(at) / 30, "percent": percent, "duration": Double(long) / 30,
+        "ramp": min(0.4, Double(long) / 90),
+      ], keep: clip.id)
+  }
+  func steady(_ clip: Clip) {
+    work("Steadying the shake. This takes about as long as the clip…", keep: clip.id, success: "Steadied. Undo takes it back.") {
+      root in try Project.call(root, "steady", ["clip": clip.id])
+    }
+  }
+  /// Asks where each file that has gone missing is now.
+  func findMovedFiles() {
+    guard let root, let edit = project?.edit, !busy, !chatting else { return }
+    let missing = edit.media.filter { !$0.path.isEmpty && !FileManager.default.fileExists(atPath: $0.file(root).path) }
+    if missing.isEmpty {
+      say("Every file is where Red left it.")
+      return
+    }
+    var found = [(Int, String)]()
+    for m in missing {
+      let p = NSOpenPanel()
+      p.message = "Where is “\(m.name)” now?"
+      p.prompt = "Use this file"
+      if p.runModal() == .OK, let url = p.url { found.append((m.id, url.path)) }
+    }
+    guard !found.isEmpty else { return }
+    work("Reconnecting…", success: "Reconnected. Check the picture and sound.") { root in
+      for (id, path) in found { try run(engine, ["relink", root.path, String(id), path]) }
+    }
+  }
   func addTrack(_ kind: String) {
     guard let edit = project?.edit else { return }
     commit(edit.newTrack(kind))
@@ -1142,7 +1205,7 @@ final class Editor: Surface {
     show(.edit)
     let p = NSOpenPanel()
     p.allowsMultipleSelection = true
-    p.allowedContentTypes = [.movie, .audio]
+    p.allowedContentTypes = [.movie, .audio, .image]
     if p.runModal() == .OK {
       let paths = p.urls.map(\.path)
       work("Importing…") { root in try run(engine, ["ingest", root.path] + paths) }

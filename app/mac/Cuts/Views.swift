@@ -143,9 +143,9 @@ final class Browser: RangeSurface {
       }
       if m.kind == "audio" { label("Audio", 20, y + 30, w - 12, detail) }
       if m.id == selected {
-        if m.frames > 0 && (markStart > 0 || markEnd < m.frames) {
-          let start = rect.minX + w * CGFloat(markStart) / CGFloat(m.frames)
-          let end = rect.minX + w * CGFloat(markEnd) / CGFloat(m.frames)
+        if m.length > 0 && (markStart > 0 || markEnd < m.length) {
+          let start = rect.minX + w * CGFloat(markStart) / CGFloat(m.length)
+          let end = rect.minX + w * CGFloat(markEnd) / CGFloat(m.length)
           box(
             NSRect(x: rect.minX, y: rect.minY, width: start - rect.minX, height: rect.height),
             NSColor.black.withAlphaComponent(0.45))
@@ -163,8 +163,8 @@ final class Browser: RangeSurface {
         box(NSRect(x: h.x, y: rect.minY, width: 2, height: 57), .white)
       }
       label(m.name, 12, y + 71, w)
-      let badge = proxies.contains(m.id) ? "Proxy" : m.kind == "video" ? "\(m.h)p" : m.kind
-      label("\(stamp(m.frames))    ·    \(badge)", 12, y + 89, w, detail, 11, mono: true)
+      let badge = proxies.contains(m.id) ? "Proxy" : m.kind == "video" ? "\(m.h)p" : m.kind == "image" ? "Photo" : m.kind
+      label("\(stamp(m.length))    ·    \(badge)", 12, y + 89, w, detail, 11, mono: true)
     }
   }
   override func mouseExited(with e: NSEvent) {

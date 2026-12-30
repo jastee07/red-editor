@@ -103,6 +103,9 @@ final class MenuBar: NSObject, NSMenuDelegate, NSMenuItemValidation {
     add(file, "Add Footage or Sound…", .Import, ready: { [weak self] in self?.idle == true }) { [weak self] in
       self?.editor.importMedia()
     }
+    add(file, "Find Moved Files…", ready: { [weak self] in self?.free == true }) { [weak self] in
+      self?.editor.findMovedFiles()
+    }
     add(file, "Show Footage Folder", ready: { [weak self] in self?.open == true }) { [weak self] in
       self?.editor.showFootageFolder()
     }
@@ -160,9 +163,33 @@ final class MenuBar: NSObject, NSMenuDelegate, NSMenuItemValidation {
       }
     }
     under(clips, framing)
+    let moving: () -> Bool = { [weak self] in
+      guard let self, self.clip, let clip = self.selected, let edit = self.editor.project?.edit else { return false }
+      return edit.track(of: clip.id)?.kind == "video" && edit.media(clip.media)?.kind == "video"
+    }
+    add(clips, "Zoom In at Playhead", ready: moving) { [weak self] in
+      guard let self, let clip = self.selected else { return }
+      self.editor.zoomPicture(clip, percent: 160)
+    }
+    add(clips, "Remove Zoom", ready: { [weak self] in self?.clip == true && self?.selected?.zoom != nil }) {
+      [weak self] in
+      guard let self, let clip = self.selected else { return }
+      self.editor.zoomPicture(clip, percent: 100)
+    }
+    add(clips, "Steady the Shake", ready: moving) { [weak self] in
+      guard let self, let clip = self.selected else { return }
+      self.editor.steady(clip)
+    }
     masks.delegate = self
     under(clips, masks)
     clips.addItem(.separator())
+    add(
+      clips, "Record Voiceover", ready: { [weak self] in self?.free == true },
+      ticked: { [weak self] in self?.editor.recording != nil }
+    ) { [weak self] in
+      self?.editor.show(.sound)
+      self?.editor.toggleRecording()
+    }
     add(clips, "Add Picture Layer", ready: { [weak self] in self?.free == true }) { [weak self] in
       self?.editor.addTrack("video")
     }
