@@ -1,0 +1,148 @@
+namespace red
+
+fn Model.save_selection(mut s: Model) needs { std.sys.Fs } {
+    let .Some(point) = s.pointed() else { s.notice = "Select a clip or highlight a timeline range first."; return }
+    try {
+        s.sections = save_section(s.root, s.project, s.section_name, point)?
+        s.section_name = ""
+        s.notice = "Section saved for this cut."
+    } catch { Refused { why } => s.notice = why.clone() }
+}
+
+fn Model.recall_selection(mut s: Model, i: u64) needs { std.sys.Fs } {
+    if i >= s.sections.len() { return }
+    if !s.included.is_empty() { s.notice = "Remove included sections before selecting a single section."; return }
+    if s.attached_words is .Some(_) || !s.strokes.is_empty() {
+        s.notice = "Remove the attached passage or drawing before selecting a section."
+        return
+    }
+    try {
+        let a = s.sections[i]
+        let point = a.recall(s.project)?
+        let _ = a.recall(load(s.root)?)?
+        s.playing = false
+        s.starting = false
+        s.point_do(.Clear)
+        s.at = point.span.from
+        if point.clip != 0 { s.choose(point.clip) } else { s.point.mark = .Some(move point) }
+        s.show_chats = false
+        s.notice = "Selected ${a.name}."
+    } catch { Refused { why } => s.notice = why.clone() }
+}
+
+fn Model.include_section(mut s: Model, i: u64) {
+    if s.mode != .Suggest || i >= s.sections.len() { return }
+    let a = s.sections[i].clone()
+    if s.included.contains(a) {
+        s.included.retain({ b => b != a })
+        s.notice = ""
+        return
+    }
+    if s.attached_words is .Some(_) || !s.strokes.is_empty() {
+        s.notice = "Remove the attached passage or drawing first."
+        return
+    }
+    try {
+        let _ = a.recall(s.project)?
+        s.point_do(.Clear)
+        s.included.push(move a)
+        s.notice = "Included sections replace the timeline selection for the next suggestion."
+    } catch { Refused { why } => s.notice = why.clone() }
+}
+
+fn included_row(s: Model, mut v: ui.View<Msg>) {
+    if s.included.is_empty() { return }
+    v.row("included", ui.Box { w: .Fill, align: .Center }) { mut v =>
+        let unit = if s.included.len() == 1 { "section" } else { "sections" }
+        v.text("count", "Suggest in ${s.included.len()} saved ${unit}", words(mut v, 12.0, ui.FACE_MEDIUM, c_grease()))
+        v.space()
+        press(mut v, "clear", "Clear", .Quiet, .ClearSections)
+    }
+}
+
+fn section_controls(s: Model, mut v: ui.View<Msg>) {
+    v.text("sections", "Sections · current revision", words(mut v, 13.0, ui.FACE_MEDIUM, c_ink()))
+    if s.pointed() is .Some(p) {
+        v.text("selection", p.about(s.project.edit), words(mut v, 12.0, ui.FACE_REGULAR, c_soft()))
+        v.row("save-section", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+            v.field("label", "Section name", s.section_name, ui.FieldSpec { w: .Fill, h: .Fixed(34.0), style: typing(s.section_name.is_empty(), mut v) }, |move text| .SectionName { text: move text })
+            press(mut v, "save", "Save section", .Plain, .SaveSection)
+        }
+    } else {
+        v.text("hint", "Select a clip or highlight a range to save it here.", words(mut v, 12.0, ui.FACE_REGULAR, c_soft()))
+    }
+    for i in 0..s.sections.len() {
+        let a = s.sections[i]
+        if a.version != s.project.version || a.revision != s.project.revision { continue }
+        let names: Vec<str> = []
+        for id in a.tracks {
+            if s.project.edit.find_track(id) is .Some(ti) { names.push(s.project.edit.tracks[ti].name.clone()) }
+        }
+        let tracks = std.text.join(names, ", ")
+        v.row("section${i}", ui.Box { w: .Fill, align: .Center }) { mut v =>
+            press(mut v, "select", short(a.name, 20), .Plain, .RecallSection { i })
+            if s.mode == .Suggest {
+                v.space()
+                press(mut v, "include", if s.included.contains(a) { "Remove" } else { "Include" }, .Quiet, .IncludeSection { i })
+            }
+        }
+        v.text("bounds${i}", "${a.span.words()} · ${tracks}", words(mut v, 12.0, ui.FACE_REGULAR, c_soft()))
+    }
+}
+
+test "reopen a project and use a saved title as the sole suggestion scope" {
+    provide { std.sys.MemFs } {
+        try {
+            open_project("/v", .Youtube)?
+            let p = change("/v", .You, "Title", { mut e => try e.apply(.Text { text: "Title", start: 1.0, duration: 2.0 }) })?
+            let s = Model.open("/v", p, Talk {}, "/templates")
+            let cmds = ui.Cmds.new<Msg>()
+            s.choose(p.edit.tracks[2].clips[0].id)
+            update(mut s, .Chats, mut cmds)
+            update(mut s, .SectionName { text: "Opening" }, mut cmds)
+            update(mut s, .SaveSection, mut cmds)
+            let t = Model.open("/v", load("/v")?, Talk {}, "/templates")
+            update(mut t, .Draft { text: "New titles" }, mut cmds)
+            update(mut t, .Chats, mut cmds)
+            update(mut t, .RecallSection { i: 0 }, mut cmds)
+            assert !t.show_chats && t.at == 30 && t.draft == "New titles" && t.wants.is_empty()
+            update(mut t, .Mode { mode: .Suggest }, mut cmds)
+            update(mut t, .Send, mut cmds)
+            let .Agent { access, .. } = t.wants[0] else { assert false; return }
+            let .Some(scope) = access.scope else { assert false; return }
+            assert scope.windows == [EditWindow { track: 3, from: 30, to: 90 }]
+            assert load("/v")? == p
+        } catch { Refused { why } => { assert why == "" } }
+    }
+}
+
+test "included sections are visible in the draft, stay scoped and clear after a successful send" {
+    provide { std.sys.MemFs } {
+        try {
+            open_project("/v", .Youtube)?
+            let p = change("/v", .You, "Title", { mut e => try e.apply(.Text { text: "Title", start: 0.0, duration: 3.0 }) })?
+            let _ = save_section("/v", p, "Intro", Pointed { span: Span { from: 0, to: 30 }, tracks: [3] })?
+            let _ = save_section("/v", p, "Outro", Pointed { span: Span { from: 60, to: 90 }, tracks: [3] })?
+            let t = Model.open("/v", p, Talk {}, "/templates")
+            let cmds = ui.Cmds.new<Msg>()
+            update(mut t, .Mode { mode: .Suggest }, mut cmds)
+            update(mut t, .Chats, mut cmds)
+            update(mut t, .IncludeSection { i: 0 }, mut cmds)
+            update(mut t, .IncludeSection { i: 1 }, mut cmds)
+            update(mut t, .Chats, mut cmds)
+            update(mut t, .Mode { mode: .Edit }, mut cmds)
+            assert t.mode == .Suggest && t.included.len() == 2
+            update(mut t, .Draft { text: "New titles" }, mut cmds)
+            t.choose(p.edit.tracks[2].clips[0].id)
+            update(mut t, .Send, mut cmds)
+            assert t.wants.is_empty() && t.included.len() == 2
+            t.choose(0)
+            let extra = t.draft_context()
+            assert extra.contains("Intro") && extra.contains("Outro") && extra.contains("[60, 90)")
+            update(mut t, .Send, mut cmds)
+            let .Agent { access, text, .. } = t.wants[0] else { assert false; return }
+            let .Some(scope) = access.scope else { assert false; return }
+            assert scope.windows.len() == 2 && t.included.is_empty() && text == "New titles${extra}"
+        } catch { Refused { why } => { assert why == "" } }
+    }
+}

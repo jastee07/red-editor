@@ -103,6 +103,11 @@ pub enum Msg {
     SaveControls
     Chats
     InspectContext
+    SectionName { text: str }
+    SaveSection
+    IncludeSection { i: u64 }
+    ClearSections
+    RecallSection { i: u64 }
     ChatTitle { text: str }
     Brief { text: str }
     ManageChat { action: ChatAction }
@@ -183,6 +188,9 @@ pub struct Model {
     missing_agents: Vec<Provider> = []
     show_chats: bool = false
     show_context: bool = false
+    section_name: str = ""
+    sections: Vec<SavedSection> = []
+    included: Vec<SavedSection> = []
     chat_title: str = ""
     brief_draft: str = ""
     notice: str = ""
@@ -431,9 +439,16 @@ pub fn Model.ask(mut s: Model, text: str, context: str) needs { std.sys.Fs } {
             }
             over = .Some(a.point.clone())
         }
-        let .Some(point) = over else { s.notice = "Select a clip or highlight a range for alternatives."; return }
         try {
-            access.scope = .Some(suggestion_scope(s.project, point, s.talk.next_id, s.option_count)?)
+            if !s.included.is_empty() {
+                if over is .Some(_) || s.attached_words is .Some(_) {
+                    fail Refused { why: "Clear the separate selection or remove included sections first." }
+                }
+                access.scope = .Some(section_scope(s.project, s.included, s.talk.next_id, s.option_count)?)
+            } else {
+                let .Some(point) = over else { fail Refused { why: "Select a clip or highlight a range for alternatives." } }
+                access.scope = .Some(suggestion_scope(s.project, point, s.talk.next_id, s.option_count)?)
+            }
         } catch { Refused { why } => { s.notice = why.clone(); return } }
     }
     let generation = s.talk.generation
@@ -448,6 +463,7 @@ pub fn Model.ask(mut s: Model, text: str, context: str) needs { std.sys.Fs } {
     let id = s.note(text, drawn)
     if id == 0 { return }
     if s.mode == .Edit { s.remember(over) }
+    s.included = []
     s.point.armed = false
     s.busy = "Reading your message"
     s.notice = ""
@@ -468,6 +484,14 @@ fn Model.draft_context(s: Model) -> str {
 fn Model.added_context(s: Model, context: str, over: Option<Pointed>) -> str {
     let extra = request_context(s.project.edit, s.talk.brief, context, s.at, s.selected, if s.strokes.is_empty() { 0 } else { s.talk.next_id }, over, s.mode)
     extra.push(s.settings.editorial.guidance(s.instructions))
+    if s.mode == .Suggest && !s.included.is_empty() {
+        extra.push("\nOnly these named sections may change. Keep the gaps untouched. Use look to inspect each range.")
+        for a in s.included {
+            let tracks = std.json.encode<Vec<u64>>(a.tracks)
+            let name = std.json.encode<str>(a.name)
+            extra.push("\n${name} · tracks ${tracks} · frames [${a.span.from}, ${a.span.to})")
+        }
+    }
     if s.mode == .Suggest { extra.push("\nSave ${s.option_count} distinct alternatives with propose_edit. The current timeline must stay unchanged.") }
     extra
 }
@@ -557,6 +581,10 @@ pub fn update(mut s: Model, move m: Msg, mut c: ui.Cmds<Msg>) needs { std.sys.Fs
         .Voice { what } => voice_update(mut s, what)
         .Mode { mode } => {
             if !s.busy.is_empty() { return }
+            if mode != .Suggest && !s.included.is_empty() {
+                s.notice = "Clear included sections before changing modes."
+                return
+            }
             s.mode = mode
             s.notice = match mode {
                 .Ask => "Inspect the project without editing it."
@@ -577,6 +605,11 @@ pub fn update(mut s: Model, move m: Msg, mut c: ui.Cmds<Msg>) needs { std.sys.Fs
         .Preference { text } => s.panel.defaults.preference = move text
         .Instructions { text } => s.panel.project = move text
         .SaveControls => s.save_controls()
+        .SectionName { text } => s.section_name = move text
+        .IncludeSection { i } => if s.show_chats { s.include_section(i) }
+        .ClearSections => s.included = []
+        .SaveSection => if s.show_chats { s.save_selection() }
+        .RecallSection { i } => if s.show_chats { s.recall_selection(i) }
         .InspectContext => if s.show_chats { s.show_context = !s.show_context }
         .Chats => {
             s.show_context = false
@@ -586,6 +619,10 @@ pub fn update(mut s: Model, move m: Msg, mut c: ui.Cmds<Msg>) needs { std.sys.Fs
             s.brief_draft = s.talk.brief.clone()
             s.chat_title = ""
             s.notice = ""
+            if s.show_chats {
+                s.sections = []
+                try { s.sections = saved_sections(s.root)? } catch { Refused { why } => s.notice = why.clone() }
+            }
         }
         .Brief { text } => s.brief_draft = move text
         .ChatTitle { text } => s.chat_title = move text
@@ -593,6 +630,10 @@ pub fn update(mut s: Model, move m: Msg, mut c: ui.Cmds<Msg>) needs { std.sys.Fs
             if !s.busy.is_empty() { return }
             let expected = s.talk.chat
             let title = if action is .Compact { s.brief_draft.clone() } else { s.chat_title.clone() }
+            if !s.included.is_empty() {
+                s.notice = "Send or clear the included sections before managing sessions."
+                return
+            }
             let stay = action is .Archive { .. }
             if (action is .New || action is .Branch || action is .Open { .. }) && (!s.draft.is_empty() || !s.strokes.is_empty() || s.attached_words is .Some(_)) {
                 s.notice = "Go back and send or clear your draft before switching."

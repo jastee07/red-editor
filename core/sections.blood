@@ -1,0 +1,124 @@
+namespace red
+
+/// Keep selection metadata separate from the timeline and undo history.
+@derive(Eq, Show, std.Json) @std.Json(deny_unknown_fields)
+pub struct SavedSection {
+    pub name: str
+    pub version: u64
+    pub revision: u64
+    pub span: Span
+    pub tracks: Vec<u64>
+    pub clip: u64 = 0
+}
+
+priv fn sections_path(root: str) -> str { std.path.join(red_dir(root), "sections.json") }
+
+pub fn saved_sections(root: str) -> Vec<SavedSection> needs { std.sys.Fs } fails { Refused } {
+    let path = sections_path(root)
+    if !there(path) { return [] }
+    read_file<Vec<SavedSection>>(path)?
+}
+
+pub fn SavedSection.recall(a: SavedSection, p: Project) -> Pointed fails { Refused } {
+    if p.version != a.version || p.revision != a.revision {
+        fail Refused { why: "This section belongs to an earlier cut. Select it again." }
+    }
+    if a.tracks.is_empty() { fail Refused { why: "This section has no tracks." } }
+    let point = Pointed { span: a.span, tracks: a.tracks.clone(), clip: a.clip }
+    if a.clip != 0 && p.edit.point_at(a.clip) != .Some(point.clone()) {
+        fail Refused { why: "The saved clip changed. Select it again." }
+    }
+    let _ = suggestion_scope(p, point, 0, 0)?
+    point
+}
+
+pub fn save_section(root: str, p: Project, label: str, selection: Pointed) -> Vec<SavedSection>
+    needs { std.sys.Fs } fails { Refused } {
+    let name = label.trim()
+    if name.is_empty() || name.len > 48 || name.contains("\n") || name.contains("\r") {
+        fail Refused { why: "Use a section name on one line, up to 48 bytes." }
+    }
+    let turn = take_turn(root)?
+    defer std.sys.Fs.close_quiet(move turn)
+    let current = load(root)?
+    check_revision(current, .Some(p.revision))?
+    if current.version != p.version { fail Refused { why: "The version changed. Select the section again." } }
+    let scope = suggestion_scope(current, selection, 0, 0)?
+    let part = SavedSection { name, version: p.version, revision: p.revision, span: selection.span, tracks: [], clip: selection.clip }
+    for w in scope.windows { part.tracks.push(w.track) }
+    let _ = part.recall(current)?
+    let all = saved_sections(root)?
+    if all.find_index({ a => a.version == p.version && a.revision == p.revision && a.name == part.name }) is .Some(_) {
+        fail Refused { why: "That section name is already in use." }
+    }
+    // Earlier revisions cannot be recalled, even following Undo.
+    all.retain({ a => a.version != p.version || a.revision == p.revision })
+    all.push(move part)
+    write_file(sections_path(root), std.json.encode<Vec<SavedSection>>(all))?
+    all
+}
+
+test "sections freeze every track, reject duplicate names and never change the cut" {
+    provide { std.sys.MemFs } {
+        try {
+            open_project("/v", .Youtube)?
+            let p = change("/v", .You, "Title", { mut e => try e.apply(.Text { text: "A", start: 0.0, duration: 3.0 }) })?
+            let point = Pointed { span: Span { from: 15, to: 58 } }
+            let _ = save_section("/v", p, "  Intro ", point)?
+            let saved = saved_sections("/v")?
+            assert saved.len() == 1 && saved[0].name == "Intro"
+            let back = saved[0].recall(p)?
+            assert back.tracks.len() == p.edit.tracks.len() && back.span == point.span
+            assert (try save_section("/v", p, "Intro", point)) is .Err(_)
+            assert saved_sections("/v")? == saved && load("/v")? == p
+            let _ = travel("/v", true)?
+            assert (try saved[0].recall(load("/v")?)) is .Err(_)
+            assert (try save_section("/v", p, "Stale", point)) is .Err(_)
+            assert saved_sections("/v")? == saved
+        } catch { Refused { why } => { assert why == "" } }
+    }
+}
+
+/// Preserve gaps between approved sections. Never infer permission to change
+/// intervening clips, even when two selections are on the same track.
+pub fn section_scope(p: Project, parts: Vec<SavedSection>, batch: u64, limit: u64) -> ProposalScope fails { Refused } {
+    let scope = ProposalScope { version: p.version, revision: p.revision, transcript: true, batch, limit, windows: [] }
+    for a in parts {
+        let point = a.recall(p)?
+        for track in point.tracks {
+            let w = EditWindow { track, from: point.span.from, to: point.span.to }
+            if !scope.windows.contains(w) { scope.windows.push(w) }
+        }
+    }
+    scope.check(p)?
+    scope
+}
+
+test "a pair of saved selections leaves the middle untouched" {
+    provide { std.sys.MemFs } {
+        try {
+            open_project("/v", .Youtube)?
+            let p = change("/v", .You, "Titles", { mut e => try e.apply_all([
+                .Text { text: "A", start: 0.0, duration: 1.0 },
+                .Text { text: "B", start: 1.0, duration: 1.0 },
+                .Text { text: "C", start: 2.0, duration: 1.0 }
+            ]) })?
+            let clips = p.edit.tracks[2].clips
+            let .Some(first) = p.edit.point_at(clips[0].id) else { assert false; return }
+            let .Some(last) = p.edit.point_at(clips[2].id) else { assert false; return }
+            let _ = save_section("/v", p, "First", first)?
+            let parts = save_section("/v", p, "Last", last)?
+            let scope = section_scope(p, parts, 1, 2)?
+            assert scope.windows.len() == 2 && scope.windows[0].to == 30 && scope.windows[1].from == 60
+            let a = EditArgs { summary: "Bookends", actions: [
+                .Set { clip: clips[0].id, text: .Some("Start") },
+                .Set { clip: clips[2].id, text: .Some("End") }
+            ] }
+            let _ = offer("/v", scope, a, true)?
+            a.summary = "Outside"
+            a.actions.push(.Set { clip: clips[1].id, text: .Some("Outside") })
+            assert (try offer("/v", scope, a, true)) is .Err(_)
+            assert proposals("/v")?.len() == 1 && load("/v")? == p
+        } catch { Refused { why } => { assert why == "" } }
+    }
+}

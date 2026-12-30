@@ -172,6 +172,16 @@ In **Talk → Sessions**, write the decisions you want to carry forward, then cl
 
 In **Talk → Sessions**, choose **Review added context** to see the text Red will append, whether the provider conversation will resume and what the agent can do. Clear a selection, drawing or transcript attachment here to see the change before sending. The display counts the bytes Red adds to the next message for the saved brief, selection, playhead, drawing reference and attached transcript. Red limits that text to 8,192 bytes, including up to 1,200 bytes for the brief. This excludes your typed message, provider history, tool definitions and tool results. Large passages use exact word numbers and transcript pages. If a selection still exceeds the limit, Red keeps the draft and asks you to narrow the selection.
 
+### Save sections of the current cut
+
+Select a clip or highlight a timeline range, open **Talk → Sessions** and give it a section name. Click **Save section**. Select a saved name to return to that range and its tracks. This preserves your draft and moves the playhead without asking the agent to do anything.
+
+To work on separated passages together, choose **Suggest** before opening Sessions. Click **Include** next to each saved section, then return to Talk. This replaces the current timeline selection for one request. **Review added context** shows the exact frame and track limits. The agent can inspect the project, but a proposal that also changes a gap between sections is rejected. Use **Remove** on one name or **Clear** on the group to change your selection.
+
+Section names and boundaries live in `.red/sections.json` and are shared across sessions. They apply only to the current version and revision. After an edit, Undo or a version change, select the passages again.
+
+On Linux, `tools/cloud-run.sh python3 tools/test_saved_sections.py "$PWD/red"` checks the opening and ending of a sample cut through the window and verifies the tool permissions sent to a local provider fixture.
+
 ### Try alternatives without changing the cut
 
 Use `red propose FOLDER SCOPE` as the command for a separate MCP server. Pass SCOPE as one JSON argument. Read the current `version` and `revision` from `.red/project.json`. This example permits changes to the first second of the Text track and to seconds four through six of Main.

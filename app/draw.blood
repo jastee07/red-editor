@@ -184,6 +184,7 @@ priv fn sessions(s: Model, mut v: ui.View<Msg>) {
         let brief = typing(s.brief_draft.is_empty(), mut v)
         v.field("brief", "Decisions to keep (optional)", s.brief_draft, ui.FieldSpec { w: .Fill, h: .Fixed(38.0), style: brief }, |move text| .Brief { text: move text })
         press(mut v, "compact", "Compact session", .Plain, .ManageChat { action: .Compact })
+        section_controls(s, mut v)
         for a in s.talk.saved {
             v.row("chat${a.id}", ui.Box { gap: 6.0, align: .Center }) { mut v =>
                 if a.archived { v.text("name", short(a.name, 18), words(mut v, 13.0, ui.FACE_REGULAR, c_soft())) }
@@ -326,6 +327,7 @@ priv fn composer(s: Model, mut v: ui.View<Msg>) {
         notice(s, mut v)
         mode_picker(s, mut v)
         ai_picker(s, mut v)
+        included_row(s, mut v)
         pointing_card(s, mut v)
         if !s.strokes.is_empty() {
             v.text("drawn", "Your drawing at ${clock(s.at)} goes with this.", words(mut v, 12.0, ui.FACE_REGULAR, c_grease()))
