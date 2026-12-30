@@ -327,8 +327,8 @@ import AppKit
     }
 
     // Speed and framing on a picture clip. The next Main clip stays joined to it.
-    func main() -> [Clip] { (try? Project.read(root).edit.main?.clips) ?? [] }
-    let fast = main()[0]
+    func onMain() -> [Clip] { (try? Project.read(root).edit.main?.clips) ?? [] }
+    let fast = onMain()[0]
     line.selected = fast.id
     editor.adjust()
     let shape = editor.inspector!
@@ -336,9 +336,9 @@ import AppKit
     shape.speed.selectItem(at: Inspector.speeds.firstIndex(of: 200)!)
     shape.framing.selectItem(at: 1)
     shape.done()
-    try wait("the speed") { main().first?.speed == 200 && !editor.saving }
-    precondition(main()[0].fit == "contain" && main()[0].len == fast.len / 2, "Clip is \(main()[0].len)")
-    precondition(main().count < 2 || main()[1].start == main()[0].end, "Speed left a gap")
+    try wait("the speed") { onMain().first?.speed == 200 && !editor.saving }
+    precondition(onMain()[0].fit == "contain" && onMain()[0].len == fast.len / 2, "Clip is \(onMain()[0].len)")
+    precondition(onMain().count < 2 || onMain()[1].start == onMain()[0].end, "Speed left a gap")
 
     // The AI is chosen here, and each one keeps its own model.
     try Assistant.use(model: "opus")
@@ -376,11 +376,11 @@ import AppKit
       atPath: sources[0], toPath: root.appendingPathComponent("footage/from-outside.mp4").path)
     try wait("the new footage") { editor.browser.media.contains { $0.name == "from-outside.mp4" } }
     precondition(editor.browser.media.count == count + 1, "Footage was added twice")
-    let outside = words().count
+    let stillWords = words().count
     try Project.read(root).change(
       root, actions: [["do": "add_track", "name": "Outside", "kind": "text"]])
     try wait("the outside edit") { names().contains("Outside") }
-    precondition(words().count == outside)
+    precondition(words().count == stillWords)
     print("Outside changes passed")
 
     editor.showWelcome()
