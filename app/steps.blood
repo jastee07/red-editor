@@ -7,20 +7,32 @@ const STEPS_HIGH: f32 = 62.0
 
 struct EditStep {
     name: str
-    needed: str
-    done: str
+    hint: str
     ask: str
 }
 
+/// The same four steps, by the same names, as the Mac's two-viewer window.
 fn steps() -> Vec<EditStep> {
     [
-        EditStep { name: "Gather", needed: "Required", done: "every clip you need is imported", ask: "Show me my longest takes" }
-        EditStep { name: "Build", needed: "Required", done: "the story is in order, start to finish", ask: "Make a first cut from my footage" }
-        EditStep { name: "Tighten", needed: "Required", done: "nothing drags and mistakes are gone", ask: "Take out the ums and pauses" }
-        EditStep { name: "Show", needed: "Optional", done: "a viewer can always follow along", ask: "Add a title to the opening" }
-        EditStep { name: "Sound", needed: "Voice required, music optional", done: "the voice is clear over everything", ask: "Balance my voice and the music" }
-        EditStep { name: "Finish", needed: "Required", done: "you watched it once all the way through", ask: "Check the video for problems" }
+        EditStep { name: "Add footage", hint: "Bring in the videos you want to use.", ask: "" }
+        EditStep { name: "Build", hint: "Put your clips on the timeline in order.", ask: "Make a first cut from my footage" }
+        EditStep { name: "Tighten", hint: "Cut the slow parts, then add B-roll or music.", ask: "Take out the ums and pauses" }
+        EditStep { name: "Finish", hint: "Watch it through once, then export.", ask: "Check the video for problems" }
     ]
+}
+
+/// Where the video is, worked out from what is in it.
+pub fn Model.reached(s: Model) -> u64 {
+    if s.shown.media.is_empty() { return 0 }
+    if s.shown.tracks.is_empty() || s.shown.tracks[0].clips.is_empty() { return 1 }
+    for i in 1..s.shown.tracks.len() { if !s.shown.tracks[i].clips.is_empty() { return 3 } }
+    2
+}
+
+/// The step on show. One picked by hand stays until the video moves on to another.
+pub fn Model.current_step(s: Model) -> u64 {
+    let reached = s.reached()
+    if s.step_from == .Some(reached) { std.num.min<u64>(s.step, 3) } else { reached }
 }
 
 /// What a finding of the timeline check means, in everyday words.
@@ -45,7 +57,7 @@ fn plainly(code: str) -> str {
 
 priv fn step_bar(s: Model, mut v: ui.View<Msg>) {
     let all = steps()
-    let here = std.num.min<u64>(s.step, all.len() - 1)
+    let here = s.current_step()
     let st = v.style(ui.Style { pad: ui.Insets.xy(16.0, 2.0) })
     v.col("steps", ui.Box { w: .Fill, h: .Fixed(STEPS_HIGH), gap: 2.0, style: st }) { mut v =>
         v.row("names", ui.Box { w: .Fill, h: .Fixed(28.0), align: .Center, gap: 2.0 }) { mut v =>
@@ -53,19 +65,20 @@ priv fn step_bar(s: Model, mut v: ui.View<Msg>) {
                 press(mut v, "step${i}", "${i + 1}. ${all[i].name}", if i == here { .Plain } else { .Quiet }, .Step { at: i })
             }
             v.space()
-            press(mut v, "hide", "Hide steps", .Quiet, .ToggleSteps)
+            press(mut v, "hide", "Hide", .Quiet, .ToggleSteps)
         }
         v.row("hint", ui.Box { w: .Fill, h: .Fixed(28.0), align: .Center, gap: 6.0 }) { mut v =>
-            v.text("done", "${all[here].needed}. Done when ${all[here].done}.", words(mut v, 12.0, ui.FACE_REGULAR, c_soft()))
+            v.text("done", all[here].hint.clone(), words(mut v, 12.0, ui.FACE_REGULAR, c_ink()))
             v.space()
             match here {
-                0 | 1 => press(mut v, "do", "Open Footage", .Quiet, .Tab { choice: 1 })
-                3 => press(mut v, "do", "Add title", .Quiet, .AddTitle)
-                4 => press(mut v, "do", "Record voiceover", .Quiet, .Voice { what: .Open })
-                5 => press(mut v, "do", "Check video", .Quiet, .CheckVideo)
+                0 => files_button(s, .Plain, mut v)
+                1 => press(mut v, "do", "Open Footage", .Plain, .Tab { choice: 1 })
+                3 => press(mut v, "do", "Check video", .Plain, .CheckVideo)
                 _ => ()
             }
-            press(mut v, "ask", "Ask: ${all[here].ask}", .Quiet, .Suggest { text: all[here].ask.clone() })
+            if !all[here].ask.is_empty() && here < 3 {
+                press(mut v, "ask", "Ask: ${all[here].ask}", .Quiet, .Suggest { text: all[here].ask.clone() })
+            }
         }
     }
 }
@@ -108,8 +121,10 @@ test "steps only point the way, and the check finds a black gap" {
             std.sys.Fs.write("/v/footage/a.mp4", [])?
             let s = Model.open("/v", p, Talk {}, "")
             let cmds = ui.Cmds.new<Msg>()
+            // One clip on the main track and nothing else: time to tighten.
+            assert s.current_step() == 2
             update(mut s, .Step { at: 3 }, mut cmds)
-            assert s.step == 3 && !s.steps_hidden
+            assert s.current_step() == 3 && !s.steps_hidden
             update(mut s, .CheckVideo, mut cmds)
             assert s.check is .Some(r) && r.total == 1 && r.findings[0].code == "picture_gap"
             // It looks again after a change.

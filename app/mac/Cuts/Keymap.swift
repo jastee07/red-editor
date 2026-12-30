@@ -1,0 +1,197 @@
+// The keyboard shortcuts Cuts answers to, and the person's own changes. The changes live in the
+// same ~/.red/settings.json as the full editor's, written the same way (see core/keymap.blood),
+// so a key changed in one window is changed in the other.
+import AppKit
+
+enum Command: String, CaseIterable {
+  case Play, Back, Stop, Forward, FrameBack, FrameForward, SecondBack, SecondForward
+  case Split, Delete, Undo, Redo
+  case MarkIn, MarkOut, ClearMarks, AppendClip, InsertClip
+  case Import, Export, ZoomIn, ZoomOut
+  case CutsNew, CutsOpen, CutsNewVersion, CutsSwitchViewer, CutsChat
+
+  var group: String {
+    switch self {
+    case .Play, .Back, .Stop, .Forward, .FrameBack, .FrameForward, .SecondBack, .SecondForward:
+      return "Watch and move"
+    case .Split, .Delete, .Undo, .Redo: return "Edit"
+    case .MarkIn, .MarkOut, .ClearMarks, .AppendClip, .InsertClip: return "From the footage"
+    default: return "Project and view"
+    }
+  }
+  var label: String {
+    switch self {
+    case .Play: return "Play or pause"
+    case .Back: return "Play backwards, then faster"
+    case .Stop: return "Stop"
+    case .Forward: return "Play, then faster"
+    case .FrameBack: return "Back one frame"
+    case .FrameForward: return "Forward one frame"
+    case .SecondBack: return "Back one second"
+    case .SecondForward: return "Forward one second"
+    case .Split: return "Split the clip"
+    case .Delete: return "Delete the clip"
+    case .Undo: return "Undo"
+    case .Redo: return "Redo"
+    case .MarkIn: return "Mark start"
+    case .MarkOut: return "Mark end"
+    case .ClearMarks: return "Use the whole clip"
+    case .AppendClip: return "Add to the end of the video"
+    case .InsertClip: return "Insert at the playhead"
+    case .Import: return "Add footage"
+    case .Export: return "Export"
+    case .ZoomIn: return "Zoom the timeline in"
+    case .ZoomOut: return "Zoom the timeline out"
+    case .CutsNew: return "New video"
+    case .CutsOpen: return "Open a video"
+    case .CutsNewVersion: return "New version"
+    case .CutsSwitchViewer: return "Switch viewer"
+    case .CutsChat: return "Show or hide chat"
+    }
+  }
+  var defaults: [String] {
+    switch self {
+    case .Play: return ["space"]
+    case .Back: return ["j"]
+    case .Stop: return ["k"]
+    case .Forward: return ["l"]
+    case .FrameBack: return ["left"]
+    case .FrameForward: return ["right"]
+    case .SecondBack: return ["shift+left"]
+    case .SecondForward: return ["shift+right"]
+    case .Split: return ["cmd+b", "s"]
+    case .Delete: return ["delete"]
+    case .Undo: return ["cmd+z"]
+    case .Redo: return ["cmd+shift+z"]
+    case .MarkIn: return ["i"]
+    case .MarkOut: return ["o"]
+    case .ClearMarks: return ["opt+x", "x"]
+    case .AppendClip: return ["e"]
+    case .InsertClip: return ["w"]
+    case .Import: return ["cmd+i"]
+    case .Export: return ["cmd+e"]
+    case .ZoomIn: return ["cmd+=", "=", "+"]
+    case .ZoomOut: return ["cmd+-", "-"]
+    case .CutsNew: return ["cmd+n"]
+    case .CutsOpen: return ["cmd+o"]
+    case .CutsNewVersion: return ["cmd+d"]
+    case .CutsSwitchViewer: return ["tab"]
+    case .CutsChat: return ["cmd+k"]
+    }
+  }
+}
+
+/// A saved key as a person reads it, such as "⇧⌘Z".
+func keyName(_ key: String) -> String {
+  var rest = key
+  var held = ""
+  for (prefix, mark) in [("cmd+", "⌘"), ("ctrl+", "⌃"), ("opt+", "⌥"), ("shift+", "⇧")] where rest.hasPrefix(prefix) {
+    held += mark
+    rest.removeFirst(prefix.count)
+  }
+  let names = [
+    "space": "Space", "left": "←", "right": "→", "up": "↑", "down": "↓", "home": "Home", "end": "End",
+    "delete": "Delete", "tab": "Tab",
+  ]
+  return held + (names[rest] ?? rest.uppercased())
+}
+
+/// The key that was pressed, written as it is saved. Nil for one that cannot be a shortcut.
+func chord(_ e: NSEvent) -> String? {
+  let named: [UInt16: String] = [
+    49: "space", 123: "left", 124: "right", 125: "down", 126: "up", 115: "home", 119: "end", 51: "delete",
+    117: "delete", 48: "tab",
+  ]
+  var name = named[e.keyCode] ?? ""
+  var plain = false
+  if name.isEmpty {
+    // Arrow and function keys arrive as private characters when they have no key code here.
+    guard let c = e.charactersIgnoringModifiers?.lowercased().first, let u = c.unicodeScalars.first,
+      u.value > 32 && u.value < 0xF700 && u.value != 127
+    else { return nil }
+    name = String(c)
+    plain = true
+  }
+  let flags = e.modifierFlags
+  var out = ""
+  if flags.contains(.command) { out += "cmd+" }
+  if flags.contains(.control) { out += "ctrl+" }
+  if flags.contains(.option) { out += "opt+" }
+  // Shift counts for letters and named keys. Other characters already show it.
+  if flags.contains(.shift) && (!plain || name.first!.isLetter) { out += "shift+" }
+  return out + name
+}
+
+final class Keymap {
+  static let shared = Keymap()
+  private var changes = [String: [String]]()
+  var changed: () -> Void = {}
+  init() { load() }
+
+  static var file: URL {
+    if let path = ProcessInfo.processInfo.environment["RED_SETTINGS_FILE"] { return URL(fileURLWithPath: path) }
+    return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".red/settings.json")
+  }
+  static func settings() -> Object {
+    guard let data = try? Data(contentsOf: file),
+      let object = (try? JSONSerialization.jsonObject(with: data)) as? Object
+    else { return [:] }
+    return object
+  }
+  // Only the one entry is replaced, so the full editor's other settings survive.
+  static func save(_ name: String, _ value: Any) throws {
+    var all = settings()
+    // A file that is there but cannot be read is left alone.
+    if all.isEmpty, let data = try? Data(contentsOf: file), !data.isEmpty {
+      throw problem("Red could not read its settings file, so nothing was saved.")
+    }
+    all[name] = value
+    try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try JSONSerialization.data(withJSONObject: all, options: [.prettyPrinted]).write(to: file, options: .atomic)
+  }
+  func load() {
+    changes = [:]
+    for one in Keymap.settings()["keys"] as? [Object] ?? [] {
+      if let command = one["command"] as? String { changes[command] = one["keys"] as? [String] ?? [] }
+    }
+  }
+  func keys(_ c: Command) -> [String] { changes[c.rawValue] ?? c.defaults }
+  func command(for key: String) -> Command? {
+    // A key the person chose wins over another command's usual one.
+    Command.allCases.first { changes[$0.rawValue]?.contains(key) == true }
+      ?? Command.allCases.first { keys($0).contains(key) }
+  }
+  func names(_ c: Command) -> String {
+    let all = keys(c)
+    return all.isEmpty ? "None" : all.map(keyName).joined(separator: "  or  ")
+  }
+  /// Gives `c` this key only. Returns the command the key was taken from.
+  @discardableResult func rebind(_ c: Command, _ key: String) throws -> Command? {
+    load()
+    var taken: Command?
+    var next = [String: [String]]()
+    for other in Command.allCases where other != c && keys(other).contains(key) {
+      next[other.rawValue] = keys(other).filter { $0 != key }
+      taken = other
+    }
+    next[c.rawValue] = [key]
+    try store(next)
+    return taken
+  }
+  func reset() throws {
+    load()
+    var next = [String: [String]]()
+    for c in Command.allCases { next[c.rawValue] = c.defaults }
+    try store(next)
+  }
+  // Writes the changed commands. Ones only the full editor knows are kept as they are.
+  private func store(_ next: [String: [String]]) throws {
+    var list = (Keymap.settings()["keys"] as? [Object] ?? []).filter { next[$0["command"] as? String ?? ""] == nil }
+    for (name, keys) in next.sorted(by: { $0.key < $1.key }) where Command(rawValue: name)?.defaults != keys {
+      list.append(["command": name, "keys": keys])
+    }
+    try Keymap.save("keys", list)
+    load()
+    changed()
+  }
+}

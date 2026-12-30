@@ -6,6 +6,10 @@ The Swift cutting workspace uses AVFoundation for playback and calls the bundled
 
 The menu beside the project name shows which version is open and switches between them. New version (Command-D) copies the open one and opens the copy. Each version has its own undo history, and they all share the footage. These are the same versions as in the full editor. The Versions tab in the sidebar plays another version in the left viewer, starting at the timeline's moment. Mark a stretch with I and O, then E appends it to the open version or W inserts it at the playhead, with the layers and titles over it. Music is not copied. Your editor can read any version and copy stretches the same way. Renaming and deleting are not supported yet. Switching is refused if it would change a range protected in the full editor.
 
+## Start screen, next step and shortcuts
+
+With no video open the window offers a new one (16:9, 9:16 or 1:1), a folder, or a recent one. The footer's next step is worked out from the video each time and is not saved. Shortcuts are kept in `~/.red/settings.json` under `keys`, in the format of `core/keymap.blood`. Command names starting with `Cuts` are only used here, and the full editor leaves them alone.
+
 ## Chat
 
 Chat (Command-K) opens a panel on the right. It is hidden until asked for. It sends each message to the AI chosen in the full editor, through `red chat`, and shares its conversation with the full editor. The AI is told where the playhead is, which clip is selected, the names of the versions and what is marked in a version shown on the left, so pieces of several can be asked for by name. Edits appear as they are made. Switching versions or projects waits until it has finished or been stopped. Drawing on the picture, dictation, Ask and Suggest modes and choosing the AI are only in the full editor.
@@ -26,7 +30,7 @@ stage=$(mktemp -d)
 mkdir -p "$stage/MacOS" "$stage/Resources"
 cp "$app/Contents/MacOS/red-engine" "$stage/MacOS/"
 cp app/mac/proxy.sh "$stage/Resources/"
-swiftc -swift-version 5 app/mac/Cuts/{Chat,Compositor,Editor,Handles,Masking,Playback,Project,TimelineModel,Views}.swift tools/test_mac_cuts.swift -o "$stage/MacOS/test-cuts"
+swiftc -swift-version 5 app/mac/Cuts/{Chat,Compositor,Editor,Guide,Handles,Keymap,Masking,Playback,Project,Shortcuts,TimelineModel,Views,Welcome}.swift tools/test_mac_cuts.swift -o "$stage/MacOS/test-cuts"
 PATH="$app/Contents/Helpers:$PATH" "$stage/MacOS/test-cuts" "$project"
 swiftc -D LAYOUT_TEST -swift-version 5 app/mac/Cuts/*.swift -o "$stage/MacOS/test-startup"
 "$stage/MacOS/test-startup" "$project"

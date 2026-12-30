@@ -26,7 +26,7 @@ pub fn draw(s: Model, mut v: ui.View<Msg>) {
             let reading = s.booth.open && !s.shown.cues.is_empty()
             // While alternatives are compared, the picture gets the room and nothing else edits.
             let comparing = s.choices.open
-            let high = h - 46.0 - 44.0 - EDIT_BAR - (if s.steps_hidden || comparing { 0.0 } else { STEPS_HIGH }) - bench_height(s) - (if many { 34.0 } else { 0.0 }) - (if reading { PROMPT.to_f32() } else { 0.0 })
+            let high = h - 46.0 - 44.0 - edit_high(s) - (if s.steps_hidden || comparing { 0.0 } else { STEPS_HIGH }) - bench_height(s) - (if many { 34.0 } else { 0.0 }) - (if reading { PROMPT.to_f32() } else { 0.0 })
             let picked = s.shown.find_clip(s.selected)
             let panel = !comparing && (s.booth.open || s.check is .Some(_) || picked is .Some(_))
             let room = w - SIDE.to_f32() - (if panel { PANEL.to_f32() } else { 0.0 })
@@ -126,22 +126,26 @@ priv fn side(s: Model, h: f32, mut v: ui.View<Msg>) {
     v.col("side", ui.Box { w: .Fixed(SIDE.to_f32()), h: .Fill, style: panel }) { mut v =>
         let head = v.style(ui.Style { pad: ui.Insets.xy(8.0, 9.0) })
         v.row("head", ui.Box { h: .Fixed(46.0), align: .Center, gap: 2.0, style: head }) { mut v =>
-            let tabs: Vec<str> = ["Talk", "Footage", "Graphics", "Transcript"]
-            for i in 0..tabs.len() {
+            let tabs: Vec<(u64, str)> = [(0, "Talk"), (1, "Footage"), (3, "Transcript")]
+            for (i, name) in tabs {
                 let st = v.style(ui.Style {
                     bg: .Some(if s.tab == i { c_raised() } else { ui.Color.clear() }), hover_bg: .Some(c_lit())
                     color: .Some(if s.tab == i { c_ink() } else { c_soft() }), hover_color: .Some(c_ink())
                     radius: 6.0, pad: ui.Insets.xy(6.0, 6.0), font: ui.Font.sized(12.0, ui.FACE_MEDIUM)
                 })
-                v.button_styled("tab${i}", tabs[i], st, .Tab { choice: i })
+                v.button_styled("tab${i}", name, st, .Tab { choice: i })
             }
             v.space()
-            if s.adding { v.text("adding", "Working…", words(mut v, 12.0, ui.FACE_REGULAR, c_soft())) } else if s.source_preview is .None { press(mut v, "add", "Import", if s.shown.media.is_empty() { .Main } else { .Plain }, .AddFiles) }
+            if s.adding { v.text("adding", "Working…", words(mut v, 12.0, ui.FACE_REGULAR, c_soft())) }
+            press(mut v, "side-more", if s.side_more { "Less" } else { "More" }, .Quiet, .SideMore)
         }
-        v.row("extras", ui.Box { h: .Fixed(34.0), gap: 4.0, align: .Center }) { mut v =>
-            press(mut v, "script", "Script", if s.tab == 5 { .Plain } else { .Quiet }, .Tab { choice: 5 })
-            press(mut v, "style", "Style", if s.tab == 6 { .Plain } else { .Quiet }, .Tab { choice: 6 })
-            press(mut v, "words", "Words", if s.tab == WORDS_TAB { .Plain } else { .Quiet }, .Tab { choice: WORDS_TAB })
+        if s.side_more || s.tab == 2 || s.tab == 5 || s.tab == 6 || s.tab == WORDS_TAB {
+            v.row("extras", ui.Box { h: .Fixed(34.0), gap: 4.0, align: .Center }) { mut v =>
+                press(mut v, "graphics", "Graphics", if s.tab == 2 { .Plain } else { .Quiet }, .Tab { choice: 2 })
+                press(mut v, "script", "Script", if s.tab == 5 { .Plain } else { .Quiet }, .Tab { choice: 5 })
+                press(mut v, "style", "Style", if s.tab == 6 { .Plain } else { .Quiet }, .Tab { choice: 6 })
+                press(mut v, "words", "Words", if s.tab == WORDS_TAB { .Plain } else { .Quiet }, .Tab { choice: WORDS_TAB })
+            }
         }
         if s.tab == WORDS_TAB { words_tab(s, mut v) } else if s.tab == 5 { script_tab(s, mut v); notice(s, mut v) } else if s.tab == 6 { style_tab(s, mut v); notice(s, mut v) } else if s.tab == 1 { footage(s, mut v) } else if s.tab == 2 { graphics(s, mut v) } else if s.tab == 3 { transcript_panel(s, mut v) } else {
             if s.choices.open {
@@ -150,15 +154,18 @@ priv fn side(s: Model, h: f32, mut v: ui.View<Msg>) {
                 return
             }
             let title = short(s.talk.chat_name, 9)
-            v.row("talk-options", ui.Box { gap: 4.0 }) { mut v =>
-                press(mut v, "session", if s.show_chats { "Back to ${title}" } else { "Sessions · ${title}" }, .Quiet, .Chats)
-                v.space()
-                press(mut v, "choices", "Choices", .Quiet, .Choices)
-                press(mut v, "agent", if s.panel.open { "Cancel" } else { "Agent" }, .Plain, .Controls)
+            let options = s.side_more || s.panel.open || s.show_chats
+            if options {
+                v.row("talk-options", ui.Box { gap: 4.0 }) { mut v =>
+                    press(mut v, "session", if s.show_chats { "Back to ${title}" } else { "Sessions · ${title}" }, .Quiet, .Chats)
+                    v.space()
+                    press(mut v, "choices", "Choices", .Quiet, .Choices)
+                    press(mut v, "agent", if s.panel.open { "Cancel" } else { "Agent" }, .Plain, .Controls)
+                }
             }
             if s.panel.open { agent_panel(s, mut v); return }
             if s.show_chats { sessions(s, mut v); return }
-            feed(s, h - 160.0 - 184.0 - (if s.pointed() is .Some(_) { 76.0 } else { 0.0 }) - (if s.settings.provider == .Ollama { 62.0 } else { 0.0 }), mut v)
+            feed(s, h - 160.0 - 184.0 + (if options { 0.0 } else { 100.0 }) - (if s.pointed() is .Some(_) { 76.0 } else { 0.0 }) - (if s.settings.provider == .Ollama { 62.0 } else { 0.0 }), mut v)
             if s.source_preview is .Some(_) {
                 v.text("preview-help", "Playing the recording. Choose another take or return to your draft.", words(mut v, 13.0, ui.FACE_REGULAR, c_soft()))
             } else { composer(s, mut v) }
@@ -330,8 +337,9 @@ priv fn composer(s: Model, mut v: ui.View<Msg>) {
     let area = v.style(ui.Style { pad: ui.Insets.all(14.0) })
     v.col("composer", ui.Box { gap: 9.0, style: area }) { mut v =>
         notice(s, mut v)
-        mode_picker(s, mut v)
-        ai_picker(s, mut v)
+        // Which AI and how it may help are settings, shown when asked for or when not the usual.
+        if s.side_more || s.mode != .Edit { mode_picker(s, mut v) }
+        if s.side_more || (s.settings.provider == .Ollama && s.settings.model.is_empty()) { ai_picker(s, mut v) }
         refinement_row(s, mut v)
         included_row(s, mut v)
         pointing_card(s, mut v)
@@ -571,13 +579,17 @@ priv fn top(s: Model, mut v: ui.View<Msg>) {
         }
         press(mut v, "projects", "Projects", .Plain, .Projects)
         let shapes = [(Format.Youtube, "YouTube"), (Format.Vertical, "Reel"), (Format.Square, "Square"), (Format.Portrait, "Portrait")]
-        for i in 0..4u64 {
-            press(mut v, "shape${i}", shapes[i].1, if shapes[i].0 == s.shown.format { .Plain } else { .Quiet }, .Shape { choice: i })
+        if s.shapes_open {
+            for i in 0..4u64 {
+                press(mut v, "shape${i}", shapes[i].1, if shapes[i].0 == s.shown.format { .Plain } else { .Quiet }, .Shape { choice: i })
+            }
+        } else {
+            for i in 0..4u64 { if shapes[i].0 == s.shown.format { press(mut v, "shape", "Shape: ${shapes[i].1}", .Quiet, .ShapeList) } }
         }
         v.space()
         press(mut v, "keys", "Shortcuts", .Quiet, .Shortcuts)
         if s.steps_hidden { press(mut v, "steps", "Steps", .Quiet, .ToggleSteps) }
-        if s.shown.length() > 0 { press(mut v, "check", "Check video", .Quiet, .CheckVideo) }
+        if s.steps_hidden && s.shown.length() > 0 { press(mut v, "check", "Check video", .Quiet, .CheckVideo) }
         if s.shown.length() > 0 { press(mut v, "copy", "New version", .Quiet, .NewVersion) }
         if s.project.can_undo() { press(mut v, "undo", "Undo", .Quiet, .Undo) } else { faded(mut v, "undo-off", "Undo") }
         if s.project.can_redo() { press(mut v, "redo", "Redo", .Quiet, .Redo) } else { faded(mut v, "redo-off", "Redo") }
@@ -755,42 +767,45 @@ priv fn kit_list(s: Model, mut v: ui.View<Msg>) {
     }
 }
 
-const EDIT_BAR: f32 = 64.0
+/// How tall the buttons above the timeline are.
+priv fn edit_high(s: Model) -> f32 { if s.edit_more { 64.0 } else { 35.0 } }
 
-/// What can be done to the clips, in reach of the timeline.
 priv fn edit_bar(s: Model, mut v: ui.View<Msg>) {
     let bar = v.style(ui.Style { pad: ui.Insets.xy(16.0, 3.0) })
-    v.col("edit", ui.Box { w: .Fill, h: .Fixed(EDIT_BAR), style: bar }) { mut v =>
+    v.col("edit", ui.Box { w: .Fill, h: .Fixed(edit_high(s)), style: bar }) { mut v =>
     v.row("tools", ui.Box { w: .Fill, h: .Fixed(29.0), align: .Center, gap: 4.0 }) { mut v =>
         if s.source_preview is .Some(_) || s.cut_preview is .Some(_) || s.choices.open { return }
         let picked = s.selected != 0
-        if s.shown.length() > 0 {
-            press(mut v, "split", "Split", .Plain, .Split)
-            press(mut v, "trim-start", "Trim start", .Plain, .Trim { start: true })
-            press(mut v, "trim-end", "Trim end", .Plain, .Trim { start: false })
-        } else {
-            faded(mut v, "split-off", "Split")
-            faded(mut v, "trim-start-off", "Trim start")
-            faded(mut v, "trim-end-off", "Trim end")
-        }
-        if picked { press(mut v, "remove", if s.also.is_empty() { "Delete" } else { "Delete ${s.also.len() + 1}" }, .Plain, .Remove) } else { faded(mut v, "remove-off", "Delete") }
-        if picked { press(mut v, "duplicate", "Duplicate", .Plain, .Duplicate) } else { faded(mut v, "duplicate-off", "Duplicate") }
+        if s.shown.length() > 0 { press(mut v, "split", "Split", .Plain, .Split) } else { faded(mut v, "split-off", "Split") }
+        if picked {
+            press(mut v, "remove", if s.also.is_empty() { "Delete" } else { "Delete ${s.also.len() + 1}" }, .Plain, .Remove)
+            press(mut v, "duplicate", "Duplicate", .Plain, .Duplicate)
+        } else { faded(mut v, "remove-off", "Delete") }
         v.spacer("gap", .Fixed(12.0), .Fill)
         press(mut v, "title", "Add title", .Plain, .AddTitle)
-        if s.shown.length() > 0 { press(mut v, "blend", "Transition", .Plain, .Blend) } else { faded(mut v, "blend-off", "Transition") }
         v.space()
-        press(mut v, "video-track", "+ Video track", .Quiet, .NewTrack { kind: .Video })
-        press(mut v, "sound-track", "+ Sound track", .Quiet, .NewTrack { kind: .Audio })
+        press(mut v, "edit-more", if s.edit_more { "Fewer tools" } else { "More tools" }, .Quiet, .EditMore)
     }
+    if !s.edit_more { return }
     v.row("more", ui.Box { w: .Fill, h: .Fixed(29.0), align: .Center, gap: 4.0 }) { mut v =>
         if s.source_preview is .Some(_) || s.cut_preview is .Some(_) || s.choices.open { return }
-        press(mut v, "mark", "Marker", .Quiet, .Mark)
-        press(mut v, "snap", if s.snap_off { "Snapping off" } else { "Snapping on" }, .Quiet, .Snap)
-        press(mut v, "sounds", "Sound effects", if s.sounds { .Plain } else { .Quiet }, .Sounds)
+        // The sounds take the row while they are being picked.
         if s.sounds {
+            press(mut v, "sounds", "Back", .Quiet, .Sounds)
             let all = effects()
             for i in 0..all.len() { press(mut v, "fx${i}", all[i].0, .Plain, .Effect { name: all[i].0.clone() }) }
+            return
         }
+        if s.shown.length() > 0 {
+            press(mut v, "trim-start", "Trim start", .Quiet, .Trim { start: true })
+            press(mut v, "trim-end", "Trim end", .Quiet, .Trim { start: false })
+            press(mut v, "blend", "Transition", .Quiet, .Blend)
+        }
+        press(mut v, "video-track", "+ Video track", .Quiet, .NewTrack { kind: .Video })
+        press(mut v, "sound-track", "+ Sound track", .Quiet, .NewTrack { kind: .Audio })
+        press(mut v, "mark", "Marker", .Quiet, .Mark)
+        press(mut v, "snap", if s.snap_off { "Snapping off" } else { "Snapping on" }, .Quiet, .Snap)
+        press(mut v, "sounds", "Sound effects", .Quiet, .Sounds)
     }
     }
 }

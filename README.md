@@ -63,16 +63,20 @@ Use `tools/cloud-run.sh` for commands that need Blood or the Linux desktop build
 
 ## Red Cuts on Mac
 
-Open the packaged Mac app to use two independent viewers. Choose **Open** for a Red project folder or **New** for a fresh one, then **Import**. The app remembers the last project. On first launch it opens the sole project in `~/Red` if there is exactly one.
+Open the packaged Mac app to use two viewers: your footage on the left, your video on the right. With no video open, Red Cuts shows a start screen: pick a shape, press **New video…**, or open a recent one. **Videos** at the top brings the start screen back. The app remembers the last project.
+
+The line at the bottom says what to do next: add footage, build, tighten, finish. It locks nothing, and **Hide** puts it away (View ▸ Show or Hide Next Step brings it back).
+
+Keys are not printed in the window. Point at a button to see its key, or open **Red Cuts ▸ Keyboard Shortcuts…** (Command-,) to see them all and change them. Changes are shared with the full editor.
 
 - Move or drag sideways across the filmstrip or source ruler to skim, even inside a marked range. Hold Option to suppress hover skimming. Scroll over a viewer ruler for small adjustments.
-- Press **I** and **O** to include the first and last frames. **X** clears the marks. Each source keeps its marks during the session. Time displays use minutes, seconds and frames on Red’s 30 fps edit clock.
-- The timeline stacks as the picture does: titles and layers above Main, sound below. **+ Layer** and **+ Sound** add an empty track.
+- Press **I** and **O** (or **Mark start** and **Mark end**) to include the first and last frames. **X** or **Whole clip** clears the marks. Each source keeps its marks during the session. Time displays use minutes, seconds and frames on Red’s 30 fps edit clock.
+- The timeline stacks as the picture does: titles and layers above Main, sound below. **Add track ▾** adds an empty layer or sound track. **Delete** (or the Delete key) removes the selected clip, closing the gap on Main.
 - Drag a clip along its track or onto another layer, and drag either edge to trim it. Trimming Main closes the gap on every track but music. Layers stay with the Main clip they start over when you move it, and dragging a Main clip onto another changes their order. Escape cancels a drag. Titles and graphics show on the timeline; check how they look in the Full editor.
 - Select a clip, then drag its picture in the timeline viewer to place it, or drag the yellow corner to resize it.
-- **Mask ▾** puts a rectangle, ellipse or drawn mask on the selected clip, to show only that part or to blur it. Drag its points in the viewer. **Add a mask key here** makes it move: after that, each change at another moment is a new key. **Wipe in** is a ready-made one.
+- With a picture clip selected, **Mask ▾** puts a rectangle, ellipse or drawn mask on the selected clip, to show only that part or to blur it. Drag its points in the viewer. **Add a mask key here** makes it move: after that, each change at another moment is a new key. **Wipe in** is a ready-made one.
 - For a title behind a person, choose **Copy to a layer above the titles** and draw a mask around them. Red does not find the outline for you. The Cuts preview does not draw titles, so check the result in the Full editor or the export.
-- Drag down from the filmstrip or yellow selection to a lane. You can also drag the filename or **Drag range**. Release outside a lane to cancel. **E** appends to Main. **W** inserts at the timeline playhead and shifts later edits. Use a free space for B-roll or audio.
+- Drag down from the filmstrip or yellow selection to a lane. You can also drag the filename. Release outside a lane to cancel. **Add to video** (**E**) appends to Main, or to Music for a sound. **Insert at playhead** (**W**) inserts at the timeline playhead and shifts later edits. Use a free space for B-roll or audio.
 - Click either viewer or press Tab to switch focus. Space plays or pauses at normal speed. **L** plays, and each further press goes to 2×, 4× and 8×. **J** does the same backwards, and **K** stops. Voices keep their pitch. Left and Right step one frame, Shift steps one second. Click or drag on the lower timeline to seek. Use + and − to zoom.
 - **Full editor** opens the same project in Red and closes Cuts. Use it to check effects, text, graphics, unusual framing, speed curves and final sound. Cuts previews basic video cuts, B-roll, track audio, the project's shape and each clip's crop or bars. It does not reproduce every effect. Export uses the Red engine and original paths.
 
@@ -100,18 +104,18 @@ Drag a thumbnail or filename from **Footage** to a timeline track. The outline s
 
 ### A repeatable order to work in
 
-The step bar above the video names six steps, says whether each is required and when it is done, and offers the tool or request that fits it. It locks and hides nothing, and **Hide steps** puts it away.
+The step bar above the video names four steps and moves on by itself as the video does. It locks and hides nothing, and **Hide** puts it away. Press a step to look at it.
 
-| Step | Done when |
+| Step | It moves on when |
 | --- | --- |
-| 1. Gather | every clip you need is imported |
-| 2. Build | the story is in order, start to finish |
-| 3. Tighten | nothing drags and mistakes are gone |
-| 4. Show (optional) | a viewer can always follow along |
-| 5. Sound (voice required, music optional) | the voice is clear over everything |
-| 6. Finish | you watched it once all the way through |
+| 1. Add footage | something is imported |
+| 2. Build | a clip is on the main track |
+| 3. Tighten | a layer, title or sound is added |
+| 4. Finish | |
 
-**Check video** in the top bar lists black gaps, missing files, cut-off words and text that runs off the edge, each with a button that takes you there.
+Less used buttons are put away. **More** in the side panel shows Graphics, Script, Style, Words, sessions, the AI choice and the Ask and Suggest modes. **More tools** above the timeline shows trimming, transitions, extra tracks, markers, snapping and sound effects.
+
+**Check video**, in the last step, lists black gaps, missing files, cut-off words and text that runs off the edge, each with a button that takes you there.
 
 ### Pick the part you want first
 
@@ -160,7 +164,7 @@ These follow Final Cut Pro. To change them, press **Shortcuts** above the pictur
 
 Cmd-click (Ctrl-click on Linux) picks more than one clip. Delete, Copy and Duplicate then work on all of them. The same actions are buttons above the timeline.
 
-**Add title**, **Transition**, **+ Video track** and **+ Sound track** are beside them. A selected clip's panel has fades, speed and **Separate the sound**. A speed change on the main track keeps the later clips joined.
+**Add title** is beside them, with the rest under **More tools**. A selected clip's panel has fades, speed and **Separate the sound**. A speed change on the main track keeps the later clips joined.
 
 **Marker** puts a flag on the ruler to come back to. Markers move with the footage around them, dragged clips snap to them, and Up and Down stop at them. **Snapping** turns the snapping of dragged clips off and on. **Sound effects** lays a whoosh, pop, ding, click, thud or riser at the playhead; Red makes them itself.
 
