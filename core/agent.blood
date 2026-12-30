@@ -62,14 +62,14 @@ priv struct GeminiLine {
 /// Call `agent_setup` first.
 pub fn agent_command(settings: Settings, root: str, red: str, session: str) -> std.sys.Command {
     match settings.provider {
-        .Claude => claude_command(root, red, session)
-        .Codex => codex_command(root, red, session, "")
-        .Ollama => codex_command(root, red, session, settings.model)
-        .Gemini => gemini_command(root, session)
+        .Claude => claude_command(root, red, session, settings.model)
+        .Codex => codex_command(root, red, session, settings.model, false)
+        .Ollama => codex_command(root, red, session, settings.model, true)
+        .Gemini => gemini_command(root, session, settings.model)
     }
 }
 
-priv fn claude_command(root: str, red: str, session: str) -> std.sys.Command {
+priv fn claude_command(root: str, red: str, session: str, model: str) -> std.sys.Command {
     let cmd = std.sys.command("claude")
     cmd.cwd = root.clone()
     let servers = "{\"mcpServers\":{\"red\":{\"command\":${std.json.encode<str>(red)},\"args\":[\"mcp\",${std.json.encode<str>(root)}]}}}"
@@ -78,6 +78,7 @@ priv fn claude_command(root: str, red: str, session: str) -> std.sys.Command {
         "--mcp-config", servers, "--strict-mcp-config", "--tools", "", "--allowedTools", "mcp__red"
         "--append-system-prompt", guide()
     ]
+    if !model.is_empty() { cmd.args.push("--model"); cmd.args.push(model.clone()) }
     if !session.is_empty() {
         cmd.args.push("--resume")
         cmd.args.push(session.clone())
@@ -85,8 +86,8 @@ priv fn claude_command(root: str, red: str, session: str) -> std.sys.Command {
     cmd
 }
 
-/// Codex, with a model on this computer when `local` names one. A JSON string is also a TOML one.
-priv fn codex_command(root: str, red: str, session: str, local: str) -> std.sys.Command {
+/// Codex uses the local model through Ollama when `local` is true. A JSON string is also a TOML one.
+priv fn codex_command(root: str, red: str, session: str, model: str, local: bool) -> std.sys.Command {
     let cmd = std.sys.command("codex")
     cmd.cwd = root.clone()
     cmd.args = [
@@ -98,9 +99,9 @@ priv fn codex_command(root: str, red: str, session: str, local: str) -> std.sys.
         "-c", "mcp_servers.red.args=[\"mcp\",${std.json.encode<str>(root)}]"
         "-c", "mcp_servers.red.default_tools_approval_mode=\"approve\""
     ]
-    if !local.is_empty() {
-        for a in ["--oss", "--local-provider", "ollama", "--model", local.clone()] { cmd.args.push(a.clone()) }
-    }
+    if local {
+        for a in ["--oss", "--local-provider", "ollama", "--model", model.clone()] { cmd.args.push(a.clone()) }
+    } else if !model.is_empty() { cmd.args.push("--model"); cmd.args.push(model.clone()) }
     // These options belong to `exec`, so they come before `resume`.
     if !session.is_empty() {
         cmd.args.push("resume")
@@ -111,13 +112,14 @@ priv fn codex_command(root: str, red: str, session: str, local: str) -> std.sys.
 }
 
 /// Gemini takes its tool server from the project folder. `env` sets one variable for it alone.
-priv fn gemini_command(root: str, session: str) -> std.sys.Command {
+priv fn gemini_command(root: str, session: str, model: str) -> std.sys.Command {
     let cmd = std.sys.command("env")
     cmd.cwd = root.clone()
     cmd.args = [
         "GEMINI_CLI_TRUST_WORKSPACE=true", "gemini", "--output-format", "stream-json"
         "--policy", gemini_policy(root), "--allowed-mcp-server-names", "red", "-e", "none"
     ]
+    if !model.is_empty() { cmd.args.push("--model"); cmd.args.push(model.clone()) }
     if !session.is_empty() {
         cmd.args.push("--resume")
         cmd.args.push(session.clone())
