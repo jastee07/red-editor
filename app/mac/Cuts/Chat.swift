@@ -94,13 +94,18 @@ final class ChatRun {
   }
 }
 
+// Inside a text field's delegate, `textField` means the delegate's own methods.
+private func words(_ text: String, _ size: CGFloat, _ color: NSColor) -> NSTextField {
+  textField(text, size, color)
+}
+
 // The chat beside the viewers. It is hidden until asked for.
 final class ChatPanel: Surface, NSTextFieldDelegate {
   var send: (String) -> Void = { _ in }
   var stop: () -> Void = {}
   var fresh: () -> Void = {}
-  private let heading = textField("AI EDITOR", 12, .white), who = textField("", 11)
-  private let status = textField("", 11, selection)
+  private let heading = words("AI EDITOR", 12, .white), who = words("", 11, detail)
+  private let status = words("", 11, selection)
   private let scroll = NSTextView.scrollableTextView()
   private var transcript: NSTextView { scroll.documentView as! NSTextView }
   let field = NSTextField()

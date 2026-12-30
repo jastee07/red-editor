@@ -190,7 +190,8 @@ final class Editor: Surface {
         return nil
       }
       // Keys typed into the chat are words, not shortcuts.
-      if self.window?.firstResponder is NSTextView { return e }
+      // The transcript can hold the focus too, for copying, and leaves the shortcuts alone.
+      if let text = self.window?.firstResponder as? NSTextView, text.isEditable { return e }
       if e.keyCode == 53, NSEvent.pressedMouseButtons != 0 {
         for view: RangeSurface in [self.browser, self.sourceBar, self.dragHandle] {
           view.cancelRange()
