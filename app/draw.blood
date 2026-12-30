@@ -332,6 +332,7 @@ priv fn composer(s: Model, mut v: ui.View<Msg>) {
         notice(s, mut v)
         mode_picker(s, mut v)
         ai_picker(s, mut v)
+        refinement_row(s, mut v)
         included_row(s, mut v)
         pointing_card(s, mut v)
         if !s.strokes.is_empty() {

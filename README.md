@@ -191,6 +191,12 @@ Ask and Suggest start fresh provider conversations. They include your session br
 
 Suggest allows project-wide inspection through `look` and `transcript`. The selection limits changes. A transcript passage targets the tracks containing its words. Include whole clips in your selection because crossing a boundary or shifting material outside it will be refused. Choices shows options for the current version and revision. Preview shows the affected tracks, clip counts and total duration before and after the edit. **Hide** sets an option aside until you restore it with **Show hidden** or reopen Choices. Each preview plays the selected passage with up to one second on either side.
 
+### Refine a choice
+
+Open **Choices**, preview an option and click **Refine**. Talk returns to Suggest with the option attached. Describe what to change, choose the number of variations and send. The next request uses the preview’s original track ranges and transcript permissions. It includes the selected option’s actions within the usual context budget. Use **Sessions → Review added context** to inspect them before sending.
+
+The new alternatives appear alongside the earlier options. The working cut stays unchanged until you choose **Apply**. To cancel a refinement, click **Remove** in Talk. This keeps your draft.
+
 ### Agent settings
 
 In the full editor, select a provider under **Talk**, then open **Agent**. For Claude, Codex or Gemini, enter a model ID supported by your CLI or leave it blank for the provider default. Choose installed Ollama models directly under Talk. Red remembers the last model for each provider. Installation hints are based on executables found when opening the project. Sign-in and model eligibility are checked by the provider when it runs.

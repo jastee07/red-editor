@@ -133,6 +133,7 @@ fn choices_panel(s: Model, mut v: ui.View<Msg>) {
             v.row("option${n}", ui.Box { gap: 8.0 }) { mut v =>
                 press(mut v, "play", if id == n { "Replay" } else { "Preview" }, .Plain, .PlayChoice { id: n })
                 if id == n { press(mut v, "apply", "Apply", .Main, .KeepChoice { id: n }) }
+                if id == n { press(mut v, "refine", "Refine", .Plain, .RefineChoice { id: n }) }
                 press(mut v, "hide", "Hide", .Quiet, .HideChoice { id: n })
             }
             if id == n {

@@ -98,6 +98,8 @@ pub enum Msg {
     PlayChoice { id: u64 }
     HideChoice { id: u64 }
     ShowHidden
+    RefineChoice { id: u64 }
+    ClearRefinement
     KeepChoice { id: u64 }
     Controls
     ModelId { text: str }
@@ -228,6 +230,7 @@ pub struct Model {
     mode: AgentMode = .Edit
     option_count: u64 = 3
     choices: Alternatives = Alternatives {}
+    refining: Option<Refinement> = .None
     panel: ControlPanel = ControlPanel {}
     instructions: str = ""
     instructions_error: str = ""
@@ -512,7 +515,17 @@ pub fn Model.ask(mut s: Model, text: str, context: str) needs { std.sys.Fs } {
             over = .Some(a.point.clone())
         }
         try {
-            if !s.included.is_empty() {
+            if s.refining is .Some(a) {
+                if over is .Some(_) || s.attached_words is .Some(_) || !s.included.is_empty() {
+                    fail Refused { why: "Remove the other selection or the option before sending." }
+                }
+                let scope = a.scope.clone()
+                scope.batch = s.talk.next_id
+                scope.limit = s.option_count
+                scope.check(s.project)?
+                scope.check(load(s.root)?)?
+                access.scope = .Some(move scope)
+            } else if !s.included.is_empty() {
                 if over is .Some(_) || s.attached_words is .Some(_) {
                     fail Refused { why: "Clear the separate selection or remove included sections first." }
                 }
@@ -536,6 +549,7 @@ pub fn Model.ask(mut s: Model, text: str, context: str) needs { std.sys.Fs } {
     if id == 0 { return }
     if s.mode == .Edit { s.remember(over) }
     s.included = []
+    s.refining = .None
     s.point.armed = false
     s.busy = "Reading your message"
     s.notice = ""
@@ -556,6 +570,7 @@ fn Model.draft_context(s: Model) -> str {
 fn Model.added_context(s: Model, context: str, over: Option<Pointed>) -> str {
     let extra = request_context(s.project.edit, s.talk.brief, context, s.at, s.selected, if s.strokes.is_empty() { 0 } else { s.talk.next_id }, over, s.mode)
     extra.push(s.settings.editorial.guidance(s.instructions))
+    if s.mode == .Suggest && s.refining is .Some(a) { extra.push(a.context) }
     if s.mode == .Suggest && !s.included.is_empty() {
         extra.push("\nOnly these named sections may change. Keep the gaps untouched. Use look to inspect each range.")
         for a in s.included {
@@ -619,7 +634,7 @@ pub fn update(mut s: Model, move m: Msg, mut c: ui.Cmds<Msg>) needs { std.sys.Fs
     }
     if s.choices.open {
         match m {
-            .Tick | .Play | .Faster | .Seek { .. } | .Dismiss | .Choices | .PlayChoice { .. } | .HideChoice { .. } | .ShowHidden | .KeepChoice { .. } => ()
+            .Tick | .Play | .Faster | .Seek { .. } | .Dismiss | .Choices | .PlayChoice { .. } | .HideChoice { .. } | .ShowHidden | .RefineChoice { .. } | .KeepChoice { .. } => ()
             .Tab { .. } => s.close_choices()
             _ => return
         }
@@ -684,6 +699,10 @@ pub fn update(mut s: Model, move m: Msg, mut c: ui.Cmds<Msg>) needs { std.sys.Fs
         .Voice { what } => voice_update(mut s, what)
         .Mode { mode } => {
             if !s.busy.is_empty() { return }
+            if mode != .Suggest && s.refining is .Some(_) {
+                s.notice = "Remove the option before changing modes."
+                return
+            }
             if mode != .Suggest && !s.included.is_empty() {
                 s.notice = "Clear included sections before changing modes."
                 return
@@ -700,6 +719,8 @@ pub fn update(mut s: Model, move m: Msg, mut c: ui.Cmds<Msg>) needs { std.sys.Fs
         .PlayChoice { id } => s.play_choice(id)
         .ShowHidden => s.choices.show_hidden = !s.choices.show_hidden
         .HideChoice { id } => s.hide_choice(id)
+        .RefineChoice { id } => s.refine_choice(id)
+        .ClearRefinement => s.refining = .None
         .KeepChoice { id } => s.keep_choice(id)
         .Controls => s.controls()
         .ModelId { text } => s.panel.model = move text
@@ -731,6 +752,10 @@ pub fn update(mut s: Model, move m: Msg, mut c: ui.Cmds<Msg>) needs { std.sys.Fs
         .ChatTitle { text } => s.chat_title = move text
         .ManageChat { action } => {
             if !s.busy.is_empty() { return }
+            if s.refining is .Some(_) {
+                s.notice = "Send or remove the option before changing sessions."
+                return
+            }
             let expected = s.talk.chat
             let title = if action is .Compact { s.brief_draft.clone() } else { s.chat_title.clone() }
             if !s.included.is_empty() {

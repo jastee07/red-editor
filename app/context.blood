@@ -5,7 +5,9 @@ fn context_panel(s: Model, mut v: ui.View<Msg>) {
     let history = if s.next_session().is_empty() { "Fresh provider conversation" } else { "Resumes the provider conversation" }
     let access = match s.mode {
         .Ask => "Ask · project inspection"
-        .Suggest => "Suggest · project and transcript inspection, proposals within your selection"
+        .Suggest => if s.refining is .Some(a) && !a.scope.transcript {
+            "Suggest · project overview only, proposals within the original option’s selection"
+        } else { "Suggest · project and transcript inspection, proposals within your selection" }
         .Edit => "Edit · direct project changes"
     }
     v.scroll("context", ui.Box { w: .Fill, h: .Fill, gap: 10.0, style: v.style(ui.Style { pad: ui.Insets.all(14.0) }) }) { mut v =>
@@ -13,6 +15,7 @@ fn context_panel(s: Model, mut v: ui.View<Msg>) {
         v.text("access", access, words(mut v, 13.0, ui.FACE_MEDIUM, c_ink()))
         v.text("history", history, words(mut v, 12.0, ui.FACE_REGULAR, c_soft()))
         v.text("help", "Red adds the text below to your draft. This count excludes your own words, provider history, system instructions and tool traffic.", words(mut v, 12.0, ui.FACE_REGULAR, c_soft()))
+        refinement_row(s, mut v)
         included_row(s, mut v)
         if s.attached_words is .Some(_) { press(mut v, "detach", "Remove transcript passage", .Plain, .DetachWords) }
         if s.pointed() is .Some(_) { press(mut v, "clear", "Clear timeline selection", .Plain, .Point { what: .Clear }) }
