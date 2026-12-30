@@ -14,6 +14,11 @@ pub enum Want {
     Create { name: str }
     /// Choose a project folder that is not in the list.
     Fix { what: str, clips: Vec<u64> }
+    /// Makes a built-in sound and lays it at frame `at`.
+    Effect { name: str, at: i64 }
+    /// Keeps a clip for other videos.
+    Keep { clip: u64 }
+    UseKept { name: str, at: i64, at_end: bool }
     PickStyle { what: str }
     Browse
 }
@@ -147,6 +152,12 @@ pub enum Msg {
     CheckVideo
     CloseCheck
     Goto { at: i64, clip: u64 }
+    Mark
+    Snap
+    Sounds
+    Effect { name: str }
+    KeepClip
+    Kit { name: str, at_end: bool }
     /// Cmd-click on the timeline: picks a clip as well as the ones already picked.
     Pick { x: f64, y: f64, width: f64 }
 }
@@ -259,6 +270,11 @@ pub struct Model {
     /// The step being worked on.
     step: u64 = 0
     steps_hidden: bool = false
+    snap_off: bool = false
+    /// The row of built-in sounds is showing.
+    sounds: bool = false
+    /// Clips kept for every video.
+    kit: Vec<Kept> = []
     /// What the last check of the video found, while its panel is open.
     check: Option<EditReport> = .None
     /// The recording in the source viewer, and the picture of it.
@@ -545,7 +561,7 @@ pub fn update(mut s: Model, move m: Msg, mut c: ui.Cmds<Msg>) needs { std.sys.Fs
         _ => ()
     }
     match m {
-        .Play | .Faster | .Use { .. } | .Split | .Trim { .. } | .Copy | .Paste | .Duplicate | .Fade { .. } | .Blend | .Speed { .. } | .Separate | .AddTitle | .NewTrack { .. } | .Remove | .Undo | .Redo | .Seek { .. } | .FitZoom =>
+        .Play | .Faster | .Use { .. } | .Split | .Trim { .. } | .Copy | .Paste | .Duplicate | .Fade { .. } | .Blend | .Speed { .. } | .Separate | .AddTitle | .NewTrack { .. } | .Mark | .Effect { .. } | .Kit { .. } | .Remove | .Undo | .Redo | .Seek { .. } | .FitZoom =>
             c.focus(ui.key("root").child("work").child("bench").child("field"))
         _ => ()
     }
@@ -772,6 +788,12 @@ pub fn update(mut s: Model, move m: Msg, mut c: ui.Cmds<Msg>) needs { std.sys.Fs
         .Paste => s.paste()
         .Duplicate => s.duplicate()
         .Step { at } => s.step = at
+        .Mark => s.mark()
+        .Snap => { s.snap_off = !s.snap_off; s.notice = if s.snap_off { "Snapping is off." } else { "Snapping is on." } }
+        .Sounds => s.sounds = !s.sounds
+        .Effect { name } => { s.sounds = false; s.playing = false; s.wants.push(.Effect { name, at: s.at }) }
+        .KeepClip => s.wants.push(.Keep { clip: s.selected })
+        .Kit { name, at_end } => { s.playing = false; s.wants.push(.UseKept { name, at: s.at, at_end }) }
         .ToggleSteps => s.steps_hidden = !s.steps_hidden
         .CheckVideo => { s.booth.open = false; s.check = .Some(validate_project(s.root, s.project, 0)) }
         .CloseCheck => s.check = .None
@@ -1045,7 +1067,7 @@ priv fn spot(x: f64, y: f64) -> Spot {
 priv fn Model.held(s: Model, scale: Scale, h: Hold, x: f64) -> Option<Action> {
     let .Clip { id, part } = h.what else { return .None }
     let by = std.f64.round((x - h.x) * scale.span.to_f64() / scale.width).to_i64()
-    let reach = (REACH * scale.span.to_f64() / scale.width).to_i64()
+    let reach = if s.snap_off { 0i64 } else { (REACH * scale.span.to_f64() / scale.width).to_i64() }
     drag(s.project.edit, id, part, by, s.at, reach)
 }
 
@@ -1184,6 +1206,17 @@ priv fn Model.add_title(mut s: Model) needs { std.sys.Fs } {
             if t.kind == .Text && c.start == at && before.find_clip(c.id) is .None { s.choose(c.id); return }
         }
     }
+}
+
+priv fn Model.mark(mut s: Model) needs { std.sys.Fs } {
+    let at = s.at
+    s.playing = false
+    s.starting = false
+    try {
+        let p = change(s.root, .You, "Marked ${clock(at)}", { mut e => { e.toggle_marker(at); .Ok(()) } })?
+        s.notice = ""
+        s.take(move p)
+    } catch { Refused { why } => s.notice = why.clone() }
 }
 
 /// Refresh the Footage list away from the draw path, including photos

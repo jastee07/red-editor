@@ -24,14 +24,14 @@ namespace red
 /// its meaning: an older Red would drop what it does not know the next time it saves, so it has to
 /// be told to keep away. Then teach [[red.Edit.upgrade]] to bring older files up to date.
 /// Files from before there was a number have none, which reads as 0.
-const SCHEMA: u64 = 11
+const SCHEMA: u64 = 12
 /// Protect inactive chats from older writers without upgrading the timeline.
 const CHAT_SCHEMA: u64 = 13
 
 /// Brings an edit written at `schema` up to [[red.SCHEMA]], in memory only: a file is rewritten when
 /// the person next changes something. The project and each undo step are upgraded on their own,
 /// because old steps stay in `history/` as they were. Older edits default to no protected ranges,
-/// whole source frames, no speed curve, no music lookahead, no recorded caption corrections, manual graphic keys, no zoom, no audio crossfade and no mask.
+/// whole source frames, no speed curve, no music lookahead, no recorded caption corrections, manual graphic keys, no zoom, no audio crossfade, no mask and no markers.
 pub fn Edit.upgrade(mut _e: Edit, _schema: u64) {}
 
 /// One undo step. `file` is the edit after it.

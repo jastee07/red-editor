@@ -126,6 +126,7 @@ fn open_video(root: str) -> Model needs { std.sys.Env, std.sys.Fs } fails { Refu
     open_styled(style_home(), root, .Youtube)?
     ready(root)?
     let s = Model.open(root, load(root)?, load_talk(root)?, shelf_dir())
+    s.kit = kept(kit_dir())
     let path = settings_file()
     let settings = load_settings(path)
     settings.opened(root)
@@ -465,6 +466,18 @@ fn grant(mut s: Model, mut c: Crew, move w: Want) needs { std.sys.Env, std.sys.F
             c.fixer.start(cmd, "", true)?
         }
         .StopExport => { c.export.stop(); s.percent = .None }
+        .Effect { name, at } => match try { add_effect(s.root, name, at)? } {
+            .Ok(p) => { s.notice = ""; s.take(move p) }
+            .Err(Refused { why }) => s.notice = why.clone()
+        }
+        .UseKept { name, at, at_end } => match try { use_kept(kit_dir(), s.root, name, at, at_end)? } {
+            .Ok(p) => { s.notice = ""; s.take(move p) }
+            .Err(Refused { why }) => s.notice = why.clone()
+        }
+        .Keep { clip } => match try { keep_clip(kit_dir(), s.root, clip)? } {
+            .Ok(name) => { s.kit = kept(kit_dir()); s.notice = "Kept \"${name}\". It is under Footage in every video." }
+            .Err(Refused { why }) => s.notice = why.clone()
+        }
         .OpenFolder { path } => open_folder(mut c, path)?
         .PickStyle { what } => {
             if c.helper.busy() { return }

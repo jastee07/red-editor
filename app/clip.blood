@@ -137,7 +137,10 @@ pub fn clip_panel(s: Model, c: Clip, kind: TrackKind, mut v: ui.View<Msg>) {
             if idle && media is .Some(m) && m.kind == .Video && !m.steady { press(mut v, "steady", "Steady a shaky shot", .Plain, .Fix { what: "steady" }) }
             topic_link(mut v, "camerawords", "Words for camera moves", .Camera)
         }
-        if kind != .Text { joins(c, kind, media, mut v) }
+        if kind != .Text {
+            joins(c, kind, media, mut v)
+            press(mut v, "keep", "Keep for other videos", .Plain, .KeepClip)
+        }
         if kind != .Text && media is .Some(m) && m.sound {
             group(mut v, "Sound", c.treated() || c.volume != 100, false)
             // Noise and clarity are about talking, so a song only gets the rest.

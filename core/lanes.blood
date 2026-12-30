@@ -83,6 +83,7 @@ pub fn drag(e: Edit, id: u64, part: Part, by: i64, playhead: i64, reach: i64) ->
     let .Some((ti, ci)) = e.find_clip(id) else { return .None }
     let c = e.tracks[ti].clips[ci]
     let marks: Vec<i64> = [0, playhead]
+    for m in e.markers { marks.push(m) }
     for t in e.tracks { for o in t.clips { if o.id != id { marks.push(o.start); marks.push(o.end()) } } }
     let main = is_main(e, ti)
     match part {

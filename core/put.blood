@@ -108,7 +108,8 @@ pub fn Edit.paste(mut e: Edit, what: Vec<Copied>, at: i64) -> Vec<u64> fails { R
         c.dissolve = 0
         let (start, end) = (c.start, c.end())
         let home = e.find_track(one.track)
-        let kind = if home is .Some(ti) { e.tracks[ti].kind } else if one.clip.media == 0 { TrackKind.Text } else { TrackKind.Video }
+        let kind = if home is .Some(ti) { e.tracks[ti].kind } else if one.clip.media == 0 { TrackKind.Text }
+            else if e.find_media(one.clip.media) is .Some(mi) && e.media[mi].kind == .Audio { TrackKind.Audio } else { TrackKind.Video }
         let found: Option<u64> = if home is .Some(ti) && clear_from(e.tracks[ti], start, end) { .Some(one.track) } else { .None }
         if found is .None {
             for t in e.tracks { if t.kind == kind && t.id != main && !t.hidden && !t.muted && clear_from(t, start, end) { found = .Some(t.id); break } }
@@ -180,6 +181,31 @@ test "a faster or slower main clip keeps the next one joined to it" {
         assert spans(e, 0) == [(10u64, 0i64, 30i64), (10, 30, 30)]
         e.retime(id, 50)?
         assert spans(e, 0) == [(10u64, 0i64, 120i64), (10, 120, 30)] && e.fault() is .None
+    } catch { Refused { why } => { assert why == "" } }
+}
+
+/// Sets a marker at `at`, or takes away the one there.
+pub fn Edit.toggle_marker(mut e: Edit, at: i64) {
+    if e.markers.find_index({ m => m == at }) is .Some(i) { let _ = e.markers.try_remove(i); return }
+    e.markers.push(at)
+    e.markers.sort_by({ a, b => a.cmp(b) })
+}
+
+test "a marker is set and taken away, and moves with the footage around it" {
+    let e = Edit.start(.Youtube)
+    e.media.push(Media { id: 10, name: "a", path: "footage/a.mp4", kind: .Video, frames: 900, w: 16, h: 9, sound: true })
+    e.next_id = 20
+    try {
+        let _ = e.put(.Append, 10, 0, 0, 90)?
+        e.toggle_marker(60)
+        e.toggle_marker(10)
+        assert e.markers == [10i64, 60]
+        e.apply(.Cut { from: 0.0, to: 1.0 })?
+        assert e.markers == [30i64]
+        let _ = e.put(.Insert, 10, 0, 0, 30)?
+        assert e.markers == [60i64]
+        e.toggle_marker(60)
+        assert e.markers.is_empty()
     } catch { Refused { why } => { assert why == "" } }
 }
 

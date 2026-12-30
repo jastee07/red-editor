@@ -384,6 +384,7 @@ priv fn footage(s: Model, mut v: ui.View<Msg>) {
             press(mut v, "choose", "Import media…", .Main, .AddFiles)
             press(mut v, "folder", "Open footage folder", .Plain, .ShowFootage)
         }
+        kit_list(s, mut v)
         v.text("guide", "View a file to pick the part you want, or drag it to the timeline.", words(mut v, 12.5, ui.FACE_REGULAR, c_soft()))
         let waiting = s.shown.media.find_index({ m => s.analysis.waiting(m.id) }) is .Some(_)
         let working = s.analysis.running != 0 || !s.analysis.wanted.is_empty()
@@ -656,6 +657,11 @@ priv fn stage(s: Model, w: f32, h: f32, mut v: ui.View<Msg>) {
 /// music cue. A gap has two edges. At a join, skip the current edge.
 fn video_cut(e: Edit, at: i64, back: bool) -> i64 {
     let target = if back { 0i64 } else { std.num.max<i64>(0, e.length() - 1) }
+    // Markers are stops too.
+    for m in e.markers {
+        if back && m < at { target = std.num.max<i64>(target, m) }
+        if !back && m > at { target = std.num.min<i64>(target, m) }
+    }
     for track in e.tracks {
         if track.hidden || track.kind != .Video { continue }
         if back {
@@ -722,12 +728,28 @@ priv fn transport(s: Model, mut v: ui.View<Msg>) {
     }
 }
 
-const EDIT_BAR: f32 = 34.0
+/// Intros, outros and songs kept from any video.
+priv fn kit_list(s: Model, mut v: ui.View<Msg>) {
+    if s.kit.is_empty() { return }
+    v.text("kit", "Kept for every video", words(mut v, 13.0, ui.FACE_SEMIBOLD, c_soft()))
+    for i in 0..s.kit.len() {
+        let k = s.kit[i]
+        v.row("kit${i}", ui.Box { w: .Fill, gap: 4.0, align: .Center }) { mut v =>
+            v.text("n", short(k.name, 16), words(mut v, 13.0, ui.FACE_REGULAR, c_ink()))
+            v.space()
+            press(mut v, "here", "At playhead", .Plain, .Kit { name: k.name.clone(), at_end: false })
+            if k.kind != .Audio { press(mut v, "end", "At end", .Plain, .Kit { name: k.name.clone(), at_end: true }) }
+        }
+    }
+}
+
+const EDIT_BAR: f32 = 64.0
 
 /// What can be done to the clips, in reach of the timeline.
 priv fn edit_bar(s: Model, mut v: ui.View<Msg>) {
     let bar = v.style(ui.Style { pad: ui.Insets.xy(16.0, 3.0) })
-    v.row("tools", ui.Box { h: .Fixed(EDIT_BAR), align: .Center, gap: 4.0, style: bar }) { mut v =>
+    v.col("edit", ui.Box { w: .Fill, h: .Fixed(EDIT_BAR), style: bar }) { mut v =>
+    v.row("tools", ui.Box { w: .Fill, h: .Fixed(29.0), align: .Center, gap: 4.0 }) { mut v =>
         if s.source_preview is .Some(_) || s.cut_preview is .Some(_) { return }
         let picked = s.selected != 0
         if s.shown.length() > 0 {
@@ -747,6 +769,17 @@ priv fn edit_bar(s: Model, mut v: ui.View<Msg>) {
         v.space()
         press(mut v, "video-track", "+ Video track", .Quiet, .NewTrack { kind: .Video })
         press(mut v, "sound-track", "+ Sound track", .Quiet, .NewTrack { kind: .Audio })
+    }
+    v.row("more", ui.Box { w: .Fill, h: .Fixed(29.0), align: .Center, gap: 4.0 }) { mut v =>
+        if s.source_preview is .Some(_) || s.cut_preview is .Some(_) { return }
+        press(mut v, "mark", "Marker", .Quiet, .Mark)
+        press(mut v, "snap", if s.snap_off { "Snapping off" } else { "Snapping on" }, .Quiet, .Snap)
+        press(mut v, "sounds", "Sound effects", if s.sounds { .Plain } else { .Quiet }, .Sounds)
+        if s.sounds {
+            let all = effects()
+            for i in 0..all.len() { press(mut v, "fx${i}", all[i].0, .Plain, .Effect { name: all[i].0.clone() }) }
+        }
+    }
     }
 }
 
@@ -831,6 +864,14 @@ priv fn ruler(s: Model, scale: Scale, mut v: ui.View<Msg>) {
                 v.text_box("t${at}", clock(at), .Fixed(w.to_f32()), .Fill, ink)
                 used = x + w
                 at += step
+            }
+        }
+        for at in s.shown.markers {
+            let x = scale.x(at)
+            if x < 0.0 || x > scale.width { continue }
+            v.row("m${at}", ui.Box { w: .Fill, h: .Fill, align: .End }) { mut v =>
+                v.spacer("s", .Fixed(std.f64.max(x - 1.5, 0.0).to_f32()), .Fill)
+                v.rect("flag", ui.Box { w: .Fixed(3.0), h: .Fixed(14.0), style: v.style(ui.Style { bg: .Some(c_words()) }) })
             }
         }
         // Your open comments, where they are now.

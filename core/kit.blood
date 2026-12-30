@@ -1,0 +1,110 @@
+/// Clips kept for every video: an intro, an outro, a song. Like saved graphics they live in the
+/// person's home folder, with their own copy of the file, so deleting an old video loses nothing.
+namespace red
+
+/// One kept clip: its file in the kit, and the clip as it was set up.
+@derive(Eq, Show, std.Json)
+pub struct Kept {
+    pub name: str
+    pub file: str
+    pub kind: MediaKind
+    pub clip: Clip
+    pub music: bool = false
+}
+
+pub fn kit_dir() -> str needs { std.sys.Env } { std.path.join(std.sys.Env.var("HOME") ?? "/", ".red/kit") }
+
+priv fn list_file(dir: str) -> str { std.path.join(dir, "kit.json") }
+
+/// What is kept, oldest first. A missing or unreadable list is an empty one.
+pub fn kept(dir: str) -> Vec<Kept> needs { std.sys.Fs } {
+    let text = try { std.sys.Fs.read_text(list_file(dir))? } catch { _ => return [] }
+    try { std.json.decode<Vec<Kept>>(text)? } catch { _ => [] }
+}
+
+priv fn write_list(dir: str, all: Vec<Kept>) needs { std.sys.Fs } fails { Refused } {
+    let text = std.json.encode<Vec<Kept>>(all)
+    try { std.sys.Fs.write_atomic(list_file(dir), std.bytes.of_str(text))? } catch { e => fail trouble("Could not keep that", e) }
+}
+
+priv fn copy_file(from: str, to: str) needs { std.sys.Fs } fails { Refused } {
+    try { std.sys.Fs.write_atomic(to, std.sys.Fs.read(from)?)? } catch { e => fail trouble("Could not copy the file", e) }
+}
+
+/// Keeps clip `id` of the video at `root`. A clip kept again under the same name is replaced.
+pub fn keep_clip(dir: str, root: str, id: u64) -> str needs { std.sys.Fs } fails { Refused } {
+    let e = load(root)?.edit
+    let .Some((ti, ci)) = e.find_clip(id) else { fail Refused { why: "Click a clip first." } }
+    let clip = e.tracks[ti].clips[ci].clone()
+    let .Some(mi) = e.find_media(clip.media) else { fail Refused { why: "Only a clip with a file can be kept. Titles are saved from Graphics." } }
+    let m = e.media[mi].clone()
+    let file = file_name(m.path)
+    try { std.sys.Fs.make_dir_all(dir)? } catch { err => fail trouble("Could not make the kit folder", err) }
+    copy_file(media_path(root, m), std.path.join(dir, file))?
+    let name = m.name.clone()
+    let one = Kept { name: name.clone(), file, kind: m.kind, clip, music: e.tracks[ti].music }
+    let all = kept(dir)
+    all.retain({ k => k.name != name })
+    all.push(move one)
+    write_list(dir, all)?
+    name
+}
+
+/// Puts a kept clip into the video. Pictures go after the last clip of the main track when `at_end`,
+/// else in at frame `at`. A sound starts at `at`, on the music track if that is where it came from.
+pub fn Edit.lay_kept(mut e: Edit, k: Kept, media: u64, at: i64, at_end: bool) fails { Refused } {
+    let c = k.clip.clone()
+    c.media = media
+    c.start = 0
+    let main = main_track(e)?
+    let track = if k.kind != .Audio { main }
+        else {
+            let music = k.music
+            let i = e.tracks.find_index({ t => t.kind == .Audio && t.music == music && !t.voice_over })
+            if i is .Some(i) { e.tracks[i].id } else { 0u64 }
+        }
+    let when = if at_end && k.kind != .Audio {
+        let end: i64 = 0
+        if e.find_track(main) is .Some(ti) { for o in e.tracks[ti].clips { end = std.num.max<i64>(end, o.end()) } }
+        end
+    } else { at }
+    let _ = e.paste([Copied { clip: c, track }], when)?
+}
+
+pub fn use_kept(dir: str, root: str, name: str, at: i64, at_end: bool) -> Project needs { std.sys.Fs, std.sys.Process } fails { Refused } {
+    let all = kept(dir)
+    let .Some(i) = all.find_index({ k => k.name == name }) else { fail Refused { why: "\"${name}\" is no longer kept." } }
+    let k = all[i].clone()
+    let inside = std.path.join(footage_dir(root), k.file)
+    if !there(inside) {
+        try { std.sys.Fs.make_dir_all(footage_dir(root))? } catch { e => fail trouble("Could not make the footage folder", e) }
+        copy_file(std.path.join(dir, k.file), inside)?
+    }
+    let media = import_file(root, .You, inside)?
+    change(root, .You, "Added \"${name}\"", { mut e => try { e.lay_kept(k, media, at, at_end)? } })?
+}
+
+test "a kept clip is listed once and goes into another video as it was set up" {
+    provide { std.sys.MemFs } {
+        try {
+            open_project("/a", .Youtube)?
+            let _ = change("/a", .You, "Set up", { mut e =>
+                e.media.push(Media { id: 50, name: "intro.mp4", path: "footage/intro.mp4", kind: .Video, frames: 300, w: 16, h: 9, sound: true })
+                e.tracks[0].clips.push(Clip { id: 51, media: 50, start: 90, len: 60, src_in: 30, volume: 70 })
+                e.next_id = 52
+                .Ok(())
+            })?
+            try { std.sys.Fs.make_dir_all("/a/footage")?; std.sys.Fs.write("/a/footage/intro.mp4", [])? } catch { _ => { assert false } }
+            assert keep_clip("/kit", "/a", 51)? == "intro.mp4"
+            let _ = keep_clip("/kit", "/a", 51)?
+            let all = kept("/kit")
+            assert all.len() == 1 && all[0].clip.volume == 70
+            let e = Edit.start(.Youtube)
+            e.media.push(Media { id: 10, name: "intro.mp4", path: "footage/intro.mp4", kind: .Video, frames: 300, w: 16, h: 9, sound: true })
+            e.next_id = 20
+            e.lay_kept(all[0], 10, 0, true)?
+            e.lay_kept(all[0], 10, 0, true)?
+            assert e.length() == 120 && e.tracks[0].clips[1].start == 60 && e.tracks[0].clips[1].src_in == 30 && e.fault() is .None
+        } catch { Refused { why } => { assert why == "" } }
+    }
+}

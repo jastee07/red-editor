@@ -137,6 +137,8 @@ pub fn Model.message_for(s: Model, command: Command) -> Option<Msg> {
         .AddTitle => .AddTitle
         .Transition => .Blend
         .SeparateSound => .Separate
+        .Marker => .Mark
+        .Snapping => .Snap
         .Undo => .Undo
         .Redo => .Redo
         .Draw => .Pen

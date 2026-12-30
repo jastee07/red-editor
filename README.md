@@ -147,6 +147,8 @@ Click the timeline or preview to focus the editor. While typing, spaces and lett
 | Add a title at the playhead | Option+T (Alt on Linux) |
 | Blend with the clip before | Cmd+T |
 | Separate a clip's sound | Option+Shift+S |
+| Set or clear a marker | M |
+| Snapping on or off | N |
 | Undo or redo | Cmd+Z or Cmd+Shift+Z (Ctrl on Linux) |
 | Mark the start or end in the source viewer | I or O; Option+X clears both |
 | Add to end, insert, layer, write over | E, W, Q, D |
@@ -159,6 +161,10 @@ These follow Final Cut Pro. To change them, press **Shortcuts** above the pictur
 Cmd-click (Ctrl-click on Linux) picks more than one clip. Delete, Copy and Duplicate then work on all of them. The same actions are buttons above the timeline.
 
 **Add title**, **Transition**, **+ Video track** and **+ Sound track** are beside them. A selected clip's panel has fades, speed and **Separate the sound**. A speed change on the main track keeps the later clips joined.
+
+**Marker** puts a flag on the ruler to come back to. Markers move with the footage around them, dragged clips snap to them, and Up and Down stop at them. **Snapping** turns the snapping of dragged clips off and on. **Sound effects** lays a whoosh, pop, ding, click, thud or riser at the playhead; Red makes them itself.
+
+**Keep for other videos**, in a selected clip's panel, saves an intro, outro or song with its settings in `~/.red/kit`. It is then listed under **Footage** in every video. Saved graphics already work this way for title styles.
 
 Up and Down stop at both edges of gaps and B-roll clips. They skip hidden video tracks, captions and music.
 

@@ -667,6 +667,7 @@ priv fn make_room(mut e: Edit, at: i64, by: i64) {
         for c in mut e.tracks[ti].clips { if c.start >= at { c.start += by } }
     }
     for q in mut e.cues { if q.start >= at { q.start += by } }
+    for m in mut e.markers { if m >= at { m += by } }
 }
 
 /// Removes the frames `from..to` from every track and closes the gap. Music is left whole.
@@ -674,6 +675,9 @@ pub fn cut(mut e: Edit, from: i64, to: i64) {
     let by = to - from
     if by <= 0 { return }
     e.cut_cues(from, to)
+    // A marker inside what goes has nothing left to mark.
+    e.markers.retain({ m => m < from || m >= to })
+    for m in mut e.markers { if m >= to { m -= by } }
     for ti in 0..e.tracks.len() {
         if e.tracks[ti].music { continue }
         if e.tracks[ti].clips.find_index({ c => c.start < from && from < c.end() }) is .Some(ci) {
