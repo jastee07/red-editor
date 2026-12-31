@@ -310,6 +310,14 @@ final class Timeline: Surface {
   var row: CGFloat { min(36, max(22, floor(288 / CGFloat(max(1, lanes.count))))) }
   var visible: Int { max(30, Int(CGFloat(max(300, edit?.length ?? 0)) * 1.03 / zoom)) }
   var seek: (Int) -> Void = { _ in }
+  var tool = Tool.select { didSet { cancelDrag(); window?.invalidateCursorRects(for: self) } }
+  var snapping = true
+  var skimming = true { didSet { if !skimming { skimmed(nil) } } }
+  /// The frame under the pointer while skimming.
+  var skim: Int? { didSet { needsDisplay = true } }
+  var skimmed: (Int?) -> Void = { _ in }
+  /// A cut asked for with the blade: the clip and the frame.
+  var blade: (Int, Int) -> Void = { _, _ in }
   var drop: (Int, Int) -> Void = { _, _ in }
   /// A finished drag: the edit, the clip it moved, and why it cannot be made, if it cannot.
   var change: (Object, Int, String?) -> Void = { _, _, _ in }
@@ -387,6 +395,12 @@ final class Timeline: Surface {
         "Your video builds here. Add a clip from the footage, or drag one down.", inset + 12,
         top(i) + (row - 19) / 2, bounds.width - inset - 24, detail)
     }
+    for m in edit.markers ?? [] where px(m) >= inset {
+      box(NSRect(x: px(m) - 4, y: ruler - 9, width: 9, height: 8), selection, 2)
+    }
+    if let skim, px(skim) >= inset {
+      box(NSRect(x: px(skim), y: 0, width: 1, height: bounds.height), tool == .blade ? selection : .white)
+    }
     if px(playhead) >= inset {
       box(NSRect(x: px(playhead), y: 0, width: 2, height: bounds.height), accent)
       box(NSRect(x: px(playhead) - 4, y: 0, width: 10, height: 6), accent, 2)
@@ -412,18 +426,30 @@ final class Timeline: Surface {
     needsDisplay = true
   }
   override func mouseMoved(with e: NSEvent) {
-    if let (_, part) = grab(point(e)), part != .middle {
+    let p = point(e)
+    if tool == .blade {
+      NSCursor.crosshair.set()
+    } else if let (_, part) = grab(p), part != .middle {
       NSCursor.resizeLeftRight.set()
     } else {
       NSCursor.arrow.set()
     }
+    if skimming { skimmed(p.x >= inset ? frameAt(p.x) : nil) }
   }
-  override func mouseExited(with e: NSEvent) { NSCursor.arrow.set() }
+  override func mouseExited(with e: NSEvent) {
+    NSCursor.arrow.set()
+    skimmed(nil)
+  }
   override func mouseDown(with e: NSEvent) {
     cancelDrag()
     let p = point(e)
     guard p.x >= inset else { return }
+    skimmed(nil)
     let hit = grab(p)
+    if tool == .blade {
+      if let (clip, _) = hit { blade(clip, cutAt(p.x)) } else { seek(frameAt(p.x)) }
+      return
+    }
     selected = hit?.0 ?? -1
     needsDisplay = true
     if e.clickCount == 2, let hit {
@@ -435,6 +461,7 @@ final class Timeline: Surface {
   }
   override func mouseDragged(with e: NSEvent) {
     let p = point(e)
+    if tool == .blade { return }
     guard let held else {
       // A scrub that began on empty timeline. After Escape there is nothing selected to scrub from.
       if selected < 0 { seek(frameAt(p.x)) }
@@ -445,11 +472,12 @@ final class Timeline: Surface {
     let per = CGFloat(visible) / (bounds.width - inset)
     ghost = edit?.drag(
       clip: held.clip, part: held.part, by: Int(((p.x - held.from.x) * per).rounded()), onto: lane(p)?.id,
-      pointer: frameAt(p.x), playhead: playhead, reach: Int((7 * per).rounded()))
+      pointer: frameAt(p.x), playhead: playhead, reach: snapping ? Int((7 * per).rounded()) : 0)
     needsDisplay = true
   }
   override func mouseUp(with e: NSEvent) {
     let p = point(e)
+    if tool == .blade { return }
     if let held {
       if dragging {
         if let g = ghost { change(g.action, held.clip, g.problem) }
@@ -469,6 +497,12 @@ final class Timeline: Surface {
       max(0, left - Int(delta * CGFloat(visible) / bounds.width)))
     needsDisplay = true
   }
+  /// The frame a blade cut lands on: the pointer's, or the playhead or a marker just beside it.
+  func cutAt(_ x: CGFloat) -> Int {
+    let near = ([playhead] + (edit?.markers ?? [])).min { abs(px($0) - x) < abs(px($1) - x) }
+    if snapping, let near, abs(px(near) - x) < 7 { return near }
+    return frameAt(x)
+  }
   func preview(_ event: NSEvent, token: String) -> (Int, Int)? {
     let p = point(event)
     defer { needsDisplay = true }
@@ -478,7 +512,7 @@ final class Timeline: Surface {
     }
     var f = frameAt(p.x)
     let edges = [0, playhead] + lane.clips.flatMap { [$0.start, $0.end] }
-    if let edge = edges.min(by: { abs($0 - f) < abs($1 - f) }), abs(px(edge) - p.x) < 7 { f = edge }
+    if snapping, let edge = edges.min(by: { abs($0 - f) < abs($1 - f) }), abs(px(edge) - p.x) < 7 { f = edge }
     hint = (lane.id, f)
     return hint
   }

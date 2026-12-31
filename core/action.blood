@@ -56,6 +56,13 @@ pub enum Action {
         style: Style = Style {}
     },
     Split { clip: u64, at: f64 },
+    /// Puts part of a file down the way an editor asks for it: at the end, inserted at `at`, on a
+    /// layer of its own over `at`, or over the main track from `at`. `from` and `to` are in the file.
+    Put { how: How, media: u64, at: f64, from: f64, to: f64 },
+    /// Puts copied clips down at `at`. Main footage makes room for itself.
+    Paste { copies: Vec<Copied>, at: f64 },
+    /// Sets a marker, or takes away the one there.
+    Marker { at: f64 },
     /// New edges for a clip. `ripple` moves later clips on every track to close or open the gap.
     Trim { clip: u64, start: Option<f64> = .None, end: Option<f64> = .None, ripple: bool = false },
     /// `carry` also moves the layers that start over a clip of the main track, by the same time.
@@ -213,6 +220,9 @@ priv fn step(mut e: Edit, a: Action) fails { Refused } {
             restyle(mut c, style)?
             settle(mut e, ti, move c)?
         }
+        .Put { how, media, at, from, to } => { let _ = e.put(how, media, frames(at), frames(from), frames(to))? }
+        .Paste { copies, at } => { let _ = e.paste(copies.clone(), frames(at))? }
+        .Marker { at } => e.toggle_marker(frames(at)),
         .Split { clip, at } => {
             let _ = split(mut e, clip, frames(at))?
         }

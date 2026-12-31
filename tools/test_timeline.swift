@@ -372,7 +372,7 @@ import AppKit
     let menus = MenuBar(editor)
     let bar = menus.build()
     precondition(
-      bar.items.map(\.title) == ["Red Cuts", "File", "Edit", "Clip", "Text", "Fix", "Version", "View", "Help"],
+      bar.items.map(\.title) == ["Red Cuts", "File", "Edit", "Trim", "Mark", "Clip", "Text", "Fix", "Version", "View", "Help"],
       "Menus are \(bar.items.map(\.title))")
     line.selected = -1
     editor.show(.color)
@@ -487,6 +487,88 @@ import AppKit
     let list = ShortcutList(frame: NSRect(x: 0, y: 0, width: 520, height: 0))
     list.setFrameSize(NSSize(width: 520, height: list.height))
     try picture(list, "shortcuts")
+
+    // A fresh two-clip video for the Final Cut keys.
+    let root2 = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("red-\(UUID().uuidString)")
+    try run(engine, ["new", root2.path, "youtube"])
+    try run(engine, ["ingest", root2.path] + sources)
+    for media in try Project.read(root2).edit.media {
+      try Project.read(root2).change(root2, action: ["do": "place", "media": media.id])
+    }
+    editor.open(root2)
+    editor.layoutSubtreeIfNeeded()
+    // Final Cut's keys: skim, blade, trim to the playhead, gap, nudge, copy and paste, connect.
+    func type(_ key: String, _ flags: NSEvent.ModifierFlags = [], code: UInt16 = 0) {
+      _ = editor.key(
+        NSEvent.keyEvent(
+          with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: window.windowNumber,
+          context: nil, characters: key, charactersIgnoringModifiers: key, isARepeat: false, keyCode: code)!)
+    }
+    func saved_() -> Edit { try! Project.read(root2).edit }
+    func main_() -> [[Int]] { saved_().main!.clips.map { [$0.start, $0.len] } }
+    func settle(_ what: String, _ ready: () -> Bool) throws { try wait(what) { !editor.saving && ready() } }
+    line.selected = -1
+    line.seek(0)
+    try wait("the start") { viewer.cursorFrame == 0 }
+    let first0 = saved_().main!.clips[0]
+    line.mouseMoved(with: mouse(.mouseMoved, at(30, "Main")))
+    precondition(line.skim != nil && viewer.cursorFrame == 0, "Skimming moved the playhead")
+    let skimmed = line.skim!
+    precondition(abs(skimmed - 30) <= 1, "Skim at \(skimmed)")
+    let count0 = main_().count
+    type("b", .command)
+    try settle("the blade at the skimmer") { main_().count == count0 + 1 }
+    precondition(main_()[0][1] == skimmed, "Cut at \(main_()[0]) not \(skimmed)")
+    line.mouseExited(with: mouse(.mouseMoved, .zero))
+    precondition(line.skim == nil)
+    type("z", .command)
+    try settle("undo") { main_().count == count0 }
+
+    type("b")
+    precondition(line.tool == .blade)
+    line.mouseDown(with: mouse(.leftMouseDown, at(30, "Main")))
+    line.mouseUp(with: mouse(.leftMouseUp, at(30, "Main")))
+    try settle("the blade tool") { main_().count == count0 + 1 }
+    type("a")
+    precondition(line.tool == .select)
+
+    line.seek(15)
+    try wait("frame 15") { viewer.cursorFrame == 15 }
+    let cutLength = saved_().main!.clips[0].len
+    type("[", .option, code: 33)
+    try settle("trim start") { main_()[0][1] == cutLength - 15 }
+    precondition(main_()[0][0] == 0, "Trim left a gap: \(main_())")
+
+    let second = saved_().main!.clips[1]
+    line.selected = second.id
+    type("c", .command)
+    type("\u{7f}", .shift, code: 51)
+    try settle("the gap") { !saved_().main!.clips.contains { $0.id == second.id } }
+    precondition(saved_().main!.clips.count == count0, "Replace with gap moved clips: \(main_())")
+    type("m")
+    try settle("the marker") { saved_().markers == [15] }
+    let beforePaste = saved_().main!.clips.count
+    type("v", .command)
+    try settle("the paste") { saved_().main!.clips.count > beforePaste }
+    precondition(saved_().main!.clips.contains { $0.start == 15 && $0.len == second.len }, "Paste gave \(main_())")
+
+    let pasted = saved_().main!.clips.last!
+    line.selected = pasted.id
+    type(".")
+    try settle("the nudge") { saved_().main!.clips.contains { $0.id == pasted.id && $0.start == pasted.start + 1 } }
+
+    editor.showTab(.footage)
+    editor.browser.choose(first0.media!, nil)
+    editor.mark("x")
+    let layered = { saved_().tracks.filter { $0.kind == "video" }.dropFirst().flatMap(\.clips).count }
+    let layers0 = layered()
+    let mainBeforeConnect = main_()
+    line.seek(0)
+    try wait("frame 0") { viewer.cursorFrame == 0 }
+    type("q")
+    try settle("connect") { layered() == layers0 + 1 }
+    precondition(main_() == mainBeforeConnect, "Connect changed Main")
+    print("Final Cut keys passed")
 
     print("Timeline drag, trim and versions passed")
   }
