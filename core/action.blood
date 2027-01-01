@@ -63,6 +63,14 @@ pub enum Action {
     Paste { copies: Vec<Copied>, at: f64 },
     /// Sets a marker, or takes away the one there.
     Marker { at: f64 },
+    /// Removes several clips at once. The main track closes up over its own.
+    Delete { clips: Vec<u64> },
+    /// Replaces a stretch of the main track with a gap.
+    Lift { from: f64, to: f64 },
+    /// Moves the edit at the end of `clip` to `to`, lengthening one side and shortening the other.
+    Roll { clip: u64, to: f64 },
+    /// Shows footage `by` seconds later without moving the clip.
+    Slip { clip: u64, by: f64 },
     /// New edges for a clip. `ripple` moves later clips on every track to close or open the gap.
     Trim { clip: u64, start: Option<f64> = .None, end: Option<f64> = .None, ripple: bool = false },
     /// `carry` also moves the layers that start over a clip of the main track, by the same time.
@@ -223,6 +231,10 @@ priv fn step(mut e: Edit, a: Action) fails { Refused } {
         .Put { how, media, at, from, to } => { let _ = e.put(how, media, frames(at), frames(from), frames(to))? }
         .Paste { copies, at } => { let _ = e.paste(copies.clone(), frames(at))? }
         .Marker { at } => e.toggle_marker(frames(at)),
+        .Delete { clips } => e.remove_all(clips.clone())?
+        .Lift { from, to } => e.clear_main(frames(from), frames(to))?
+        .Roll { clip, to } => e.roll(clip, frames(to))?
+        .Slip { clip, by } => e.slip(clip, frames(by))?
         .Split { clip, at } => {
             let _ = split(mut e, clip, frames(at))?
         }

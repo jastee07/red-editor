@@ -131,12 +131,11 @@ extension Editor {
     }) { root in reply.text = try Project.call(root, "validate_edit", [:]) }
   }
 
-  /// Opens the panel for the selected clip.
-  func adjust() {
-    guard !saving, !chatting, let edit = project?.edit, let track = edit.track(of: timeline.selected),
+  /// The settings of the selected clip, ready to show.
+  func makeInspector(live: Bool) -> Inspector? {
+    guard let edit = project?.edit, let track = edit.track(of: timeline.selected),
       let clip = track.clips.first(where: { $0.id == timeline.selected })
-    else { return }
-    popover?.close()
+    else { return nil }
     let words = clip.graphic == nil && !(clip.text ?? "").isEmpty
     let heard = !track.muted && edit.media(clip.media)?.sound == true
     let media = edit.media(clip.media)
@@ -147,11 +146,19 @@ extension Editor {
       timed: moves && clip.speed_keys?.isEmpty != false,
       follows: track.kind == "video" && track.clips.contains { $0.start + $0.len == clip.start },
       separable: heard && track.kind == "video" && clip.volume > 0)
+    panel.live = live
     panel.apply = { [weak self] actions in
       guard let self, let project = self.project else { return }
       self.popover?.close()
       self.work("Saving edit…", keep: clip.id) { root in try project.change(root, actions: actions) }
     }
+    return panel
+  }
+  /// Opens the panel for the selected clip, unless the inspector is already beside the viewers.
+  func adjust() {
+    guard !saving, !chatting, !inspecting, let panel = makeInspector(live: false) else { return }
+    popover?.close()
+    let words = panel.words
     inspector = panel
     let popover = NSPopover()
     popover.behavior = .transient

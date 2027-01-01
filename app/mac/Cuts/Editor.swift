@@ -87,7 +87,12 @@ final class Editor: Surface {
   private var exported: URL?
   var keysChanged: () -> Void = {}
   var recording: Recording?
-  let toolPick = NSSegmentedControl(labels: ["Select", "Blade"], trackingMode: .selectOne, target: nil, action: nil)
+  let toolPick = NSSegmentedControl(labels: ["Select", "Trim", "Blade", "Range"], trackingMode: .selectOne, target: nil, action: nil)
+  /// The inspector beside the viewers, in place of the chat, once it is asked for.
+  private(set) var side: Inspector?
+  private let sideScroll = NSScrollView()
+  private(set) var inspecting = false
+  private var sideShows = ""
   /// Clips taken with Copy, as they were saved.
   private var clipboard = [Object]()
   private var trimmed = false
@@ -181,7 +186,10 @@ final class Editor: Surface {
     clicks = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] e in
       guard let self, let window = self.window, e.window == window, window.firstResponder is NSTextView
       else { return e }
-      if self.chat.isHidden || !self.chat.bounds.contains(self.chat.convert(e.locationInWindow, from: nil)) {
+      let inside = [self.chat, self.sideScroll as NSView].contains {
+        !$0.isHidden && $0.bounds.contains($0.convert(e.locationInWindow, from: nil))
+      }
+      if !inside {
         window.makeFirstResponder(nil)
       }
       return e
@@ -244,6 +252,12 @@ final class Editor: Surface {
     toolPick.target = self
     toolPick.action = #selector(chooseTool)
     addSubview(toolPick)
+    sideScroll.hasVerticalScroller = true
+    sideScroll.scrollerStyle = .overlay
+    sideScroll.drawsBackground = true
+    sideScroll.backgroundColor = panelFill
+    sideScroll.isHidden = true
+    addSubview(sideScroll)
     timeline.change = { [weak self] action, clip, why in
       if let why {
         self?.report(problem(why))
@@ -279,13 +293,27 @@ final class Editor: Surface {
       }
       // Keys typed into the chat are words, not shortcuts.
       // The transcript can hold the focus too, for copying, and leaves the shortcuts alone.
-      if let text = self.window?.firstResponder as? NSTextView, text.isEditable || command == .Copy { return e }
+      if let text = self.window?.firstResponder as? NSTextView,
+        text.isEditable || command == .Copy || command == .CutsSelectAll
+      {
+        return e
+      }
       if e.keyCode == 53, NSEvent.pressedMouseButtons != 0 {
         for view: RangeSurface in [self.browser, self.sourceBar] {
           view.cancelRange()
         }
         self.timeline.cancelDrag()
         self.handles.cancel()
+        return nil
+      }
+      // Escape also drops a marked range, and then the selection.
+      if e.keyCode == 53 && self.handles.drawing == nil {
+        if self.timeline.range != nil {
+          self.timeline.range = nil
+        } else {
+          self.timeline.selected = -1
+          self.timeline.needsDisplay = true
+        }
         return nil
       }
       // Return, Escape and Delete belong to a mask being drawn.
@@ -305,10 +333,13 @@ final class Editor: Surface {
   required init?(coder: NSCoder) { fatalError() }
   override func layout() {
     super.layout()
-    let side = chat.isHidden ? 0 : min(340, max(280, floor(bounds.width * 0.22)))
+    let inspector: CGFloat = inspecting && page == .edit ? 340 : 0
+    let side = inspector > 0 ? inspector : chat.isHidden ? 0 : min(340, max(280, floor(bounds.width * 0.22)))
     let w = bounds.width - side
     let h = bounds.height
     place(chat, w, 44, side, h - 73)
+    sideScroll.isHidden = inspector == 0
+    place(sideScroll, w, 44, side, h - 73)
     // Edit has the footage and both viewers. Color and Sound have the video, large, and its settings.
     let editing = page == .edit
     let sidebar = editing ? min(300, max(240, w * 0.20)) : 0
@@ -383,8 +414,8 @@ final class Editor: Surface {
       place(warning, y + 74, viewer + 122, col - 74, 20)
     }
     place(panel, w - settings, 46, settings, bottom - 46 - 28)
-    place(toolPick, 8, bottom - 22, 122, 24)
-    var dx: CGFloat = 138
+    place(toolPick, 8, bottom - 22, 224, 24)
+    var dx: CGFloat = 240
     for button in tools where !button.isHidden {
       // A little more than the button asks for, or its title is cut short.
       let width = max(42, button.intrinsicContentSize.width + 14)
@@ -501,6 +532,8 @@ final class Editor: Surface {
       marks.removeAll()
       clipboard = []
       timeline.skim = nil
+      timeline.range = nil
+      sideShows = ""
       browser.images.removeAll()
       timeline.left = 0
       timeline.zoom = 1
@@ -828,6 +861,7 @@ final class Editor: Surface {
     if let pos { jump(true, Int(pos * Double(m.length))) } else { focus(true) }
   }
   private func check() {
+    refreshInspector()
     follow()
     takeInFootage()
     if delayedSwap && !source.playing && !program.playing && NSEvent.pressedMouseButtons == 0 {
@@ -946,7 +980,9 @@ final class Editor: Surface {
       button.toolTip = "\(command.label)  (\(keys.names(command)))"
     }
     toolPick.setToolTip("Select tool  (\(keys.names(.CutsSelect)))", forSegment: 0)
-    toolPick.setToolTip("Blade tool  (\(keys.names(.CutsBlade)))", forSegment: 1)
+    toolPick.setToolTip("Trim tool  (\(keys.names(.CutsTrim)))", forSegment: 1)
+    toolPick.setToolTip("Blade tool  (\(keys.names(.CutsBlade)))", forSegment: 2)
+    toolPick.setToolTip("Range tool  (\(keys.names(.CutsRange)))", forSegment: 3)
   }
   // Clip tools show only when there is a clip to use them on.
   private func selectionChanged() {
@@ -954,6 +990,38 @@ final class Editor: Surface {
     deleteTool.isEnabled = !busy && clip != nil
     adjustTool.isEnabled = !busy && !chatting && clip != nil
     if page != .edit { refreshPanel() }
+    refreshInspector()
+  }
+  func toggleInspector() {
+    guard project != nil else { return }
+    inspecting.toggle()
+    if inspecting {
+      chat.isHidden = true
+      popover?.close()
+      show(.edit)
+    }
+    sideShows = ""
+    refreshInspector()
+    needsLayout = true
+  }
+  // Built again only when another clip is selected or the video has changed.
+  private func refreshInspector() {
+    guard inspecting, NSEvent.pressedMouseButtons == 0 else { return }
+    let shows = "\(timeline.selected) \(project?.revision ?? 0) \(project?.current.version ?? 0)"
+    if shows == sideShows { return }
+    sideShows = shows
+    if let panel = makeInspector(live: true) {
+      panel.loadViewIfNeeded()
+      side = panel
+      sideScroll.documentView = panel.view
+    } else {
+      side = nil
+      let empty = Surface(frame: NSRect(x: 0, y: 0, width: 324, height: 60))
+      let words = textField("Select a clip to see its settings.", 12)
+      place(words, 14, 16, 296, 20)
+      empty.addSubview(words)
+      sideScroll.documentView = empty
+    }
   }
   // The menu's title says which version is open. The tick marks it in the list.
   private func listVersions() {
@@ -1092,9 +1160,10 @@ final class Editor: Surface {
       active.pause()
       sync()
     case .Forward: shuttle(1)
-    case .MarkIn: mark("i")
-    case .MarkOut: mark("o")
-    case .ClearMarks: mark("x")
+    case .MarkIn: markHere("i")
+    case .MarkOut: markHere("o")
+    case .ClearMarks:
+      if pressed.hasPrefix("opt+") && !(activeSource && page == .edit) { timeline.range = nil } else { markHere("x") }
     case .TrimStart: trimToPlayhead(start: true)
     case .TrimEnd: trimToPlayhead(start: false)
     case .CutsBladeAll: bladeAll()
@@ -1122,6 +1191,10 @@ final class Editor: Surface {
     case .InsertClip: placeRange(insert: true)
     case .Split: split()
     case .Delete: removeClip()
+    case .CutsTrim: use(.trim)
+    case .CutsRange: use(.range)
+    case .CutsSelectAll: selectAllClips()
+    case .CutsInspector: toggleInspector()
     case .Undo: commit(nil)
     case .Redo: commit(nil, redo: true)
     case .Import: importMedia()
@@ -1218,7 +1291,39 @@ final class Editor: Surface {
   func use(_ tool: Tool) {
     toolPick.selectedSegment = tool.rawValue
     timeline.tool = tool
-    say(tool == .blade ? "Blade: click a clip to cut it there." : "")
+    switch tool {
+    case .select: say("")
+    case .trim: say("Trim: drag an edit to roll it, or a clip to slip what it shows.")
+    case .blade: say("Blade: click a clip to cut it there.")
+    case .range: say("Range: drag across the timeline. Delete removes that stretch.")
+    }
+  }
+  /// With the timeline in use the marks are on the video, otherwise on the footage.
+  func markHere(_ key: String) {
+    if activeSource && page == .edit { mark(key) } else { markRange(key) }
+  }
+  /// I and O mark the start and end of a stretch of the video. X takes the clip under the playhead.
+  func markRange(_ key: String) {
+    guard let edit = project?.edit, edit.length > 0 else { return }
+    let f = editFrame
+    var lo = timeline.range?.lowerBound ?? 0
+    var hi = timeline.range?.upperBound ?? edit.length
+    if key == "i" {
+      lo = f
+      if hi <= lo { hi = edit.length }
+    } else if key == "o" {
+      hi = min(edit.length, f + 1)
+      if lo >= hi { lo = 0 }
+    } else {
+      guard let clip = edit.clip(at: f) else { return }
+      lo = clip.start
+      hi = clip.end
+    }
+    timeline.range = lo < hi ? lo..<hi : nil
+  }
+  func selectAllClips() {
+    timeline.range = nil
+    timeline.select(Set(project?.edit.tracks.flatMap(\.clips).map(\.id) ?? []))
   }
   func toggleSkimming() {
     timeline.skimming.toggle()
@@ -1269,31 +1374,52 @@ final class Editor: Surface {
     commit(action, keep: clip.id)
   }
   func removeClip(ripple: Bool = true) {
-    guard timeline.selected >= 0 else {
+    // A marked stretch goes before any selected clip: the video closes up, or keeps a gap.
+    if let range = timeline.range {
+      commit(["do": ripple ? "cut" : "lift", "from": Double(range.lowerBound) / 30, "to": Double(range.upperBound) / 30])
+      return
+    }
+    let chosen = timeline.chosen.sorted()
+    guard !chosen.isEmpty else {
       report(problem("Select a timeline clip first."))
       return
     }
     // On the main track the gap closes, unless a gap was asked for. Elsewhere only the clip goes.
-    commit(["do": "remove", "clip": timeline.selected, "ripple": ripple && onMain(timeline.selected)])
+    if chosen.count == 1 {
+      commit(["do": "remove", "clip": chosen[0], "ripple": ripple && onMain(chosen[0])])
+    } else if ripple {
+      commit(["do": "delete", "clips": chosen])
+    } else {
+      commit(chosen.map { ["do": "remove", "clip": $0, "ripple": false] as Object })
+    }
   }
   func nudge(_ by: Int) {
-    guard let clip = selectedClip else {
+    let ids = timeline.chosen
+    var clips = (project?.edit.tracks.flatMap(\.clips) ?? []).filter { ids.contains($0.id) }
+    guard !clips.isEmpty else {
       report(problem("Select a timeline clip first."))
       return
     }
-    guard clip.start + by >= 0 else { return }
-    commit(
-      ["do": "move", "clip": clip.id, "start": Double(clip.start + by) / 30, "carry": onMain(clip.id)],
-      keep: clip.id)
+    guard let project, clips.allSatisfy({ $0.start + by >= 0 }) else { return }
+    // The one in front moves first, so the others have somewhere to go.
+    clips.sort { by > 0 ? $0.start > $1.start : $0.start < $1.start }
+    let moves: [Object] = clips.map {
+      ["do": "move", "clip": $0.id, "start": Double($0.start + by) / 30, "carry": clips.count == 1 && onMain($0.id)]
+    }
+    let first = timeline.selected
+    work("Saving edit…", done: { [weak self] in self?.timeline.select(ids, first: first) }) { root in
+      try project.change(root, actions: moves)
+    }
   }
   func selectClipHere() {
     guard let clip = project?.edit.clip(at: editFrame) else { return }
+    timeline.range = nil
     timeline.selected = clip.id
     timeline.needsDisplay = true
   }
   @discardableResult func copyClip() -> Bool {
-    guard let root, timeline.selected >= 0,
-      let found = try? Project.copies(root, clips: [timeline.selected]), !found.isEmpty
+    guard let root, !timeline.chosen.isEmpty,
+      let found = try? Project.copies(root, clips: timeline.chosen), !found.isEmpty
     else {
       report(problem("Select a timeline clip first."))
       return false
@@ -1303,7 +1429,10 @@ final class Editor: Surface {
     return true
   }
   func cutSelected() {
-    if !busy && !chatting && copyClip() { removeClip() }
+    guard !busy && !chatting else { return }
+    // Cut takes the selected clips, not a marked stretch.
+    timeline.range = nil
+    if copyClip() { removeClip() }
   }
   func pasteClips() {
     guard !clipboard.isEmpty else {
@@ -1491,6 +1620,7 @@ final class Editor: Surface {
   // The chat panel: hidden until asked for, so it does not crowd the editor.
   func toggleChat() {
     guard project != nil else { return }
+    if inspecting && chat.isHidden { toggleInspector() }
     chat.isHidden.toggle()
     if let window {
       let narrowest: CGFloat = chat.isHidden ? 1000 : 1240

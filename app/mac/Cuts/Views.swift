@@ -298,10 +298,37 @@ final class Strip: RangeSurface {
 }
 
 final class Timeline: Surface {
-  var edit: Edit? { didSet { cancelDrag() } }
+  var edit: Edit? {
+    didSet {
+      also = []
+      range = nil
+      cancelDrag()
+    }
+  }
   var lanes: [Track] { edit?.rows ?? [] }
   var playhead = 0
-  var selected = -1 { didSet { picked(selected) } }
+  var selected = -1 {
+    didSet {
+      also = []
+      picked(selected)
+    }
+  }
+  /// Clips selected along with `selected`.
+  private(set) var also = Set<Int>() { didSet { needsDisplay = true } }
+  var chosen: Set<Int> { selected >= 0 ? also.union([selected]) : also }
+  /// A stretch of the video marked with the Range tool, or I and O.
+  var range: Range<Int>? { didSet { needsDisplay = true } }
+  private var rangeFrom: Int?
+  private var marquee: (from: CGPoint, to: CGPoint)?
+  private var scrubbing = false
+  /// A press on one of several selected clips. Without a drag it leaves only that one.
+  private var alone = false
+  func select(_ ids: Set<Int>, first: Int? = nil) {
+    let primary = first.flatMap { ids.contains($0) ? $0 : nil } ?? ids.min() ?? -1
+    selected = primary
+    also = ids.subtracting([primary])
+    picked(selected)
+  }
   var picked: (Int) -> Void = { _ in }
   var zoom: CGFloat = 1
   var left = 0
@@ -369,7 +396,7 @@ final class Timeline: Surface {
         let rect = NSRect(
           x: px(c.start), y: y + 1, width: max(1, px(c.end) - px(c.start) - 1), height: row - 4)
         box(rect, fill(lane.kind).withAlphaComponent(off || (dragging && c.id == held?.clip) ? 0.4 : 1), 4)
-        if c.id == selected {
+        if c.id == selected || also.contains(c.id) {
           selection.setStroke()
           let border = NSBezierPath(rect: rect.insetBy(dx: 1, dy: 1))
           border.lineWidth = 2
@@ -398,6 +425,22 @@ final class Timeline: Surface {
     for m in edit.markers ?? [] where px(m) >= inset {
       box(NSRect(x: px(m) - 4, y: ruler - 9, width: 9, height: 8), selection, 2)
     }
+    if let range {
+      let a = max(inset, px(range.lowerBound)), b = px(range.upperBound)
+      if b > a {
+        box(NSRect(x: a, y: ruler, width: b - a, height: bounds.height - ruler), selection.withAlphaComponent(0.18))
+        box(NSRect(x: a, y: ruler - 3, width: b - a, height: 3), selection)
+      }
+    }
+    if let m = marquee {
+      let r = NSRect(
+        x: min(m.from.x, m.to.x), y: min(m.from.y, m.to.y), width: abs(m.to.x - m.from.x),
+        height: abs(m.to.y - m.from.y))
+      box(r, NSColor.white.withAlphaComponent(0.12), 2)
+    }
+    if let g = ghost, let note = g.note {
+      label(note, min(max(inset, px(g.start)), bounds.width - 130), 6, 130, selection, 11)
+    }
     if let skim, px(skim) >= inset {
       box(NSRect(x: px(skim), y: 0, width: 1, height: bounds.height), tool == .blade ? selection : .white)
     }
@@ -421,13 +464,17 @@ final class Timeline: Surface {
   }
   func cancelDrag() {
     held = nil
+    rangeFrom = nil
+    marquee = nil
+    alone = false
+    scrubbing = false
     dragging = false
     ghost = nil
     needsDisplay = true
   }
   override func mouseMoved(with e: NSEvent) {
     let p = point(e)
-    if tool == .blade {
+    if tool == .blade || tool == .range {
       NSCursor.crosshair.set()
     } else if let (_, part) = grab(p), part != .middle {
       NSCursor.resizeLeftRight.set()
@@ -450,44 +497,107 @@ final class Timeline: Surface {
       if let (clip, _) = hit { blade(clip, cutAt(p.x)) } else { seek(frameAt(p.x)) }
       return
     }
-    selected = hit?.0 ?? -1
+    if tool == .range {
+      rangeFrom = cutAt(p.x)
+      // A click takes the whole clip under it, and a drag takes what it passes over.
+      range = hit.flatMap { h in lanes.flatMap(\.clips).first { $0.id == h.0 } }.map { $0.start..<$0.end }
+      seek(frameAt(p.x))
+      return
+    }
+    range = nil
+    // The ruler only scrubs, and leaves the selection as it is.
+    if p.y < ruler {
+      scrubbing = true
+      seek(frameAt(p.x))
+      return
+    }
+    guard let (clip, part) = hit else {
+      selected = -1
+      marquee = (p, p)
+      seek(frameAt(p.x))
+      return
+    }
+    if e.modifierFlags.contains(.command) {
+      let now = chosen.symmetricDifference([clip])
+      select(now, first: now.contains(clip) ? clip : nil)
+      return
+    }
+    if also.isEmpty || !chosen.contains(clip) {
+      selected = clip
+    } else {
+      alone = true
+    }
     needsDisplay = true
-    if e.clickCount == 2, let hit {
-      opened(hit.0)
+    if e.clickCount == 2 {
+      opened(clip)
       return
     }
     // Pressing a clip leaves the playhead where it is, so the clip can be dragged onto it.
-    if let (clip, part) = hit { held = (clip, part, p) } else { seek(frameAt(p.x)) }
+    held = (clip, part, p)
   }
   override func mouseDragged(with e: NSEvent) {
     let p = point(e)
     if tool == .blade { return }
+    if tool == .range {
+      if let from = rangeFrom {
+        let to = cutAt(min(max(p.x, inset), bounds.width))
+        if abs(p.x - px(from)) >= 4 && to != from { range = min(from, to)..<max(from, to) }
+      }
+      return
+    }
+    if let m = marquee {
+      if hypot(p.x - m.from.x, p.y - m.from.y) < 4 && m.from == m.to { return }
+      marquee = (m.from, p)
+      select(clips(from: m.from, to: p))
+      return
+    }
     guard let held else {
-      // A scrub that began on empty timeline. After Escape there is nothing selected to scrub from.
-      if selected < 0 { seek(frameAt(p.x)) }
+      // A scrub that began on the ruler.
+      if scrubbing { seek(frameAt(p.x)) }
       return
     }
     if !dragging && hypot(p.x - held.from.x, p.y - held.from.y) < 4 { return }
     dragging = true
     let per = CGFloat(visible) / (bounds.width - inset)
-    ghost = edit?.drag(
-      clip: held.clip, part: held.part, by: Int(((p.x - held.from.x) * per).rounded()), onto: lane(p)?.id,
-      pointer: frameAt(p.x), playhead: playhead, reach: snapping ? Int((7 * per).rounded()) : 0)
+    let by = Int(((p.x - held.from.x) * per).rounded())
+    ghost =
+      (tool == .trim ? edit?.retrim(clip: held.clip, part: held.part, by: by) : nil)
+      ?? edit?.drag(
+        clip: held.clip, part: held.part, by: by, onto: lane(p)?.id,
+        pointer: frameAt(p.x), playhead: playhead, reach: snapping ? Int((7 * per).rounded()) : 0)
     needsDisplay = true
+  }
+  /// Every clip a dragged box touches.
+  private func clips(from a: CGPoint, to b: CGPoint) -> Set<Int> {
+    let box = NSRect(x: min(a.x, b.x), y: min(a.y, b.y), width: max(1, abs(b.x - a.x)), height: max(1, abs(b.y - a.y)))
+    var found = Set<Int>()
+    for (i, lane) in lanes.enumerated() {
+      for c in lane.clips
+      where box.intersects(NSRect(x: px(c.start), y: top(i) + 1, width: max(1, px(c.end) - px(c.start)), height: row - 4))
+      {
+        found.insert(c.id)
+      }
+    }
+    return found
   }
   override func mouseUp(with e: NSEvent) {
     let p = point(e)
     if tool == .blade { return }
+    if tool == .range {
+      rangeFrom = nil
+      return
+    }
     if let held {
       if dragging {
         if let g = ghost { change(g.action, held.clip, g.problem) }
-      } else if p.x >= inset {
-        seek(frameAt(p.x))
+      } else {
+        if alone { selected = held.clip }
+        if p.x >= inset { seek(frameAt(p.x)) }
       }
-    } else if selected < 0 && p.x >= inset {
-      seek(frameAt(p.x))
     }
     cancelDrag()
+    // The inspector waits for the button to come up before it follows the selection.
+    picked(selected)
   }
   override func scrollWheel(with e: NSEvent) {
     let delta =

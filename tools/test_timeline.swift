@@ -568,6 +568,72 @@ import AppKit
     type("q")
     try settle("connect") { layered() == layers0 + 1 }
     precondition(main_() == mainBeforeConnect, "Connect changed Main")
+
+    // A range on the timeline is replaced with a gap, or removed and closed up.
+    type("r")
+    precondition(line.tool == .range)
+    line.mouseDown(with: mouse(.leftMouseDown, at(150, "Main")))
+    line.mouseDragged(with: mouse(.leftMouseDragged, at(180, "Main")))
+    line.mouseUp(with: mouse(.leftMouseUp, at(180, "Main")))
+    let marked = line.range!
+    precondition(marked.count > 20, "The range is \(marked)")
+    let total2 = saved_().length
+    type("\u{7f}", code: 51)
+    try settle("the range delete") { saved_().length == total2 - marked.count }
+    type("a")
+
+    // Command-click selects two clips, and they are deleted together.
+    func click(_ p: CGPoint, _ flags: NSEvent.ModifierFlags = []) {
+      for kind in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+        let event = NSEvent.mouseEvent(
+          with: kind, location: line.convert(p, to: nil), modifierFlags: flags, timestamp: 0,
+          windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+        if kind == .leftMouseDown { line.mouseDown(with: event) } else { line.mouseUp(with: event) }
+      }
+    }
+    func middle(_ c: Clip) -> Int { c.start + c.len / 2 }
+    let pair = Array(saved_().main!.clips.prefix(2))
+    click(at(middle(pair[0]), "Main"))
+    click(at(middle(pair[1]), "Main"), .command)
+    precondition(line.chosen == Set(pair.map(\.id)), "Chosen \(line.chosen)")
+    let had2 = saved_().main!.clips.count
+    type("\u{7f}", code: 51)
+    try settle("deleting both") { saved_().main!.clips.count == had2 - 2 }
+
+    // The Trim tool rolls an edit and slips a clip without changing the length of the video.
+    try Project.read(root2).change(root2, action: ["do": "put", "how": "append", "media": first0.media!, "at": 0, "from": 1, "to": 3])
+    try Project.read(root2).change(root2, action: ["do": "put", "how": "append", "media": first0.media!, "at": 0, "from": 1, "to": 3])
+    editor.open(root2)
+    editor.layoutSubtreeIfNeeded()
+    type("t")
+    let tail = Array(saved_().main!.clips.suffix(2))
+    let length3 = saved_().length
+    var seam = at(tail[1].start, "Main")
+    seam.x += 2
+    drag(seam, CGPoint(x: seam.x + line.px(10) - line.px(0), y: seam.y))
+    try settle("the roll") { saved_().main!.clips.last!.start > tail[1].start }
+    precondition(saved_().length == length3, "A roll changed the length")
+    let slipped = saved_().main!.clips.last!
+    drag(at(middle(slipped), "Main"), CGPoint(x: at(middle(slipped), "Main").x + line.px(6) - line.px(0), y: at(0, "Main").y))
+    try settle("the slip") { saved_().main!.clips.last!.src_in < slipped.src_in }
+    precondition(saved_().main!.clips.last!.start == slipped.start && saved_().length == length3, "A slip moved the clip")
+    type("a")
+
+    // The inspector sits beside the viewers and saves each change.
+    let shown = saved_().main!.clips[0]
+    line.selected = shown.id
+    type("4", .command)
+    precondition(editor.inspecting && editor.side?.clip.id == shown.id, "No inspector")
+    editor.side!.framing.selectItem(at: 1)
+    editor.side!.framing.sendAction(editor.side!.framing.action, to: editor.side!.framing.target)
+    try settle("the framing") { saved_().main!.clips[0].fit == "contain" }
+    editor.layoutSubtreeIfNeeded()
+    RunLoop.current.run(until: Date(timeIntervalSinceNow: 1))
+    let image = editor.bitmapImageRepForCachingDisplay(in: editor.bounds)!
+    editor.cacheDisplay(in: editor.bounds, to: image)
+    try image.representation(using: .png, properties: [:])!.write(
+      to: URL(fileURLWithPath: CommandLine.arguments[1].replacingOccurrences(of: ".png", with: "-inspector.png")))
+    type("4", .command)
     print("Final Cut keys passed")
 
     print("Timeline drag, trim and versions passed")
