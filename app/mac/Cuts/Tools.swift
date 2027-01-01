@@ -33,10 +33,10 @@ extension Editor {
   }
 
   /// Three seconds of words at the playhead, then the panel to type them.
-  func addText(_ look: String) {
+  func addText(_ look: String, at frame: Int? = nil) {
     guard let project else { return }
     let edit = project.edit
-    let at = program.cursorFrame
+    let at = frame ?? program.cursorFrame
     var actions = [Object]()
     // Any words track with room there. Captions keeps to itself.
     var track = edit.tracks.first { t in

@@ -102,6 +102,8 @@ Keys are not printed in the window. Point at a button to see its key, or open **
   | Turn a clip off or on, solo the selection | V, Option+S |
   | Position tool (move and leave a gap), trim to the range | P, Option+\ |
 
+  The **Graphics** tab holds titles, transitions and motion graphics: click one to add it at the playhead, or drag it onto the timeline.
+
   Right-click the timeline for the same edits as a menu.
   | Copy, cut, paste at the playhead | Cmd+C, Cmd+X, Cmd+V |
   | Select the clip here, add or remove a marker | C, M |
