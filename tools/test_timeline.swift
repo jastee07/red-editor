@@ -708,6 +708,30 @@ import AppKit
     let layersBefore = saved_().tracks.first { $0.name == "B-roll" }!.clips.count
     try settle("the duplicate") { saved_().tracks.first { $0.name == "B-roll" }!.clips.count == layersBefore + 1 }
     precondition(saved_().main!.clips.count == mainCount, "The original moved")
+
+    // Detach the sound, paste one clip's effects onto another, go to a mark and add a title.
+    editor.layoutSubtreeIfNeeded()
+    let voiced = saved_().main!.clips.last!
+    line.selected = voiced.id
+    func sounds() -> Int { saved_().tracks.filter { $0.kind == "audio" }.flatMap(\.clips).count }
+    let quiet = sounds()
+    type("s", [.control, .shift])
+    try settle("detaching the sound") { sounds() == quiet + 1 }
+    let model = saved_().main!.clips[0], other = saved_().main!.clips[1]
+    try Project.read(root2).change(root2, action: ["do": "set", "clip": model.id, "style": ["brightness": 130]])
+    editor.open(root2)
+    editor.layoutSubtreeIfNeeded()
+    line.selected = model.id
+    type("c", .command)
+    line.selected = other.id
+    type("v", [.command, .option])
+    try settle("pasting effects") { saved_().main!.clips[1].brightness == 130 }
+    line.range = 30..<60
+    type("i", .shift)
+    try wait("the marked start") { viewer.cursorFrame == 30 }
+    let texts = saved_().tracks.filter { $0.kind == "text" }.flatMap(\.clips).count
+    type("t", .control)
+    try settle("the title") { saved_().tracks.filter { $0.kind == "text" }.flatMap(\.clips).count == texts + 1 }
     print("Final Cut keys passed")
 
     print("Timeline drag, trim and versions passed")
