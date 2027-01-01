@@ -1,0 +1,101 @@
+/// Final Cut's compound clips. The clips stay on their own tracks, so they play and export as before,
+/// and carry a shared number that makes the editor treat them as one.
+namespace red
+
+/// Makes the clips one compound clip. A compound that any of them is already in joins it whole.
+pub fn Edit.compound(mut e: Edit, ids: Vec<u64>) fails { Refused } {
+    for id in ids {
+        if e.find_clip(id) is .None { fail Refused { why: "There is no clip ${id}." } }
+    }
+    let joined: Vec<u64> = []
+    for t in e.tracks { for c in t.clips { if c.group != 0 && ids.contains(c.id) { joined.push(c.group) } } }
+    let members: Vec<u64> = []
+    for t in e.tracks { for c in t.clips { if ids.contains(c.id) || joined.contains(c.group) { members.push(c.id) } } }
+    if members.len() < 2 { fail Refused { why: "Select two or more clips first." } }
+    if e.tracks.find_index({ t => t.kind == .Video }) is .Some(main) {
+        let (first, last, count) = (0, 0, 0)
+        for ci in 0..e.tracks[main].clips.len() {
+            if !members.contains(e.tracks[main].clips[ci].id) { continue }
+            if count == 0 { first = ci }
+            last = ci
+            count += 1
+        }
+        if count > 0 && last - first + 1 != count { fail Refused { why: "Choose clips that follow one another on the main track." } }
+    }
+    let group = e.new_id()
+    for ti in 0..e.tracks.len() {
+        for ci in 0..e.tracks[ti].clips.len() {
+            if members.contains(e.tracks[ti].clips[ci].id) { e.tracks[ti].clips[ci].group = group }
+        }
+    }
+}
+
+/// Takes apart every compound clip that one of these clips is in.
+pub fn Edit.break_apart(mut e: Edit, ids: Vec<u64>) fails { Refused } {
+    let groups: Vec<u64> = []
+    for t in e.tracks { for c in t.clips { if c.group != 0 && ids.contains(c.id) { groups.push(c.group) } } }
+    if groups.is_empty() { fail Refused { why: "Select a compound clip first." } }
+    for ti in 0..e.tracks.len() {
+        for ci in 0..e.tracks[ti].clips.len() {
+            if groups.contains(e.tracks[ti].clips[ci].group) { e.tracks[ti].clips[ci].group = 0 }
+        }
+    }
+}
+
+/// Moves the whole compound clip that `id` is in to start at `to`. On the main track the video closes
+/// up behind it and makes room where it lands, at the nearest edit.
+pub fn Edit.move_compound(mut e: Edit, id: u64, to: i64) fails { Refused } {
+    let .Some((ti, ci)) = e.find_clip(id) else { fail Refused { why: "There is no clip ${id}." } }
+    let group = e.tracks[ti].clips[ci].group
+    if group == 0 { fail Refused { why: "That clip is not a compound clip." } }
+    if to < 0 { fail Refused { why: "A clip cannot start before the video does." } }
+    let .Some(main) = e.tracks.find_index({ t => t.kind == .Video }) else { fail Refused { why: "This video has no track for footage." } }
+    let ids: Vec<u64> = []
+    for t in e.tracks { for c in t.clips { if c.group == group { ids.push(c.id) } } }
+    let (first, footage) = (to, 0i64)
+    let found = false
+    for t in e.tracks {
+        for c in t.clips {
+            if c.group != group { continue }
+            if !found || c.start < first { first = c.start }
+            found = true
+        }
+    }
+    for c in e.tracks[main].clips { if c.group == group { footage += c.len } }
+    let what = e.lift_copies(ids.clone())
+    let next = e.clone()
+    next.remove_all(ids)?
+    let at = to
+    if footage > 0 {
+        if to > first { at = std.num.max<i64>(first, to - footage) }
+        let near = 0i64
+        if next.tracks.find_index({ t => t.kind == .Video }) is .Some(home) {
+            for c in next.tracks[home].clips {
+                for edge in [c.start, c.end()] { if (edge - at).abs() < (near - at).abs() { near = edge } }
+            }
+        }
+        at = near
+    }
+    let _ = next.paste(what, at)?
+    e = move next
+}
+
+test "clips made one move together, and break apart again" {
+    let e = Edit.start(.Youtube)
+    e.media.push(Media { id: 10, name: "a", path: "footage/a.mp4", kind: .Video, frames: 900, w: 16, h: 9, sound: true })
+    e.next_id = 20
+    try {
+        for from in [0.0, 10.0, 20.0] { e.apply(.Place { media: 10, from: .Some(from), to: .Some(from + 1.0) })? }
+        let (a, b, c) = (e.tracks[0].clips[0].id, e.tracks[0].clips[1].id, e.tracks[0].clips[2].id)
+        assert (try e.apply(.Compound { clips: [a, c] })) is .Err(_)
+        assert (try e.apply(.Compound { clips: [a] })) is .Err(_)
+        e.apply(.Compound { clips: [a, b] })?
+        assert e.tracks[0].clips[0].group != 0 && e.tracks[0].clips[0].group == e.tracks[0].clips[1].group
+        e.apply(.MoveCompound { clip: a, start: 3.0 })?
+        assert [(x.start, x.src_in) for x in e.tracks[0].clips] == [(0i64, 600i64), (30, 0), (60, 300)]
+        let moved = e.tracks[0].clips[1].id
+        e.apply(.BreakApart { clips: [moved] })?
+        assert e.tracks[0].clips[1].group == 0 && e.tracks[0].clips[2].group == 0
+        assert (try e.apply(.BreakApart { clips: [c] })) is .Err(_)
+    } catch { Refused { why } => { assert why == "" } }
+}

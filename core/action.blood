@@ -70,6 +70,12 @@ pub enum Action {
     Position { clip: u64, start: f64 },
     /// Turns clips off, so they keep their place but are not seen or heard, or back on.
     Enable { clips: Vec<u64>, on: bool },
+    /// Makes clips one compound clip.
+    Compound { clips: Vec<u64> },
+    /// Takes the compound clips these are in apart again.
+    BreakApart { clips: Vec<u64> },
+    /// Moves a whole compound clip.
+    MoveCompound { clip: u64, start: f64 },
     /// Opens an empty space of `duration` at `at`, moving what follows later. Music stays put.
     Gap { at: f64, duration: f64 },
     /// Replaces a stretch of the main track with a gap.
@@ -242,6 +248,9 @@ priv fn step(mut e: Edit, a: Action) fails { Refused } {
         .Lift { from, to } => e.clear_main(frames(from), frames(to))?
         .Gap { at, duration } => e.open_gap(frames(at), frames(duration))?
         .Position { clip, start } => e.position(clip, frames(start))?
+        .Compound { clips } => e.compound(clips.clone())?
+        .BreakApart { clips } => e.break_apart(clips.clone())?
+        .MoveCompound { clip, start } => e.move_compound(clip, frames(start))?
         .Enable { clips, on } => {
             for id in clips {
                 let .Some((ti, ci)) = e.find_clip(id) else { fail Refused { why: "There is no clip ${id}." } }

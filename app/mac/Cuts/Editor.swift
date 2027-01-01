@@ -812,6 +812,15 @@ final class Editor: Surface {
     listMedia()
     say(words.isEmpty ? "Keywords removed" : "Keywords saved")
   }
+  /// Makes the selected clips one, or takes the selected compound clip apart.
+  func compound(_ together: Bool = true) {
+    let ids = timeline.chosen.sorted()
+    if ids.isEmpty || (together && ids.count < 2) {
+      report(problem(together ? "Select two or more clips first." : "Select a compound clip first."))
+      return
+    }
+    commit(["do": together ? "compound" : "break_apart", "clips": ids])
+  }
   /// Plays the selected clip, or the one under the playhead, at this percent of its speed.
   func retime(_ percent: Int) {
     let at = editFrame
@@ -1421,6 +1430,8 @@ final class Editor: Surface {
     case .CutsSolo: toggleSolo()
     case .CutsPosition: use(.position)
     case .CutsTrimSelection: trimToSelection()
+    case .CutsCompound: compound()
+    case .CutsBreakApart: compound(false)
     case .CutsNormalSpeed: retime(100)
     case .CutsFreeze: freezeFrame()
     case .CutsKeywords: askKeywords()
@@ -1715,6 +1726,8 @@ final class Editor: Surface {
         ("Enable or Disable", { [weak self] in self?.toggleEnabled() }),
         ("Solo", { [weak self] in self?.toggleSolo() }),
         ("Detach Audio", { [weak self] in self?.detachSound() }),
+        ("New Compound Clip", { [weak self] in self?.compound() }),
+        ("Break Apart Compound Clip", { [weak self] in self?.compound(false) }),
         ("Cross Dissolve", { [weak self] in self?.addDissolve() }),
         nil,
         ("Slow Motion (50%)", { [weak self] in self?.retime(50) }),

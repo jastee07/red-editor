@@ -91,6 +91,8 @@ struct Clip: Decodable {
     let dissolve: Int?
     /// Turned off: kept in place, not seen or heard.
     let off: Bool?
+    /// Above 0 for the clips of a compound clip.
+    let group: Int?
     let fit: String?, focus_x: Int?, focus_y: Int?
     let x: Int?, y: Int?
     let mask: Mask?

@@ -336,7 +336,20 @@ final class Timeline: Surface {
   }
   /// Clips selected along with `selected`.
   private(set) var also = Set<Int>() { didSet { needsDisplay = true } }
-  var chosen: Set<Int> { selected >= 0 ? also.union([selected]) : also }
+  var chosen: Set<Int> {
+    let base = selected >= 0 ? also.union([selected]) : also
+    let all = lanes.flatMap(\.clips)
+    let groups = Set(all.filter { base.contains($0.id) }.compactMap { closedGroup($0) })
+    if groups.isEmpty { return base }
+    return base.union(all.filter { closedGroup($0).map(groups.contains) ?? false }.map(\.id))
+  }
+  /// Compound clips opened by a double click, to work on what is inside.
+  private(set) var openGroups = Set<Int>()
+  /// The compound clip this one is hidden inside, if it is.
+  func closedGroup(_ c: Clip) -> Int? {
+    guard let group = c.group, group > 0, !openGroups.contains(group) else { return nil }
+    return group
+  }
   /// A stretch of the video marked with the Range tool, or I and O.
   var range: Range<Int>? { didSet { needsDisplay = true } }
   private var rangeFrom: Int?
@@ -426,7 +439,7 @@ final class Timeline: Surface {
         let rect = NSRect(
           x: px(c.start), y: y + 1, width: max(1, px(c.end) - px(c.start) - 1), height: row - 4)
         box(rect, fill(lane.kind).withAlphaComponent(off || c.off == true || (dragging && c.id == held?.clip) ? 0.4 : 1), 4)
-        if c.id == selected || also.contains(c.id) {
+        if chosen.contains(c.id) {
           selection.setStroke()
           let border = NSBezierPath(rect: rect.insetBy(dx: 1, dy: 1))
           border.lineWidth = 2
@@ -447,6 +460,23 @@ final class Timeline: Surface {
             label(edit.title(c), start, rect.minY + 1, width, .white, 11)
           }
         }
+      }
+      // A closed compound clip is one block over what is in it.
+      for group in Set(lane.clips.compactMap { closedGroup($0) }) {
+        let inside = lane.clips.filter { $0.group == group }
+        let from = inside.map(\.start).min() ?? 0, to = inside.map(\.end).max() ?? 0
+        let rect = NSRect(x: px(from), y: y + 1, width: max(1, px(to) - px(from) - 1), height: row - 4)
+        let dim = off || inside.allSatisfy { $0.off == true } || (dragging && inside.contains { $0.id == held?.clip })
+        box(rect, NSColor(red: 0.45, green: 0.3, blue: 0.65, alpha: dim ? 0.5 : 1), 4)
+        if inside.contains(where: { chosen.contains($0.id) }) {
+          selection.setStroke()
+          let border = NSBezierPath(rect: rect.insetBy(dx: 1, dy: 1))
+          border.lineWidth = 2
+          border.stroke()
+        }
+        let count = lanes.flatMap(\.clips).filter { $0.group == group }.count
+        let start = max(inset, rect.minX) + 7
+        label("◆ Compound · \(count) clips", start, text, rect.maxX - start - 3, .white, 11)
       }
       if let (track, f) = hint, lane.id == track {
         box(
@@ -703,7 +733,7 @@ final class Timeline: Surface {
       return
     }
     range = nil
-    if !e.modifierFlags.contains(.command), let (c, what) = control(p) {
+    if !e.modifierFlags.contains(.command), let (c, what) = control(p), closedGroup(c) == nil {
       selected = c.id
       let was = what == .volume ? c.volume : what == .fadeIn ? c.fade_in : c.fade_out
       level = (c.id, what, p, was, was)
@@ -732,6 +762,12 @@ final class Timeline: Surface {
       alone = true
     }
     needsDisplay = true
+    if e.clickCount == 2, let group = self.clip(clip)?.group, group > 0 {
+      openGroups.formSymmetricDifference([group])
+      selected = clip
+      needsDisplay = true
+      return
+    }
     if e.clickCount == 2 {
       opened(clip)
       return
@@ -792,6 +828,21 @@ final class Timeline: Surface {
       self.held = (held.clip, held.part, CGPoint(x: held.from.x - CGFloat(scrolled) / per, y: held.from.y))
     }
     let by = Int(((p.x - (self.held?.from.x ?? held.from.x)) * per).rounded())
+    // A compound clip moves as one. Only its outer edges trim.
+    if let c = clip(held.clip), let group = closedGroup(c), let home = edit?.track(of: c.id) {
+      let row = home.clips.filter { $0.group == group }
+      let from = row.map(\.start).min() ?? c.start, to = row.map(\.end).max() ?? c.end
+      let edge = (held.part == .start && c.start == from) || (held.part == .end && c.end == to)
+      if !edge {
+        copying = false
+        let start = max(0, from + by)
+        ghost = start == from ? nil : Change(
+          action: ["do": "move_compound", "clip": c.id, "start": Double(start) / 30], track: home.id, start: start,
+          len: to - from, note: "Move")
+        needsDisplay = true
+        return
+      }
+    }
     copying = held.part == .middle && e.modifierFlags.contains(.option)
     if copying, let c = clip(held.clip), let home = edit?.track(of: held.clip) {
       let target = lane(p) ?? home
