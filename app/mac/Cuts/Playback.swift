@@ -6,6 +6,8 @@ import AppKit
 final class Library {
     let root: URL
     var proxies = [Int: URL]()
+    /// When any are set, only these clips are heard in the viewer.
+    var solo = Set<Int>()
     private var assets = [URL: AVURLAsset]()
     init(_ root: URL) { self.root = root }
     func asset(_ m: Media, video: Bool) -> AVURLAsset {
@@ -68,7 +70,7 @@ final class Library {
             var parts = [(Clip, AVAssetTrack)]()
             var volume: AVMutableAudioMixInputParameters?
             for c in lane.clips.sorted(by: { $0.start < $1.start }) {
-                if c.start >= length { continue }
+                if c.start >= length || c.off == true { continue }
                 // Words are drawn over the viewer by TitleLayer.
                 if lane.kind == "text" && c.graphic == nil { continue }
                 guard let m = edit.media(c.media), m.kind != "image" || proxies[m.id] != nil,
@@ -85,7 +87,7 @@ final class Library {
                 }
                 for type in [AVMediaType.video, .audio] {
                     let video = type == .video
-                    if video ? (m.kind == "audio" || lane.hidden) : (!m.sound || lane.muted || c.volume == 0)
+                    if video ? (m.kind == "audio" || lane.hidden) : (!m.sound || lane.muted || c.volume == 0 || (!solo.isEmpty && !solo.contains(c.id)))
                     {
                         continue
                     }

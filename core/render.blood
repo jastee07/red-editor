@@ -82,7 +82,7 @@ priv fn draw_layers(chip: bool, e: Edit, root: str, from: i64, to: i64, w: i64, 
             c.fade_in = std.num.max<i64>(c.fade_in, appears(t, ci))
             // Fading out as well as blending would show what is under both.
             if tail > 0 { c.fade_out = 0 }
-            if c.end() <= from || c.start >= to { continue }
+            if c.off || c.end() <= from || c.start >= to { continue }
             if !captions && t.kind == .Text && c.look == .Caption && c.graphic is .None { continue }
             let under = "[b${n}]"
             let over = "[b${n + 1}]"
@@ -489,6 +489,7 @@ pub fn sound(e: Edit, root: str, from: i64, to: i64) -> Job {
         for ci in begin..t.clips.len() {
             let c = t.clips[ci]
             if ci > first && t.clips[ci - 1].start >= to { break }
+            if c.off { continue }
             // Music ends with the video, fading out instead of stopping dead.
             let end = std.num.min<i64>(c.end(), total)
             let (pre, post, in_len, out_len) = clip_crossfade(e, t, ci)

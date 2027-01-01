@@ -1228,6 +1228,8 @@ final class Editor: Surface {
     case .CutsGoTo: askTime()
     case .CutsDuration: askDuration()
     case .CutsIndex: showIndex()
+    case .CutsEnable: toggleEnabled()
+    case .CutsSolo: toggleSolo()
     case .AppendClip: placeRange(insert: false)
     case .InsertClip: placeRange(insert: true)
     case .Split: split()
@@ -1430,6 +1432,27 @@ final class Editor: Surface {
     if menu.items.isEmpty { return }
     menu.popUp(positioning: nil, at: NSPoint(x: 12, y: 0), in: timeline)
   }
+  /// Final Cut's V: off if any of the selection is on, else on again.
+  func toggleEnabled() {
+    let ids = timeline.chosen
+    let clips = (project?.edit.tracks.flatMap(\.clips) ?? []).filter { ids.contains($0.id) }
+    guard !clips.isEmpty else {
+      report(problem("Select a timeline clip first."))
+      return
+    }
+    commit(["do": "enable", "clips": clips.map(\.id), "on": clips.allSatisfy { $0.off == true }])
+  }
+  /// Final Cut's Option+S: hear only the selected clips. The export is not changed.
+  func toggleSolo() {
+    guard let library else { return }
+    if library.solo.isEmpty && timeline.chosen.isEmpty {
+      report(problem("Select the clips to hear on their own."))
+      return
+    }
+    library.solo = library.solo.isEmpty ? timeline.chosen : []
+    rebuild()
+    say(library.solo.isEmpty ? "Solo off" : "Solo on")
+  }
   var looping: Bool { program.looping }
   func toggleLoop() {
     program.looping.toggle()
@@ -1464,6 +1487,8 @@ final class Editor: Surface {
         ("Replace with Gap", { [weak self] in self?.removeClip(ripple: false) }),
         ("Blade at Playhead", { [weak self] in self?.split() }),
         nil,
+        ("Enable or Disable", { [weak self] in self?.toggleEnabled() }),
+        ("Solo", { [weak self] in self?.toggleSolo() }),
         ("Detach Audio", { [weak self] in self?.detachSound() }),
         ("Cross Dissolve", { [weak self] in self?.addDissolve() }),
         ("Show Inspector", { [weak self] in if self?.inspecting == false { self?.toggleInspector() } }),
