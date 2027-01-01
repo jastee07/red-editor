@@ -179,6 +179,9 @@ Click the timeline or preview to focus the editor. While typing, spaces and lett
 | Stop | K |
 | Play, then speed up the preview without changing the export | L for 1×, 2×, 4×, then 8× |
 | Jump back a second | J |
+| Select the clip at the playhead, preferring Main | C |
+| Select all timeline clips or clear the selection | Cmd+A or Cmd+Shift+A (Ctrl on Linux) |
+| Cut selected clips to paste elsewhere | Cmd+X (Ctrl+X on Linux) |
 | Split the selected clip or main video at the playhead | Cmd+B (Ctrl+B on Linux) or S |
 | Blade all tracks at the playhead in one undo step | Cmd+Shift+B (Ctrl+Shift+B on Linux) |
 | Disable or enable selected clips in place | V |
@@ -207,7 +210,7 @@ Click the timeline or preview to focus the editor. While typing, spaces and lett
 
 These follow Final Cut Pro. To change them, press **Shortcuts** above the picture, click a key and press the new one. A key already in use moves to the new command, and Red says which one lost it. **Reset to default** puts every shortcut back. J jumps back; it does not play in reverse.
 
-Cmd-click (Ctrl-click on Linux) picks more than one clip. Delete, Copy and Duplicate then work on all of them. The same actions are buttons above the timeline.
+Cmd-click (Ctrl-click on Linux) picks more than one clip. **Cut** removes the selection in one undo step and closes gaps on Main. Move the playhead and press **Paste** to place the clips together with their relative timing intact. Both buttons appear above the timeline when available.
 
 **Add title** is beside them, with the rest under **More tools**. A selected clip's panel has fades, speed and **Separate the sound**. A speed change on the main track keeps the later clips joined.
 

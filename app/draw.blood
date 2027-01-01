@@ -780,9 +780,11 @@ priv fn edit_bar(s: Model, mut v: ui.View<Msg>) {
         if s.shown.length() > 0 { press(mut v, "blade-all", "Blade all", .Plain, .BladeAll) }
         if picked {
             press(mut v, "remove", if s.also.is_empty() { "Delete" } else { "Delete ${s.also.len() + 1}" }, .Plain, .Remove)
+            press(mut v, "cut-clips", "Cut", .Plain, .CutClips)
             press(mut v, "duplicate", "Duplicate", .Plain, .Duplicate)
             press(mut v, "enabled", if s.selection_off() { "Enable" } else { "Disable" }, .Plain, .ToggleClips)
         } else { faded(mut v, "remove-off", "Delete") }
+        if !s.clipboard.is_empty() { press(mut v, "paste-clips", "Paste", .Plain, .Paste) }
         v.spacer("gap", .Fixed(12.0), .Fill)
         press(mut v, "title", "Add title", .Plain, .AddTitle)
         v.space()

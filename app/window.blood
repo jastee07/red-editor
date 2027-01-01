@@ -44,6 +44,10 @@ pub enum Msg {
     Press { x: f64, y: f64, width: f64 }
     Drag { x: f64 }
     Release
+    SelectHere
+    SelectAllClips
+    DeselectClips
+    CutClips
     Split
     BladeAll
     ToggleClips
@@ -663,7 +667,7 @@ pub fn update(mut s: Model, move m: Msg, mut c: ui.Cmds<Msg>) needs { std.sys.Fs
     // letters still belong to a focused text field while typing.
     // Playing or moving in the video gives the keys back to it.
     match m {
-        .Play | .Faster | .Press { .. } | .Seek { .. } | .Voice { .. } | .Audition { .. } | .PlayReview { .. } | .PreviewWords => s.leave_source()
+        .Play | .Faster | .Press { .. } | .SelectHere | .SelectAllClips | .Seek { .. } | .Voice { .. } | .Audition { .. } | .PlayReview { .. } | .PreviewWords => s.leave_source()
         _ => ()
     }
     match m {
@@ -671,7 +675,7 @@ pub fn update(mut s: Model, move m: Msg, mut c: ui.Cmds<Msg>) needs { std.sys.Fs
         _ => ()
     }
     match m {
-        .Play | .Faster | .Use { .. } | .Split | .BladeAll | .ToggleClips | .InsertGap | .LiftSelection | .Trim { .. } | .Copy | .Paste | .Duplicate | .Fade { .. } | .Blend | .Speed { .. } | .Separate | .AddTitle | .NewTrack { .. } | .Mark | .Effect { .. } | .Kit { .. } | .Remove | .Undo | .Redo | .Seek { .. } | .FitZoom =>
+        .Play | .Faster | .Use { .. } | .SelectHere | .SelectAllClips | .DeselectClips | .CutClips | .Split | .BladeAll | .ToggleClips | .InsertGap | .LiftSelection | .Trim { .. } | .Copy | .Paste | .Duplicate | .Fade { .. } | .Blend | .Speed { .. } | .Separate | .AddTitle | .NewTrack { .. } | .Mark | .Effect { .. } | .Kit { .. } | .Remove | .Undo | .Redo | .Seek { .. } | .FitZoom =>
             c.focus(ui.key("root").child("work").child("bench").child("field"))
         _ => ()
     }
@@ -936,13 +940,26 @@ pub fn update(mut s: Model, move m: Msg, mut c: ui.Cmds<Msg>) needs { std.sys.Fs
             s.act(if enable { "Enabled clips" } else { "Disabled clips" }, [.Enable { clips: move ids, on: enable }])
         }
         .BladeAll => s.act("Blade every track", [.BladeAll { at: seconds(s.at) }])
+        .SelectHere => {
+            let id = s.clip_here()
+            s.choose(id)
+            s.notice = if id == 0 { "No clip at the playhead." } else { "" }
+        }
+        .SelectAllClips => {
+            let ids: Vec<u64> = []
+            for t in s.shown.tracks { for clip in t.clips { ids.push(clip.id) } }
+            s.choose(ids.try_remove(0) ?? 0)
+            s.also = move ids
+        }
+        .DeselectClips => s.choose(0)
+        .CutClips => s.remove_chosen(true)
         .Split => {
             let id = s.under()
             if id == 0 { s.notice = "Put the playhead on a clip first."; return }
             s.act("Split a clip", [.Split { clip: id, at: seconds(s.at) }])
         }
         .Remove => {
-            if !s.also.is_empty() { s.remove_chosen(); return }
+            if !s.also.is_empty() { s.remove_chosen(false); return }
             let .Some((ti, _)) = s.shown.find_clip(s.selected) else { s.notice = "Click a clip first."; return }
             s.act("Removed a clip", [.Remove { clip: s.selected, ripple: is_main(s.shown, ti) }])
         }
@@ -1242,6 +1259,18 @@ priv fn Model.held(s: Model, scale: Scale, h: Hold, x: f64) -> Option<Action> {
     drag(s.project.edit, id, part, by, s.at, reach)
 }
 
+/// Prefer Main at a join, then use the topmost occupied lane in a gap.
+priv fn Model.clip_here(s: Model) -> u64 {
+    let fallback: u64 = 0
+    for lane in lanes(s.shown, LANES) {
+        let t = s.shown.tracks[lane.track]
+        let .Some(ci) = t.clip_at(s.at) else { continue }
+        if is_main(s.shown, lane.track) { return t.clips[ci].id }
+        if fallback == 0 { fallback = t.clips[ci].id }
+    }
+    fallback
+}
+
 /// The clip a split should cut: the selected one if the playhead is on it, else the main one there.
 priv fn Model.under(s: Model) -> u64 {
     if s.shown.find_clip(s.selected) is .Some((ti, ci)) {
@@ -1284,12 +1313,16 @@ priv fn Model.pick(mut s: Model, id: u64) {
     if s.selected == 0 { s.choose(id) } else { s.also.push(id) }
 }
 
-priv fn Model.remove_chosen(mut s: Model) needs { std.sys.Fs } {
+priv fn Model.remove_chosen(mut s: Model, cut: bool) needs { std.sys.Fs } {
     let ids = s.chosen()
+    if ids.is_empty() { s.notice = "Select a timeline clip first."; return }
+    let copies: Vec<Copied> = if cut { s.shown.lift_copies(ids) } else { [] }
     s.playing = false
     s.starting = false
     try {
-        let p = change(s.root, .You, "Removed ${ids.len()} clips", { mut e => try { e.remove_all(ids)? } })?
+        let what = if cut { "Cut selected clips" } else { "Removed ${ids.len()} clips" }
+        let p = change_at(s.root, .Some(s.project.revision), .You, what, { mut e => try e.remove_all(ids) })?
+        if cut { s.clipboard = move copies }
         s.notice = ""
         s.take(move p)
     } catch { Refused { why } => s.notice = why.clone() }
@@ -1494,6 +1527,46 @@ test "play cancels a pending fast start and recording locks the edit" {
         assert s.booth.live() && s.wants.is_empty() && s.at == 25
         update(mut s, .Play, mut cmds)
         assert s.booth.halt && !s.starting
+    }
+}
+
+test "timeline selection, cut and paste respect joins, layer timing and external edits" {
+    provide { std.sys.MemFs } {
+        try {
+            open_project("/v", .Youtube)?
+            let p = change("/v", .You, "Set up", { mut e =>
+                e.media.push(Media { id: 50, name: "a.mp4", path: "footage/a.mp4", kind: .Video, frames: 900, w: 16, h: 9 })
+                e.next_id = 51
+                try e.apply_all([
+                    .Place { media: 50, to: .Some(1.0) },
+                    .Place { media: 50, to: .Some(1.0) },
+                    .Text { text: "Title", start: 0.5, duration: 2.0 }
+                ])
+            })?
+            let s = Model.open("/v", p, Talk {}, "")
+            let cmds = ui.Cmds.new<Msg>()
+            s.at = 30
+            update(mut s, .Run { command: .CutsSelectClip }, mut cmds)
+            assert s.selected == s.shown.tracks[0].clips[1].id
+            s.at = 60
+            update(mut s, .Run { command: .CutsSelectClip }, mut cmds)
+            assert s.selected == s.shown.tracks[2].clips[0].id
+            update(mut s, .Run { command: .CutsDeselect }, mut cmds)
+            assert s.chosen().is_empty()
+            update(mut s, .Run { command: .CutsSelectAll }, mut cmds)
+            assert s.chosen().len() == 3
+            update(mut s, .Run { command: .CutsCut }, mut cmds)
+            assert s.shown.length() == 0 && s.clipboard.len() == 3
+            update(mut s, .Undo, mut cmds)
+            assert s.shown.length() == 75
+            update(mut s, .Redo, mut cmds)
+            update(mut s, .Paste, mut cmds)
+            assert s.shown.tracks[0].clips.len() == 2 && s.shown.tracks[2].clips[0].start == 15
+            update(mut s, .Run { command: .CutsSelectClip }, mut cmds)
+            let fresh = change("/v", .Editor, "Marker", { mut e => try e.apply(.Marker { at: 1.0 }) })?
+            update(mut s, .Run { command: .CutsCut }, mut cmds)
+            assert !s.notice.is_empty() && s.clipboard.len() == 3 && load("/v")?.edit == fresh.edit
+        } catch { Refused { why } => { assert why == "" } }
     }
 }
 

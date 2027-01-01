@@ -6,6 +6,7 @@ namespace red
 @derive(Copy, Eq, Show)
 pub enum Command {
     Play, Back, Stop, Forward, FrameBack, FrameForward, SecondBack, SecondForward, PreviousCut, NextCut, GoStart, GoEnd
+    CutsSelectClip, CutsSelectAll, CutsDeselect, CutsCut
     Split, CutsBladeAll, CutsEnable, CutsGap, CutsLift, TrimStart, TrimEnd, Delete, Copy, Paste, Duplicate, Undo, Redo
     AddTitle, Transition, SeparateSound, Marker, Snapping
     MarkIn, MarkOut, ClearMarks, AppendClip, InsertClip, LayerClip, OverwriteClip
@@ -17,6 +18,7 @@ pub enum Command {
 pub fn commands() -> Vec<Command> {
     [
         .Play, .Back, .Stop, .Forward, .FrameBack, .FrameForward, .SecondBack, .SecondForward, .PreviousCut, .NextCut, .GoStart, .GoEnd
+        .CutsSelectClip, .CutsSelectAll, .CutsDeselect, .CutsCut
         .Split, .CutsBladeAll, .CutsEnable, .CutsGap, .CutsLift, .TrimStart, .TrimEnd, .Delete, .Copy, .Paste, .Duplicate, .Undo, .Redo
         .AddTitle, .Transition, .SeparateSound, .Marker, .Snapping
         .MarkIn, .MarkOut, .ClearMarks, .AppendClip, .InsertClip, .LayerClip, .OverwriteClip
@@ -29,6 +31,7 @@ pub fn commands() -> Vec<Command> {
 pub fn Command.group(c: Command) -> str {
     match c {
         .Play | .Back | .Stop | .Forward | .FrameBack | .FrameForward | .SecondBack | .SecondForward | .PreviousCut | .NextCut | .GoStart | .GoEnd => "Watch and move"
+        .CutsSelectClip | .CutsSelectAll | .CutsDeselect | .CutsCut => "Edit"
         .Split | .CutsBladeAll | .CutsEnable | .CutsGap | .CutsLift | .TrimStart | .TrimEnd | .Delete | .Copy | .Paste | .Duplicate | .Undo | .Redo | .AddTitle | .Transition | .SeparateSound | .Marker | .Snapping => "Edit"
         .MarkIn | .MarkOut | .ClearMarks | .AppendClip | .InsertClip | .LayerClip | .OverwriteClip => "From the source viewer"
         .Draw | .Highlight => "Notes for your editor"
@@ -50,6 +53,10 @@ pub fn Command.label(c: Command) -> str {
         .NextCut => "Next cut"
         .GoStart => "Go to the start"
         .GoEnd => "Go to the end"
+        .CutsSelectClip => "Select the clip at the playhead"
+        .CutsSelectAll => "Select every timeline clip"
+        .CutsDeselect => "Deselect all clips"
+        .CutsCut => "Cut selected clips"
         .Split => "Split the clip"
         .CutsBladeAll => "Blade every track"
         .CutsEnable => "Turn selected clips off or on"
@@ -100,6 +107,10 @@ pub fn Command.defaults(c: Command) -> Vec<str> {
         .NextCut => ["down"]
         .GoStart => ["home"]
         .GoEnd => ["end"]
+        .CutsSelectClip => ["c"]
+        .CutsSelectAll => ["cmd+a"]
+        .CutsDeselect => ["cmd+shift+a"]
+        .CutsCut => ["cmd+x"]
         .Split => ["cmd+b", "s"]
         .CutsBladeAll => ["cmd+shift+b"]
         .CutsEnable => ["v"]

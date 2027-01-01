@@ -127,6 +127,10 @@ pub fn Model.message_for(s: Model, command: Command) -> Option<Msg> {
         .NextCut => .Seek { at: video_cut(s.shown, s.at, false) }
         .GoStart => .Seek { at: 0 }
         .GoEnd => .Seek { at: s.shown.length() }
+        .CutsSelectClip => .SelectHere
+        .CutsSelectAll => .SelectAllClips
+        .CutsDeselect => .DeselectClips
+        .CutsCut => .CutClips
         .Split => .Split
         .CutsBladeAll => .BladeAll
         .CutsEnable => .ToggleClips
