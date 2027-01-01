@@ -130,6 +130,8 @@ pub fn Model.message_for(s: Model, command: Command) -> Option<Msg> {
         .Split => .Split
         .CutsBladeAll => .BladeAll
         .CutsEnable => .ToggleClips
+        .CutsGap => .InsertGap
+        .CutsLift => .LiftSelection
         .TrimStart => .Trim { start: true }
         .TrimEnd => .Trim { start: false }
         .Delete => .Remove

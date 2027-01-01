@@ -47,6 +47,8 @@ pub enum Msg {
     Split
     BladeAll
     ToggleClips
+    InsertGap
+    LiftSelection
     Remove
     Undo
     Redo
@@ -669,7 +671,7 @@ pub fn update(mut s: Model, move m: Msg, mut c: ui.Cmds<Msg>) needs { std.sys.Fs
         _ => ()
     }
     match m {
-        .Play | .Faster | .Use { .. } | .Split | .BladeAll | .ToggleClips | .Trim { .. } | .Copy | .Paste | .Duplicate | .Fade { .. } | .Blend | .Speed { .. } | .Separate | .AddTitle | .NewTrack { .. } | .Mark | .Effect { .. } | .Kit { .. } | .Remove | .Undo | .Redo | .Seek { .. } | .FitZoom =>
+        .Play | .Faster | .Use { .. } | .Split | .BladeAll | .ToggleClips | .InsertGap | .LiftSelection | .Trim { .. } | .Copy | .Paste | .Duplicate | .Fade { .. } | .Blend | .Speed { .. } | .Separate | .AddTitle | .NewTrack { .. } | .Mark | .Effect { .. } | .Kit { .. } | .Remove | .Undo | .Redo | .Seek { .. } | .FitZoom =>
             c.focus(ui.key("root").child("work").child("bench").child("field"))
         _ => ()
     }
@@ -919,6 +921,13 @@ pub fn update(mut s: Model, move m: Msg, mut c: ui.Cmds<Msg>) needs { std.sys.Fs
                 s.version += 1
                 s.take(move p)
             } catch { Refused { why } => { s.notice = why.clone(); s.shown = s.project.edit.clone() } }
+        }
+        .InsertGap => s.act("Inserted a gap", [.Gap { at: seconds(s.at), duration: 3.0 }])
+        .LiftSelection => {
+            let ids = s.chosen()
+            if ids.is_empty() { s.notice = "Select a timeline clip first."; return }
+            let actions: Vec<Action> = [.Remove { clip: id, ripple: false } for id in ids]
+            s.act("Deleted without closing gaps", actions)
         }
         .ToggleClips => {
             let ids = s.chosen()
@@ -1530,6 +1539,17 @@ test "trim to the playhead, pick two, copy and paste, and delete them together" 
             })?
             let s = Model.open("/v", p, Talk {}, "")
             let cmds = ui.Cmds.new<Msg>()
+            s.at = 30
+            update(mut s, .Run { command: .CutsGap }, mut cmds)
+            assert s.shown.tracks[0].clips[1].start == 120 && s.shown.length() == 240
+            s.choose(s.shown.tracks[0].clips[0].id)
+            s.pick(s.shown.tracks[0].clips[1].id)
+            update(mut s, .Run { command: .CutsLift }, mut cmds)
+            assert s.shown.tracks[0].clips.len() == 1 && s.shown.tracks[0].clips[0].start == 180
+            update(mut s, .Undo, mut cmds)
+            assert s.shown.tracks[0].clips.len() == 3
+            update(mut s, .Undo, mut cmds)
+            assert s.shown.length() == 150
             s.at = 30
             update(mut s, .Trim { start: true }, mut cmds)
             assert s.notice == "" && s.shown.length() == 120 && s.at == 0 && s.shown.tracks[0].clips[0].src_in == 30
