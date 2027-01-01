@@ -109,6 +109,8 @@ Keys are not printed in the window. Point at a button to see its key, or open **
 
   The **Graphics** tab holds titles, transitions and motion graphics: click one to add it at the playhead, or drag it onto the timeline.
 
+  Open **Index** or choose **View ▸ Timeline Index** to browse the current edit beside the timeline. Filter to **Clips** or **Markers**, and search by clip name, track, or timecode. Click a result to jump there and select its clip. The list also updates when an MCP edit reaches the timeline.
+
   Right-click the timeline for the same edits as a menu.
   | Copy, cut, paste at the playhead | Cmd+C, Cmd+X, Cmd+V |
   | Select the clip here, add or remove a marker | C, M |

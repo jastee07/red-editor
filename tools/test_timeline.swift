@@ -783,7 +783,39 @@ import AppKit
     precondition(editor.fullScreen != nil, "No full screen")
     type("f", [.command, .shift])
     precondition(editor.fullScreen == nil, "Full screen stayed")
-    precondition(editor.indexMenu().items.count == saved_().index.count, "The index misses lines")
+    let index = editor.timelineIndex
+    let closedWidth = line.frame.width
+    type("2", [.command, .shift])
+    precondition(!index.isHidden && line.frame.width < closedWidth, "The index did not open beside the timeline")
+    precondition(index.rows.count == saved_().index.count, "The index misses lines")
+    let secondClip = saved_().main!.clips.last!
+    index.filter.selectedSegment = IndexFilter.clips.rawValue
+    index.search.stringValue = "main \(stamp(secondClip.start))"
+    index.filtered()
+    precondition(index.rows.map(\.clip) == [Optional(secondClip.id)], "Track and timecode did not narrow the index")
+    index.table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+    index.picked()
+    try wait("the index clip") { viewer.cursorFrame == secondClip.start && line.selected == secondClip.id }
+    index.search.stringValue = "no such clip"
+    index.filtered()
+    precondition(index.rows.isEmpty && index.table.selectedRow == -1, "An empty search kept a result selected")
+    index.search.stringValue = ""
+    index.filter.selectedSegment = IndexFilter.markers.rawValue
+    index.filtered()
+    // An edit from outside the window uses the same MCP server as an agent.
+    let existingMarkers = Set(saved_().markers ?? [])
+    let newMarker = (1..<saved_().length).first { !existingMarkers.contains($0) }!
+    try Project.read(root2).change(root2, action: ["do": "marker", "at": Double(newMarker) / 30])
+    try wait("an MCP marker in the index") { index.rows.contains { $0.frame == newMarker } }
+    precondition(index.rows.allSatisfy { $0.clip == nil }, "The marker filter showed clips")
+    let markerRow = index.rows.firstIndex { $0.frame == newMarker }!
+    index.table.selectRowIndexes(IndexSet(integer: markerRow), byExtendingSelection: false)
+    index.picked()
+    try wait("the index marker") { viewer.cursorFrame == newMarker && line.selected == -1 }
+    try picture(editor, "index")
+    type("2", [.command, .shift])
+    editor.layoutSubtreeIfNeeded()
+    precondition(index.isHidden && line.frame.width == closedWidth, "The index did not give the timeline back its width")
     // V turns a clip off and on.
     let switched = saved_().main!.clips[0].id
     line.selected = switched

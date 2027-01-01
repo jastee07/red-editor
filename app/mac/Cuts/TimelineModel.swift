@@ -51,16 +51,32 @@ func timecode(_ text: String) -> (sign: Int, frames: Int)? {
 struct Entry {
   let frame: Int
   let title: String
+  let track: String?
   let clip: Int?
+}
+
+enum IndexFilter: Int {
+  case all, clips, markers
+
+  func results(in entries: [Entry], matching query: String) -> [Entry] {
+    let terms = query.split(whereSeparator: \.isWhitespace).map(String.init)
+    return entries.filter { entry in
+      if self == .clips && entry.clip == nil { return false }
+      if self == .markers && entry.clip != nil { return false }
+      if terms.isEmpty { return true }
+      let fields = [entry.title, entry.track ?? "", stamp(entry.frame)]
+      return terms.allSatisfy { term in fields.contains { $0.localizedStandardContains(term) } }
+    }
+  }
 }
 
 extension Edit {
   /// Every clip and marker in the order they come.
   var index: [Entry] {
     var all = tracks.flatMap { track in
-      track.clips.map { Entry(frame: $0.start, title: "\(title($0))   (\(track.name))", clip: $0.id) }
+      track.clips.map { Entry(frame: $0.start, title: title($0), track: track.name, clip: $0.id) }
     }
-    all += (markers ?? []).map { Entry(frame: $0, title: "Marker", clip: nil) }
+    all += (markers ?? []).map { Entry(frame: $0, title: "Marker", track: nil, clip: nil) }
     return all.sorted { $0.frame < $1.frame }
   }
 }

@@ -50,6 +50,7 @@ final class Editor: Surface {
   let graphics = GraphicsList()
   private var templates = [(name: String, about: String)]()
   let source = Monitor(), program = Monitor(), browser = Browser(), timeline = Timeline()
+  let timelineIndex = TimelineIndex()
   let handles = Handles()
   let titles = TitleLayer()
   let phrases = PhraseList()
@@ -79,6 +80,7 @@ final class Editor: Surface {
   let versionMenu = NSPopUpButton(frame: .zero, pullsDown: true)
   private var top = [Button](), a = [Button](), b = [Button](), tools = [Button]()
   private lazy var addButton = Button("+  Add footage") { [weak self] in self?.importMedia() }
+  private lazy var indexButton = Button("Index") { [weak self] in self?.toggleIndex() }
   private lazy var reveal = Button("Show in Finder") { [weak self] in self?.showExport() }
   private lazy var deleteTool = Button("Delete") { [weak self] in self?.removeClip() }
   lazy var adjustTool = Button("Adjust") { [weak self] in self?.adjust() }
@@ -172,7 +174,7 @@ final class Editor: Surface {
     ]
     let views: [NSView] = [
       title, tabs, leftTitle, rightTitle, leftTime, rightTime, source, program, titles, handles,
-      sourceBar, programBar, scroll, timeline, range, note, progress, warning,
+      sourceBar, programBar, scroll, timeline, timelineIndex, range, note, progress, warning,
     ]
     for view in views { addSubview(view) }
     versionMenu.font = .systemFont(ofSize: 12, weight: .medium)
@@ -180,7 +182,16 @@ final class Editor: Surface {
     (versionMenu.cell as? NSPopUpButtonCell)?.lineBreakMode = .byTruncatingTail
     addSubview(versionMenu)
     listVersions()
-    for button in top + a + b + tools + [chatButton, addButton, reveal] { addSubview(button) }
+    for button in top + a + b + tools + [chatButton, indexButton, addButton, reveal] { addSubview(button) }
+    indexButton.setButtonType(.pushOnPushOff)
+    timelineIndex.isHidden = true
+    timelineIndex.choose = { [weak self] entry in
+      guard let self else { return }
+      self.jump(false, entry.frame)
+      self.timeline.range = nil
+      self.timeline.selected = entry.clip ?? -1
+      self.timeline.follow()
+    }
     reveal.isHidden = true
     reveal.controlSize = .small
     note.alignment = .right
@@ -192,12 +203,13 @@ final class Editor: Surface {
     chat.failed = { [weak self] error in self?.report(error) }
     // A click anywhere else gives the keys back to the editor.
     clicks = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] e in
-      guard let self, let window = self.window, e.window == window, window.firstResponder is NSTextView
+      guard let self, let window = self.window, e.window == window,
+        window.firstResponder is NSTextView || window.firstResponder === self.timelineIndex.table
       else { return e }
-      let inside = [self.chat, self.sideScroll as NSView].contains {
+      let panels: [NSView] = [self.chat, self.sideScroll, self.timelineIndex]
+      if !panels.contains(where: {
         !$0.isHidden && $0.bounds.contains($0.convert(e.locationInWindow, from: nil))
-      }
-      if !inside {
+      }) {
         window.makeFirstResponder(nil)
       }
       return e
@@ -286,6 +298,7 @@ final class Editor: Surface {
     handles.change = { [weak self] action, clip in self?.commit(action, keep: clip) }
     timeline.picked = { [weak self] id in
       self?.handles.selected = id
+      if let self, !self.timelineIndex.isHidden { self.timelineIndex.highlight(id) }
       self?.selectionChanged()
     }
     timeline.menuFor = { [weak self] onClip in self?.chatting == false ? self?.clipMenu(onClip) : nil }
@@ -309,8 +322,23 @@ final class Editor: Surface {
         if !e.isARepeat { self.toggleChat() }
         return nil
       }
-      // Keys typed into the chat are words, not shortcuts.
-      // The transcript can hold the focus too, for copying, and leaves the shortcuts alone.
+      if command == .CutsIndex && pressed?.hasPrefix("cmd+") == true {
+        if !e.isARepeat { self.toggleIndex() }
+        return nil
+      }
+      if self.window?.firstResponder === self.timelineIndex.table,
+        e.modifierFlags.intersection([.command, .control, .option]).isEmpty
+      {
+        switch e.keyCode {
+        case 125, 126: return e
+        case 36, 76:
+          self.timelineIndex.picked()
+          self.window?.makeFirstResponder(nil)
+          return nil
+        default: break
+        }
+      }
+      // Leave typing shortcuts to the field editor and let people copy a transcript selection.
       if let text = self.window?.firstResponder as? NSTextView,
         text.isEditable || command == .Copy || command == .CutsSelectAll
       {
@@ -389,6 +417,8 @@ final class Editor: Surface {
     }
     offset -= 88
     place(chatButton, offset, 7, 84, 32)
+    offset -= 62
+    place(indexButton, offset, 7, 58, 32)
     let switcher: CGFloat = 228
     let middle = min(max(versionMenu.frame.maxX + 12, floor((bounds.width - switcher) / 2)), offset - switcher - 8)
     place(pages, middle, 10, switcher, 24)
@@ -457,7 +487,10 @@ final class Editor: Surface {
       place(button, dx, bottom - 24, width - 4, 28)
       dx += width
     }
-    place(timeline, 0, bottom + 8, w, h - bottom - 37)
+    let timelineHeight = h - bottom - 37
+    let indexWidth: CGFloat = timelineIndex.isHidden ? 0 : 246
+    place(timelineIndex, 0, bottom + 8, indexWidth, timelineHeight)
+    place(timeline, indexWidth, bottom + 8, w - indexWidth, timelineHeight)
     let stepWidth = steps.isHidden ? 0 : floor(bounds.width * 0.68)
     place(steps, 14, h - 29, stepWidth, 29)
     let right = reveal.isHidden ? bounds.width - 14 : bounds.width - 134
@@ -568,6 +601,7 @@ final class Editor: Surface {
       clipboard = []
       timeline.skim = nil
       timeline.range = nil
+      timelineIndex.reset()
       sideShows = ""
       browser.images.removeAll()
       timeline.left = 0
@@ -598,6 +632,7 @@ final class Editor: Surface {
     handles.edit = p.edit
     titles.edit = p.edit
     timeline.selected = -1
+    if !timelineIndex.isHidden { timelineIndex.update(p.edit.index) }
     listVersions()
     let media = p.edit.media.filter { ["video", "audio", "image"].contains($0.kind) }
     for m in media where m.kind == "image" { still(m, root, lib) }
@@ -1167,6 +1202,7 @@ final class Editor: Surface {
     top[0].isEnabled = !busy && !chatting
     top[1].isEnabled = !busy && (project?.edit.length ?? 0) > 0
     chatButton.isEnabled = project != nil
+    indexButton.isEnabled = project != nil && welcome.isHidden
     pages.isEnabled = project != nil
     toolPick.isEnabled = !busy && project != nil
     versionMenu.isEnabled = !busy && !chatting && project != nil
@@ -1187,7 +1223,7 @@ final class Editor: Surface {
       (a[0], .Play), (a[1], .MarkIn), (a[2], .MarkOut), (a[3], .ClearMarks), (a[4], .AppendClip),
       (a[5], .InsertClip), (b[0], .Play), (tools[0], .Undo), (tools[1], .Redo), (tools[2], .Split),
       (deleteTool, .Delete), (zoomOut, .ZoomOut), (zoomIn, .ZoomIn), (top[1], .Export), (addButton, .Import),
-      (chatButton, .CutsChat),
+      (chatButton, .CutsChat), (indexButton, .CutsIndex),
     ]
     for (button, command) in named {
       button.toolTip = "\(command.label)  (\(keys.names(command)))"
@@ -1425,7 +1461,7 @@ final class Editor: Surface {
     case .CutsFullScreen: toggleFullScreen()
     case .CutsGoTo: askTime()
     case .CutsDuration: askDuration()
-    case .CutsIndex: showIndex()
+    case .CutsIndex: toggleIndex()
     case .CutsEnable: toggleEnabled()
     case .CutsSolo: toggleSolo()
     case .CutsPosition: use(.position)
@@ -1624,28 +1660,24 @@ final class Editor: Surface {
     commit(
       ["do": "trim", "clip": clip.id, "end": Double(clip.start + length) / 30, "ripple": onMain(clip.id)], keep: clip.id)
   }
-  /// Final Cut's timeline index, as a menu under the tools: choosing a line goes there.
-  func indexMenu() -> NSMenu {
-    let menu = NSMenu()
-    menu.autoenablesItems = false
-    for entry in project?.edit.index ?? [] {
-      let item = menu.addItem(
-        withTitle: "\(stamp(entry.frame))   \(entry.title)", action: #selector(chooseFromClipMenu), keyEquivalent: "")
-      item.target = self
-      item.representedObject = { [weak self] in
-        guard let self else { return }
-        self.jump(false, entry.frame)
-        self.timeline.range = nil
-        self.timeline.selected = entry.clip ?? -1
-        self.timeline.follow()
-      } as () -> Void
+  func toggleIndex() {
+    guard let edit = project?.edit, welcome.isHidden else { return }
+    let showing = timelineIndex.isHidden
+    if !showing, let window,
+      window.firstResponder === timelineIndex.table || timelineIndex.search.currentEditor() != nil
+    {
+      window.makeFirstResponder(nil)
     }
-    return menu
-  }
-  func showIndex() {
-    let menu = indexMenu()
-    if menu.items.isEmpty { return }
-    menu.popUp(positioning: nil, at: NSPoint(x: 12, y: 0), in: timeline)
+    timelineIndex.isHidden = !showing
+    indexButton.state = showing ? .on : .off
+    indexButton.bezelColor = showing ? accent : nil
+    needsLayout = true
+    if showing {
+      timelineIndex.update(edit.index)
+      timelineIndex.highlight(timeline.selected)
+      layoutSubtreeIfNeeded()
+      window?.makeFirstResponder(timelineIndex.search)
+    }
   }
   /// Final Cut's V: off if any of the selection is on, else on again.
   func toggleEnabled() {

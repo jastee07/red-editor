@@ -196,7 +196,6 @@ final class MenuBar: NSObject, NSMenuDelegate, NSMenuItemValidation {
     add(marking, "Remove Rating", ready: cutting) { [weak self] in self?.editor.rate(0) }
     add(marking, "Hide or Show Rejected", ready: cutting) { [weak self] in self?.editor.toggleRejected() }
     add(marking, "Show Favorites Only", ready: cutting) { [weak self] in self?.editor.toggleFavorites() }
-    add(marking, "Timeline Index", .CutsIndex, ready: cutting) { [weak self] in self?.editor.showIndex() }
     add(marking, "Move Playhead…", ready: cutting) { [weak self] in self?.editor.askTime() }
     add(marking, "Change Duration…", ready: cutting) { [weak self] in self?.editor.askDuration() }
     add(marking, "Previous Marker", ready: cutting) { [weak self] in self?.editor.goToMarker(-1) }
@@ -321,6 +320,10 @@ final class MenuBar: NSObject, NSMenuDelegate, NSMenuItemValidation {
       view, "Inspector", .CutsInspector, ready: { [weak self] in self?.open == true },
       ticked: { [weak self] in self?.editor.inspecting == true }
     ) { [weak self] in self?.editor.toggleInspector() }
+    add(
+      view, "Timeline Index", .CutsIndex, ready: { [weak self] in self?.open == true },
+      ticked: { [weak self] in self?.editor.timelineIndex.isHidden == false }
+    ) { [weak self] in self?.editor.toggleIndex() }
     view.addItem(.separator())
     add(view, "Zoom Timeline In", .ZoomIn, ready: { [weak self] in self?.open == true }) { [weak self] in
       self?.editor.zoom(2)

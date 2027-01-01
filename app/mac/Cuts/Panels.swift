@@ -1,5 +1,144 @@
-// What sits beside the viewer in the Color and Sound views, and the Graphics tab of the sidebar.
+// The timeline index, Color and Sound panels, and Graphics browser.
 import AppKit
+
+/// A live list alongside the timeline, backed by the same saved edit as the viewer.
+final class TimelineIndex: Surface, NSTableViewDataSource, NSTableViewDelegate, NSSearchFieldDelegate {
+  let search = NSSearchField()
+  let filter = NSSegmentedControl(labels: ["All", "Clips", "Markers"], trackingMode: .selectOne, target: nil, action: nil)
+  let table = NSTableView()
+  private let scroll = NSScrollView()
+  private let empty = textField("", 12)
+  private var entries = [Entry]()
+  private(set) var rows = [Entry]()
+  private var clip = -1
+  var choose: (Entry) -> Void = { _ in }
+
+  override init(frame rect: NSRect) {
+    super.init(frame: rect)
+    wantsLayer = true
+    layer?.backgroundColor = panelFill.cgColor
+    search.placeholderString = "Search timeline"
+    search.setAccessibilityLabel("Search timeline index")
+    search.delegate = self
+    filter.selectedSegment = IndexFilter.all.rawValue
+    filter.segmentDistribution = .fillEqually
+    filter.controlSize = .small
+    filter.target = self
+    filter.action = #selector(filtered)
+    filter.setAccessibilityLabel("Timeline index filter")
+    table.setAccessibilityLabel("Timeline index results")
+    table.headerView = nil
+    table.backgroundColor = panelFill
+    table.rowHeight = 36
+    table.autoresizingMask = [.width]
+    table.columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle
+    let time = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("Time"))
+    time.width = 68
+    time.resizingMask = []
+    table.addTableColumn(time)
+    table.addTableColumn(NSTableColumn(identifier: NSUserInterfaceItemIdentifier("Item")))
+    table.dataSource = self
+    table.delegate = self
+    table.target = self
+    table.action = #selector(picked)
+    scroll.documentView = table
+    scroll.hasVerticalScroller = true
+    scroll.scrollerStyle = .overlay
+    scroll.drawsBackground = false
+    empty.alignment = .center
+    for view in [search, filter, scroll, empty] as [NSView] { addSubview(view) }
+    filtered()
+  }
+
+  required init?(coder: NSCoder) { fatalError() }
+
+  override func layout() {
+    super.layout()
+    place(search, 10, 6, bounds.width - 20, 24)
+    place(filter, 10, 34, bounds.width - 20, 22)
+    place(scroll, 5, 62, bounds.width - 11, bounds.height - 62)
+    table.sizeLastColumnToFit()
+    place(empty, 10, 76, bounds.width - 20, 22)
+  }
+
+  func reset() {
+    search.stringValue = ""
+    filter.selectedSegment = IndexFilter.all.rawValue
+  }
+
+  func update(_ entries: [Entry]) {
+    self.entries = entries
+    filtered()
+  }
+
+  func highlight(_ id: Int) {
+    clip = id
+    let row = rows.firstIndex { $0.clip == id }
+    if let row {
+      if table.selectedRow != row { table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false) }
+      table.scrollRowToVisible(row)
+    } else if rows.indices.contains(table.selectedRow), rows[table.selectedRow].clip != nil {
+      table.deselectAll(nil)
+    }
+  }
+
+  @objc func filtered() {
+    let kind = IndexFilter(rawValue: filter.selectedSegment) ?? .all
+    rows = kind.results(in: entries, matching: search.stringValue)
+    table.deselectAll(nil)
+    table.reloadData()
+    empty.isHidden = !rows.isEmpty
+    if search.stringValue.allSatisfy(\.isWhitespace) {
+      empty.stringValue = kind == .markers ? "No markers" : kind == .clips ? "No clips" : "The timeline is empty"
+    } else {
+      empty.stringValue = "No matching results"
+    }
+    highlight(clip)
+  }
+
+  func controlTextDidChange(_ notification: Notification) { filtered() }
+
+  func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+    guard commandSelector == #selector(NSResponder.insertNewline(_:)), !rows.isEmpty else { return false }
+    table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+    table.scrollRowToVisible(0)
+    picked()
+    window?.makeFirstResponder(nil)
+    return true
+  }
+
+  @objc func picked() {
+    let row = table.selectedRow
+    guard rows.indices.contains(row) else { return }
+    choose(rows[row])
+  }
+
+  func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
+
+  func tableView(_ tableView: NSTableView, viewFor column: NSTableColumn?, row: Int) -> NSView? {
+    guard let column else { return nil }
+    let entry = rows[row]
+    let field = tableView.makeView(withIdentifier: column.identifier, owner: self) as? NSTextField ?? textField("")
+    field.identifier = column.identifier
+    field.maximumNumberOfLines = 2
+    if column.identifier.rawValue == "Time" {
+      field.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
+      field.stringValue = stamp(entry.frame)
+    } else {
+      let name = NSMutableAttributedString(string: entry.title, attributes: [
+        .font: NSFont.systemFont(ofSize: 12, weight: .medium), .foregroundColor: NSColor.white,
+      ])
+      if let track = entry.track {
+        name.append(NSAttributedString(string: "\n" + track, attributes: [
+          .font: NSFont.systemFont(ofSize: 10), .foregroundColor: detail,
+        ]))
+      }
+      field.attributedStringValue = name
+      field.toolTip = entry.title
+    }
+    return field
+  }
+}
 
 /// The settings of one clip, changed where the video can be watched. Each change is one Undo.
 final class ClipPanel: Surface {
