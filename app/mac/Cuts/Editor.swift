@@ -1866,6 +1866,7 @@ final class Editor: Surface {
     case .trim: say("Trim: drag an edit to roll it, or a clip to slip what it shows.")
     case .blade: say("Blade: click a clip to cut it there.")
     case .range: say("Range: drag across the timeline. Delete removes that stretch.")
+    case .position: say("Position: drag a clip anywhere, leaving a gap and writing over what is there.")
     }
   }
   /// With the timeline in use the marks are on the video, otherwise on the footage.

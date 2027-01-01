@@ -1587,7 +1587,7 @@ test "compact keeps a draft, drops the provider handle and limits outgoing conte
             update(mut s, .Brief { text: "Preserve the intro" }, mut cmds)
             update(mut s, .ManageChat { action: .Compact }, mut cmds)
             let saved = load_talk("/v")?
-            assert saved.schema == 13 && saved.session.is_empty() && saved.notes.len() == 1
+            assert saved.schema == 14 && saved.session.is_empty() && saved.notes.len() == 1
             assert saved.brief == "Preserve the intro" && s.draft == "Review"
             let large = ""
             for i in 0..900 { large.push("0123456789") }
