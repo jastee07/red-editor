@@ -372,7 +372,7 @@ import AppKit
     let menus = MenuBar(editor)
     let bar = menus.build()
     precondition(
-      bar.items.map(\.title) == ["Red Cuts", "File", "Edit", "Clip", "Text", "Fix", "Version", "View", "Help"],
+      bar.items.map(\.title) == ["Red Cuts", "File", "Edit", "Trim", "Mark", "Clip", "Text", "Fix", "Version", "View", "Help"],
       "Menus are \(bar.items.map(\.title))")
     line.selected = -1
     editor.show(.color)
@@ -487,6 +487,154 @@ import AppKit
     let list = ShortcutList(frame: NSRect(x: 0, y: 0, width: 520, height: 0))
     list.setFrameSize(NSSize(width: 520, height: list.height))
     try picture(list, "shortcuts")
+
+    // A fresh two-clip video for the Final Cut keys.
+    let root2 = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("red-\(UUID().uuidString)")
+    try run(engine, ["new", root2.path, "youtube"])
+    try run(engine, ["ingest", root2.path] + sources)
+    for media in try Project.read(root2).edit.media {
+      try Project.read(root2).change(root2, action: ["do": "place", "media": media.id])
+    }
+    editor.open(root2)
+    editor.layoutSubtreeIfNeeded()
+    // Final Cut's keys: skim, blade, trim to the playhead, gap, nudge, copy and paste, connect.
+    func type(_ key: String, _ flags: NSEvent.ModifierFlags = [], code: UInt16 = 0) {
+      _ = editor.key(
+        NSEvent.keyEvent(
+          with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: window.windowNumber,
+          context: nil, characters: key, charactersIgnoringModifiers: key, isARepeat: false, keyCode: code)!)
+    }
+    func saved_() -> Edit { try! Project.read(root2).edit }
+    func main_() -> [[Int]] { saved_().main!.clips.map { [$0.start, $0.len] } }
+    func settle(_ what: String, _ ready: () -> Bool) throws { try wait(what) { !editor.saving && ready() } }
+    line.selected = -1
+    line.seek(0)
+    try wait("the start") { viewer.cursorFrame == 0 }
+    let first0 = saved_().main!.clips[0]
+    line.mouseMoved(with: mouse(.mouseMoved, at(30, "Main")))
+    precondition(line.skim != nil && viewer.cursorFrame == 0, "Skimming moved the playhead")
+    let skimmed = line.skim!
+    precondition(abs(skimmed - 30) <= 1, "Skim at \(skimmed)")
+    let count0 = main_().count
+    type("b", .command)
+    try settle("the blade at the skimmer") { main_().count == count0 + 1 }
+    precondition(main_()[0][1] == skimmed, "Cut at \(main_()[0]) not \(skimmed)")
+    line.mouseExited(with: mouse(.mouseMoved, .zero))
+    precondition(line.skim == nil)
+    type("z", .command)
+    try settle("undo") { main_().count == count0 }
+
+    type("b")
+    precondition(line.tool == .blade)
+    line.mouseDown(with: mouse(.leftMouseDown, at(30, "Main")))
+    line.mouseUp(with: mouse(.leftMouseUp, at(30, "Main")))
+    try settle("the blade tool") { main_().count == count0 + 1 }
+    type("a")
+    precondition(line.tool == .select)
+
+    line.seek(15)
+    try wait("frame 15") { viewer.cursorFrame == 15 }
+    let cutLength = saved_().main!.clips[0].len
+    type("[", .option, code: 33)
+    try settle("trim start") { main_()[0][1] == cutLength - 15 }
+    precondition(main_()[0][0] == 0, "Trim left a gap: \(main_())")
+
+    let second = saved_().main!.clips[1]
+    line.selected = second.id
+    type("c", .command)
+    type("\u{7f}", .shift, code: 51)
+    try settle("the gap") { !saved_().main!.clips.contains { $0.id == second.id } }
+    precondition(saved_().main!.clips.count == count0, "Replace with gap moved clips: \(main_())")
+    type("m")
+    try settle("the marker") { saved_().markers == [15] }
+    let beforePaste = saved_().main!.clips.count
+    type("v", .command)
+    try settle("the paste") { saved_().main!.clips.count > beforePaste }
+    precondition(saved_().main!.clips.contains { $0.start == 15 && $0.len == second.len }, "Paste gave \(main_())")
+
+    let pasted = saved_().main!.clips.last!
+    line.selected = pasted.id
+    type(".")
+    try settle("the nudge") { saved_().main!.clips.contains { $0.id == pasted.id && $0.start == pasted.start + 1 } }
+
+    editor.showTab(.footage)
+    editor.browser.choose(first0.media!, nil)
+    editor.mark("x")
+    let layered = { saved_().tracks.filter { $0.kind == "video" }.dropFirst().flatMap(\.clips).count }
+    let layers0 = layered()
+    let mainBeforeConnect = main_()
+    line.seek(0)
+    try wait("frame 0") { viewer.cursorFrame == 0 }
+    type("q")
+    try settle("connect") { layered() == layers0 + 1 }
+    precondition(main_() == mainBeforeConnect, "Connect changed Main")
+
+    // A range on the timeline is replaced with a gap, or removed and closed up.
+    type("r")
+    precondition(line.tool == .range)
+    line.mouseDown(with: mouse(.leftMouseDown, at(150, "Main")))
+    line.mouseDragged(with: mouse(.leftMouseDragged, at(180, "Main")))
+    line.mouseUp(with: mouse(.leftMouseUp, at(180, "Main")))
+    let marked = line.range!
+    precondition(marked.count > 20, "The range is \(marked)")
+    let total2 = saved_().length
+    type("\u{7f}", code: 51)
+    try settle("the range delete") { saved_().length == total2 - marked.count }
+    type("a")
+
+    // Command-click selects two clips, and they are deleted together.
+    func click(_ p: CGPoint, _ flags: NSEvent.ModifierFlags = []) {
+      for kind in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+        let event = NSEvent.mouseEvent(
+          with: kind, location: line.convert(p, to: nil), modifierFlags: flags, timestamp: 0,
+          windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+        if kind == .leftMouseDown { line.mouseDown(with: event) } else { line.mouseUp(with: event) }
+      }
+    }
+    func midway(_ c: Clip) -> Int { c.start + c.len / 2 }
+    let pair = Array(saved_().main!.clips.prefix(2))
+    click(at(midway(pair[0]), "Main"))
+    click(at(midway(pair[1]), "Main"), .command)
+    precondition(line.chosen == Set(pair.map(\.id)), "Chosen \(line.chosen)")
+    let had2 = saved_().main!.clips.count
+    type("\u{7f}", code: 51)
+    try settle("deleting both") { saved_().main!.clips.count == had2 - 2 }
+
+    // The Trim tool rolls an edit and slips a clip without changing the length of the video.
+    try Project.read(root2).change(root2, action: ["do": "put", "how": "append", "media": first0.media!, "at": 0, "from": 1, "to": 3])
+    try Project.read(root2).change(root2, action: ["do": "put", "how": "append", "media": first0.media!, "at": 0, "from": 1, "to": 3])
+    editor.open(root2)
+    editor.layoutSubtreeIfNeeded()
+    type("t")
+    let tail = Array(saved_().main!.clips.suffix(2))
+    let length3 = saved_().length
+    var seam = at(tail[1].start, "Main")
+    seam.x += 2
+    drag(seam, CGPoint(x: seam.x + line.px(10) - line.px(0), y: seam.y))
+    try settle("the roll") { saved_().main!.clips.last!.start > tail[1].start }
+    precondition(saved_().length == length3, "A roll changed the length")
+    let slipped = saved_().main!.clips.last!
+    drag(at(midway(slipped), "Main"), CGPoint(x: at(midway(slipped), "Main").x + line.px(6) - line.px(0), y: at(0, "Main").y))
+    try settle("the slip") { saved_().main!.clips.last!.src_in < slipped.src_in }
+    precondition(saved_().main!.clips.last!.start == slipped.start && saved_().length == length3, "A slip moved the clip")
+    type("a")
+
+    // The inspector sits beside the viewers and saves each change.
+    let shown = saved_().main!.clips[0]
+    line.selected = shown.id
+    type("4", .command)
+    precondition(editor.inspecting && editor.side?.clip.id == shown.id, "No inspector")
+    editor.side!.framing.selectItem(at: 1)
+    editor.side!.framing.sendAction(editor.side!.framing.action, to: editor.side!.framing.target)
+    try settle("the framing") { saved_().main!.clips[0].fit == "contain" }
+    editor.layoutSubtreeIfNeeded()
+    RunLoop.current.run(until: Date(timeIntervalSinceNow: 1))
+    let image = editor.bitmapImageRepForCachingDisplay(in: editor.bounds)!
+    editor.cacheDisplay(in: editor.bounds, to: image)
+    try image.representation(using: .png, properties: [:])!.write(
+      to: URL(fileURLWithPath: CommandLine.arguments[1].replacingOccurrences(of: ".png", with: "-inspector.png")))
+    type("4", .command)
+    print("Final Cut keys passed")
 
     print("Timeline drag, trim and versions passed")
   }

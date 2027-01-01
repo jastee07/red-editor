@@ -7,15 +7,23 @@ enum Command: String, CaseIterable {
   case Play, Back, Stop, Forward, FrameBack, FrameForward, SecondBack, SecondForward
   case Split, Delete, Undo, Redo
   case MarkIn, MarkOut, ClearMarks, AppendClip, InsertClip
-  case Import, Export, ZoomIn, ZoomOut
+  case TrimStart, TrimEnd, LayerClip, OverwriteClip, Copy, Paste, Marker, Snapping, Transition
+  case PreviousCut, NextCut, GoStart, GoEnd
+  case CutsSelect, CutsBlade, CutsBladeAll, CutsSkim, CutsCut, CutsLift, CutsNudgeLeft, CutsNudgeRight, CutsSelectClip
+  case CutsTrim, CutsRange, CutsSelectAll, CutsInspector
+  case Import, Export, ZoomIn, ZoomOut, ZoomFit
   case CutsNew, CutsOpen, CutsNewVersion, CutsSwitchViewer, CutsChat
 
   var group: String {
     switch self {
-    case .Play, .Back, .Stop, .Forward, .FrameBack, .FrameForward, .SecondBack, .SecondForward:
+    case .Play, .Back, .Stop, .Forward, .FrameBack, .FrameForward, .SecondBack, .SecondForward, .PreviousCut,
+      .NextCut, .GoStart, .GoEnd:
       return "Watch and move"
-    case .Split, .Delete, .Undo, .Redo: return "Edit"
-    case .MarkIn, .MarkOut, .ClearMarks, .AppendClip, .InsertClip: return "From the footage"
+    case .CutsSelect, .CutsTrim, .CutsBlade, .CutsRange, .CutsSkim, .Snapping: return "Tools"
+    case .Split, .CutsBladeAll, .TrimStart, .TrimEnd, .Delete, .CutsLift, .CutsNudgeLeft, .CutsNudgeRight,
+      .CutsSelectClip, .CutsSelectAll, .Copy, .CutsCut, .Paste, .Marker, .Transition, .Undo, .Redo:
+      return "Edit"
+    case .MarkIn, .MarkOut, .ClearMarks, .AppendClip, .InsertClip, .LayerClip, .OverwriteClip: return "From the footage"
     default: return "Project and view"
     }
   }
@@ -27,10 +35,34 @@ enum Command: String, CaseIterable {
     case .Forward: return "Play, then faster"
     case .FrameBack: return "Back one frame"
     case .FrameForward: return "Forward one frame"
-    case .SecondBack: return "Back one second"
-    case .SecondForward: return "Forward one second"
-    case .Split: return "Split the clip"
-    case .Delete: return "Delete the clip"
+    case .SecondBack: return "Back ten frames"
+    case .SecondForward: return "Forward ten frames"
+    case .Split: return "Blade at the playhead"
+    case .CutsBladeAll: return "Blade every track"
+    case .TrimStart: return "Trim start to the playhead"
+    case .TrimEnd: return "Trim end to the playhead"
+    case .Delete: return "Delete and close the gap"
+    case .CutsLift: return "Replace with a gap"
+    case .CutsNudgeLeft: return "Nudge one frame left"
+    case .CutsNudgeRight: return "Nudge one frame right"
+    case .CutsSelectClip: return "Select the clip here"
+    case .Copy: return "Copy the clip"
+    case .CutsCut: return "Cut the clip"
+    case .Paste: return "Paste at the playhead"
+    case .Marker: return "Add or remove a marker"
+    case .Transition: return "Cross dissolve"
+    case .CutsSelect: return "Select tool"
+    case .CutsTrim: return "Trim tool"
+    case .CutsRange: return "Range tool"
+    case .CutsSelectAll: return "Select every clip"
+    case .CutsInspector: return "Show or hide the inspector"
+    case .CutsBlade: return "Blade tool"
+    case .CutsSkim: return "Skimming on or off"
+    case .Snapping: return "Snapping on or off"
+    case .PreviousCut: return "Previous edit"
+    case .NextCut: return "Next edit"
+    case .GoStart: return "Go to the start"
+    case .GoEnd: return "Go to the end"
     case .Undo: return "Undo"
     case .Redo: return "Redo"
     case .MarkIn: return "Mark start"
@@ -38,10 +70,13 @@ enum Command: String, CaseIterable {
     case .ClearMarks: return "Use the whole clip"
     case .AppendClip: return "Add to the end of the video"
     case .InsertClip: return "Insert at the playhead"
+    case .LayerClip: return "Connect over the video"
+    case .OverwriteClip: return "Overwrite from the playhead"
     case .Import: return "Add footage"
     case .Export: return "Export"
     case .ZoomIn: return "Zoom the timeline in"
     case .ZoomOut: return "Zoom the timeline out"
+    case .ZoomFit: return "Zoom to fit"
     case .CutsNew: return "New video"
     case .CutsOpen: return "Open a video"
     case .CutsNewVersion: return "New version"
@@ -59,8 +94,32 @@ enum Command: String, CaseIterable {
     case .FrameForward: return ["right"]
     case .SecondBack: return ["shift+left"]
     case .SecondForward: return ["shift+right"]
-    case .Split: return ["cmd+b", "s"]
+    case .Split: return ["cmd+b"]
+    case .CutsBladeAll: return ["cmd+shift+b"]
+    case .TrimStart: return ["opt+["]
+    case .TrimEnd: return ["opt+]"]
     case .Delete: return ["delete"]
+    case .CutsLift: return ["shift+delete"]
+    case .CutsNudgeLeft: return [","]
+    case .CutsNudgeRight: return ["."]
+    case .CutsSelectClip: return ["c"]
+    case .Copy: return ["cmd+c"]
+    case .CutsCut: return ["cmd+x"]
+    case .Paste: return ["cmd+v"]
+    case .Marker: return ["m"]
+    case .Transition: return ["cmd+t"]
+    case .CutsSelect: return ["a"]
+    case .CutsTrim: return ["t"]
+    case .CutsRange: return ["r"]
+    case .CutsSelectAll: return ["cmd+a"]
+    case .CutsInspector: return ["cmd+4"]
+    case .CutsBlade: return ["b"]
+    case .CutsSkim: return ["s"]
+    case .Snapping: return ["n"]
+    case .PreviousCut: return ["up"]
+    case .NextCut: return ["down"]
+    case .GoStart: return ["home"]
+    case .GoEnd: return ["end"]
     case .Undo: return ["cmd+z"]
     case .Redo: return ["cmd+shift+z"]
     case .MarkIn: return ["i"]
@@ -68,10 +127,13 @@ enum Command: String, CaseIterable {
     case .ClearMarks: return ["opt+x", "x"]
     case .AppendClip: return ["e"]
     case .InsertClip: return ["w"]
+    case .LayerClip: return ["q"]
+    case .OverwriteClip: return ["d"]
     case .Import: return ["cmd+i"]
     case .Export: return ["cmd+e"]
     case .ZoomIn: return ["cmd+=", "=", "+"]
     case .ZoomOut: return ["cmd+-", "-"]
+    case .ZoomFit: return ["shift+z"]
     case .CutsNew: return ["cmd+n"]
     case .CutsOpen: return ["cmd+o"]
     case .CutsNewVersion: return ["cmd+d"]

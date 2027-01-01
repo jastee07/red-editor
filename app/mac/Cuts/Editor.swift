@@ -87,6 +87,14 @@ final class Editor: Surface {
   private var exported: URL?
   var keysChanged: () -> Void = {}
   var recording: Recording?
+  let toolPick = NSSegmentedControl(labels: ["Select", "Trim", "Blade", "Range"], trackingMode: .selectOne, target: nil, action: nil)
+  /// The inspector beside the viewers, in place of the chat, once it is asked for.
+  private(set) var side: Inspector?
+  private let sideScroll = NSScrollView()
+  private(set) var inspecting = false
+  private var sideShows = ""
+  /// Clips taken with Copy, as they were saved.
+  private var clipboard = [Object]()
   private var trimmed = false
   private var sourceMode = "", timelineMode = ""
   private var activeSource = true
@@ -178,7 +186,10 @@ final class Editor: Surface {
     clicks = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] e in
       guard let self, let window = self.window, e.window == window, window.firstResponder is NSTextView
       else { return e }
-      if self.chat.isHidden || !self.chat.bounds.contains(self.chat.convert(e.locationInWindow, from: nil)) {
+      let inside = [self.chat, self.sideScroll as NSView].contains {
+        !$0.isHidden && $0.bounds.contains($0.convert(e.locationInWindow, from: nil))
+      }
+      if !inside {
         window.makeFirstResponder(nil)
       }
       return e
@@ -233,6 +244,20 @@ final class Editor: Surface {
     programBar.change = { [weak self] f in self?.jump(false, f) }
     browser.choose = { [weak self] id, pos in self?.choose(id, pos) }
     timeline.seek = programBar.change
+    timeline.skimmed = { [weak self] f in self?.skim(f) }
+    timeline.blade = { [weak self] clip, f in self?.cutClip(clip, at: f) }
+    toolPick.selectedSegment = 0
+    toolPick.controlSize = .small
+    toolPick.font = .systemFont(ofSize: 11, weight: .medium)
+    toolPick.target = self
+    toolPick.action = #selector(chooseTool)
+    addSubview(toolPick)
+    sideScroll.hasVerticalScroller = true
+    sideScroll.scrollerStyle = .overlay
+    sideScroll.drawsBackground = true
+    sideScroll.backgroundColor = panelFill
+    sideScroll.isHidden = true
+    addSubview(sideScroll)
     timeline.change = { [weak self] action, clip, why in
       if let why {
         self?.report(problem(why))
@@ -268,13 +293,27 @@ final class Editor: Surface {
       }
       // Keys typed into the chat are words, not shortcuts.
       // The transcript can hold the focus too, for copying, and leaves the shortcuts alone.
-      if let text = self.window?.firstResponder as? NSTextView, text.isEditable { return e }
+      if let text = self.window?.firstResponder as? NSTextView,
+        text.isEditable || command == .Copy || command == .CutsSelectAll
+      {
+        return e
+      }
       if e.keyCode == 53, NSEvent.pressedMouseButtons != 0 {
         for view: RangeSurface in [self.browser, self.sourceBar] {
           view.cancelRange()
         }
         self.timeline.cancelDrag()
         self.handles.cancel()
+        return nil
+      }
+      // Escape also drops a marked range, and then the selection.
+      if e.keyCode == 53 && self.handles.drawing == nil {
+        if self.timeline.range != nil {
+          self.timeline.range = nil
+        } else {
+          self.timeline.selected = -1
+          self.timeline.needsDisplay = true
+        }
         return nil
       }
       // Return, Escape and Delete belong to a mask being drawn.
@@ -294,10 +333,13 @@ final class Editor: Surface {
   required init?(coder: NSCoder) { fatalError() }
   override func layout() {
     super.layout()
-    let side = chat.isHidden ? 0 : min(340, max(280, floor(bounds.width * 0.22)))
+    let inspector: CGFloat = inspecting && page == .edit ? 340 : 0
+    let side = inspector > 0 ? inspector : chat.isHidden ? 0 : min(340, max(280, floor(bounds.width * 0.22)))
     let w = bounds.width - side
     let h = bounds.height
     place(chat, w, 44, side, h - 73)
+    sideScroll.isHidden = inspector == 0
+    place(sideScroll, w, 44, side, h - 73)
     // Edit has the footage and both viewers. Color and Sound have the video, large, and its settings.
     let editing = page == .edit
     let sidebar = editing ? min(300, max(240, w * 0.20)) : 0
@@ -372,7 +414,8 @@ final class Editor: Surface {
       place(warning, y + 74, viewer + 122, col - 74, 20)
     }
     place(panel, w - settings, 46, settings, bottom - 46 - 28)
-    var dx: CGFloat = 8
+    place(toolPick, 8, bottom - 22, 224, 24)
+    var dx: CGFloat = 240
     for button in tools where !button.isHidden {
       // A little more than the button asks for, or its title is cut short.
       let width = max(42, button.intrinsicContentSize.width + 14)
@@ -487,6 +530,10 @@ final class Editor: Surface {
       page = .edit
       pages.selectedSegment = 0
       marks.removeAll()
+      clipboard = []
+      timeline.skim = nil
+      timeline.range = nil
+      sideShows = ""
       browser.images.removeAll()
       timeline.left = 0
       timeline.zoom = 1
@@ -814,6 +861,7 @@ final class Editor: Surface {
     if let pos { jump(true, Int(pos * Double(m.length))) } else { focus(true) }
   }
   private func check() {
+    refreshInspector()
     follow()
     takeInFootage()
     if delayedSwap && !source.playing && !program.playing && NSEvent.pressedMouseButtons == 0 {
@@ -856,6 +904,7 @@ final class Editor: Surface {
         marks[browser.selected]?.cursor = source.cursorFrame
       }
     } else {
+      if monitor.playing { timeline.skim = nil }
       timeline.playhead = program.cursorFrame
       handles.frameIndex = program.cursorFrame
       titles.frameIndex = program.cursorFrame
@@ -906,6 +955,7 @@ final class Editor: Surface {
     top[1].isEnabled = !busy && (project?.edit.length ?? 0) > 0
     chatButton.isEnabled = project != nil
     pages.isEnabled = project != nil
+    toolPick.isEnabled = !busy && project != nil
     versionMenu.isEnabled = !busy && !chatting && project != nil
     hints()
     selectionChanged()
@@ -929,6 +979,10 @@ final class Editor: Surface {
     for (button, command) in named {
       button.toolTip = "\(command.label)  (\(keys.names(command)))"
     }
+    toolPick.setToolTip("Select tool  (\(keys.names(.CutsSelect)))", forSegment: 0)
+    toolPick.setToolTip("Trim tool  (\(keys.names(.CutsTrim)))", forSegment: 1)
+    toolPick.setToolTip("Blade tool  (\(keys.names(.CutsBlade)))", forSegment: 2)
+    toolPick.setToolTip("Range tool  (\(keys.names(.CutsRange)))", forSegment: 3)
   }
   // Clip tools show only when there is a clip to use them on.
   private func selectionChanged() {
@@ -936,6 +990,38 @@ final class Editor: Surface {
     deleteTool.isEnabled = !busy && clip != nil
     adjustTool.isEnabled = !busy && !chatting && clip != nil
     if page != .edit { refreshPanel() }
+    refreshInspector()
+  }
+  func toggleInspector() {
+    guard project != nil else { return }
+    inspecting.toggle()
+    if inspecting {
+      chat.isHidden = true
+      popover?.close()
+      show(.edit)
+    }
+    sideShows = ""
+    refreshInspector()
+    needsLayout = true
+  }
+  // Built again only when another clip is selected or the video has changed.
+  private func refreshInspector() {
+    guard inspecting, NSEvent.pressedMouseButtons == 0 else { return }
+    let shows = "\(timeline.selected) \(project?.revision ?? 0) \(project?.current.version ?? 0)"
+    if shows == sideShows { return }
+    sideShows = shows
+    if let panel = makeInspector(live: true) {
+      panel.loadViewIfNeeded()
+      side = panel
+      sideScroll.documentView = panel.view
+    } else {
+      side = nil
+      let empty = Surface(frame: NSRect(x: 0, y: 0, width: 324, height: 60))
+      let words = textField("Select a clip to see its settings.", 12)
+      place(words, 14, 16, 296, 20)
+      empty.addSubview(words)
+      sideScroll.documentView = empty
+    }
   }
   // The menu's title says which version is open. The tick marks it in the list.
   private func listVersions() {
@@ -1001,6 +1087,7 @@ final class Editor: Surface {
   }
   func jump(_ left: Bool, _ f: Int) {
     if activeSource != left { focus(left) }
+    if !left { skim(nil) }
     let target = max(0, min(active.length - 1, f))
     if !active.playing && active.cursorFrame == target { return }
     active.seek(target)
@@ -1011,12 +1098,17 @@ final class Editor: Surface {
     needsDisplay = true
   }
   private func play(_ left: Bool) {
+    if !left { takeSkim() }
     activeSource = left
     (left ? program : source).pause()
     active.toggle()
     sync()
   }
   private func shuttle(_ direction: Float) {
+    if timeline.skim != nil {
+      activeSource = false
+      takeSkim()
+    }
     (activeSource ? program : source).pause()
     active.shuttle(direction)
     sync()
@@ -1045,12 +1137,13 @@ final class Editor: Surface {
       switch command {
       case .FrameBack: -1
       case .FrameForward: 1
-      case .SecondBack: -30
-      case .SecondForward: 30
+      case .SecondBack: -10
+      case .SecondForward: 10
       default: nil
       }
     if let step {
-      jump(activeSource, active.cursorFrame + step)
+      // While skimming, the step starts under the pointer.
+      if let f = timeline.skim { jump(false, f + step) } else { jump(activeSource, active.cursorFrame + step) }
       return true
     }
     // Holding a key down repeats only the steps above.
@@ -1061,19 +1154,47 @@ final class Editor: Surface {
       return true
     }
     switch command {
-    case .Play: play(activeSource)
+    case .Play: play(activeSource && timeline.skim == nil)
     case .Back: shuttle(-1)
     case .Stop:
       active.pause()
       sync()
     case .Forward: shuttle(1)
-    case .MarkIn: mark("i")
-    case .MarkOut: mark("o")
-    case .ClearMarks: mark("x")
+    case .MarkIn: markHere("i")
+    case .MarkOut: markHere("o")
+    case .ClearMarks:
+      if pressed.hasPrefix("opt+") && !(activeSource && page == .edit) { timeline.range = nil } else { markHere("x") }
+    case .TrimStart: trimToPlayhead(start: true)
+    case .TrimEnd: trimToPlayhead(start: false)
+    case .CutsBladeAll: bladeAll()
+    case .CutsLift: removeClip(ripple: false)
+    case .CutsNudgeLeft: nudge(-1)
+    case .CutsNudgeRight: nudge(1)
+    case .CutsSelectClip: selectClipHere()
+    case .Copy: copyClip()
+    case .CutsCut: cutSelected()
+    case .Paste: pasteClips()
+    case .Marker: toggleMarker()
+    case .Transition: addDissolve()
+    case .CutsSelect: use(.select)
+    case .CutsBlade: use(.blade)
+    case .CutsSkim: toggleSkimming()
+    case .Snapping: toggleSnapping()
+    case .PreviousCut: goToEdit(-1)
+    case .NextCut: goToEdit(1)
+    case .GoStart: jump(activeSource, 0)
+    case .GoEnd: jump(activeSource, active.length - 1)
+    case .LayerClip: put("layer")
+    case .OverwriteClip: put("overwrite")
+    case .ZoomFit: zoomToFit()
     case .AppendClip: placeRange(insert: false)
     case .InsertClip: placeRange(insert: true)
     case .Split: split()
     case .Delete: removeClip()
+    case .CutsTrim: use(.trim)
+    case .CutsRange: use(.range)
+    case .CutsSelectAll: selectAllClips()
+    case .CutsInspector: toggleInspector()
     case .Undo: commit(nil)
     case .Redo: commit(nil, redo: true)
     case .Import: importMedia()
@@ -1126,7 +1247,7 @@ final class Editor: Surface {
       report(problem("Choose a visible, enabled \(m.kind) track for this range."))
       return
     }
-    let f = at ?? (insert ? program.cursorFrame : target.clips.map(\.end).max() ?? 0)
+    let f = at ?? (insert ? editFrame : target.clips.map(\.end).max() ?? 0)
     let span = mark.hi - mark.lo
     let overlap = target.clips.contains { $0.start < f + span && $0.end > f }
     let ripple = target.id == edit.main?.id && insert && (track == nil || overlap)
@@ -1140,26 +1261,237 @@ final class Editor: Surface {
         "to": Double(mark.hi) / 30, "start": Double(f) / 30, "insert": ripple,
       ], at: f)
   }
+  /// Where the keys act: under the pointer while skimming the timeline, or else at the playhead.
+  var editFrame: Int { timeline.skim ?? program.cursorFrame }
+  private var selectedClip: Clip? {
+    project?.edit.tracks.flatMap(\.clips).first { $0.id == timeline.selected }
+  }
+  private func onMain(_ id: Int) -> Bool { project?.edit.main?.clips.contains { $0.id == id } ?? false }
+  private func skim(_ f: Int?) {
+    guard welcome.isHidden, !program.playing, program.length > 0 else {
+      timeline.skim = nil
+      return
+    }
+    let f = f.map { max(0, min(program.length - 1, $0)) }
+    if f == timeline.skim { return }
+    timeline.skim = f
+    program.skim(f)
+    let shown = f ?? program.cursorFrame
+    titles.frameIndex = shown
+    handles.frameIndex = shown
+    rightTime.stringValue = stamp(shown) + "  /  " + stamp(program.length)
+  }
+  // Playing from the timeline starts where the pointer is skimming.
+  private func takeSkim() {
+    guard let f = timeline.skim else { return }
+    timeline.skim = nil
+    program.seek(f)
+  }
+  @objc private func chooseTool() { use(Tool(rawValue: toolPick.selectedSegment) ?? .select) }
+  func use(_ tool: Tool) {
+    toolPick.selectedSegment = tool.rawValue
+    timeline.tool = tool
+    switch tool {
+    case .select: say("")
+    case .trim: say("Trim: drag an edit to roll it, or a clip to slip what it shows.")
+    case .blade: say("Blade: click a clip to cut it there.")
+    case .range: say("Range: drag across the timeline. Delete removes that stretch.")
+    }
+  }
+  /// With the timeline in use the marks are on the video, otherwise on the footage.
+  func markHere(_ key: String) {
+    if activeSource && page == .edit { mark(key) } else { markRange(key) }
+  }
+  /// I and O mark the start and end of a stretch of the video. X takes the clip under the playhead.
+  func markRange(_ key: String) {
+    guard let edit = project?.edit, edit.length > 0 else { return }
+    let f = editFrame
+    var lo = timeline.range?.lowerBound ?? 0
+    var hi = timeline.range?.upperBound ?? edit.length
+    if key == "i" {
+      lo = f
+      if hi <= lo { hi = edit.length }
+    } else if key == "o" {
+      hi = min(edit.length, f + 1)
+      if lo >= hi { lo = 0 }
+    } else {
+      guard let clip = edit.clip(at: f) else { return }
+      lo = clip.start
+      hi = clip.end
+    }
+    timeline.range = lo < hi ? lo..<hi : nil
+  }
+  func selectAllClips() {
+    timeline.range = nil
+    timeline.select(Set(project?.edit.tracks.flatMap(\.clips).map(\.id) ?? []))
+  }
+  func toggleSkimming() {
+    timeline.skimming.toggle()
+    say(timeline.skimming ? "Skimming on" : "Skimming off")
+  }
+  func toggleSnapping() {
+    timeline.snapping.toggle()
+    say(timeline.snapping ? "Snapping on" : "Snapping off")
+  }
+  func zoomToFit() {
+    timeline.zoom = 1
+    timeline.left = 0
+    timeline.needsDisplay = true
+  }
+  private func cutClip(_ id: Int, at f: Int) {
+    guard let clip = project?.edit.tracks.flatMap(\.clips).first(where: { $0.id == id }),
+      clip.start < f && f < clip.end
+    else { return }
+    commit(["do": "split", "clip": id, "at": Double(f) / 30])
+  }
   func split() {
     guard let edit = project?.edit else { return }
-    let f = program.cursorFrame
-    let clip =
-      edit.tracks.flatMap(\.clips).first { $0.id == timeline.selected }
-      ?? edit.main?.clips.first { $0.start < f && $0.end > f }
+    let f = editFrame
+    let clip = selectedClip.flatMap { $0.start < f && f < $0.end ? $0 : nil } ?? edit.clip(at: f)
     guard let clip, clip.start < f && f < clip.end else {
       report(problem("Place the playhead inside the clip."))
       return
     }
     commit(["do": "split", "clip": clip.id, "at": Double(f) / 30])
   }
-  func removeClip() {
-    guard timeline.selected >= 0 else {
+  func bladeAll() {
+    let f = editFrame
+    let cuts: [Object] = (project?.edit.tracks.flatMap(\.clips) ?? []).filter { $0.start < f && f < $0.end }.map {
+      ["do": "split", "clip": $0.id, "at": Double(f) / 30]
+    }
+    if cuts.isEmpty { report(problem("Place the playhead inside a clip.")) } else { commit(cuts) }
+  }
+  func trimToPlayhead(start: Bool) {
+    let f = editFrame
+    let clip = selectedClip.flatMap { $0.start < f && f < $0.end ? $0 : nil } ?? project?.edit.clip(at: f)
+    guard let clip, clip.start < f && f < clip.end else {
+      report(problem("Place the playhead inside the clip."))
+      return
+    }
+    // On the main track the video closes up.
+    var action: Object = ["do": "trim", "clip": clip.id, "ripple": onMain(clip.id)]
+    action[start ? "start" : "end"] = Double(f) / 30
+    commit(action, keep: clip.id)
+  }
+  func removeClip(ripple: Bool = true) {
+    // A marked stretch goes before any selected clip: the video closes up, or keeps a gap.
+    if let range = timeline.range {
+      commit(["do": ripple ? "cut" : "lift", "from": Double(range.lowerBound) / 30, "to": Double(range.upperBound) / 30])
+      return
+    }
+    let chosen = timeline.chosen.sorted()
+    guard !chosen.isEmpty else {
       report(problem("Select a timeline clip first."))
       return
     }
-    // On the main track the gap closes. Elsewhere only the clip goes.
-    let ripple = project?.edit.main?.clips.contains { $0.id == timeline.selected } ?? false
-    commit(["do": "remove", "clip": timeline.selected, "ripple": ripple])
+    // On the main track the gap closes, unless a gap was asked for. Elsewhere only the clip goes.
+    if chosen.count == 1 {
+      commit(["do": "remove", "clip": chosen[0], "ripple": ripple && onMain(chosen[0])])
+    } else if ripple {
+      commit(["do": "delete", "clips": chosen])
+    } else {
+      commit(chosen.map { ["do": "remove", "clip": $0, "ripple": false] as Object })
+    }
+  }
+  func nudge(_ by: Int) {
+    let ids = timeline.chosen
+    var clips = (project?.edit.tracks.flatMap(\.clips) ?? []).filter { ids.contains($0.id) }
+    guard !clips.isEmpty else {
+      report(problem("Select a timeline clip first."))
+      return
+    }
+    guard let project, clips.allSatisfy({ $0.start + by >= 0 }) else { return }
+    // The one in front moves first, so the others have somewhere to go.
+    clips.sort { by > 0 ? $0.start > $1.start : $0.start < $1.start }
+    let moves: [Object] = clips.map {
+      ["do": "move", "clip": $0.id, "start": Double($0.start + by) / 30, "carry": clips.count == 1 && onMain($0.id)]
+    }
+    let first = timeline.selected
+    work("Saving edit…", done: { [weak self] in self?.timeline.select(ids, first: first) }) { root in
+      try project.change(root, actions: moves)
+    }
+  }
+  func selectClipHere() {
+    guard let clip = project?.edit.clip(at: editFrame) else { return }
+    timeline.range = nil
+    timeline.selected = clip.id
+    timeline.needsDisplay = true
+  }
+  @discardableResult func copyClip() -> Bool {
+    guard let root, !timeline.chosen.isEmpty,
+      let found = try? Project.copies(root, clips: timeline.chosen), !found.isEmpty
+    else {
+      report(problem("Select a timeline clip first."))
+      return false
+    }
+    clipboard = found
+    say("Copied")
+    return true
+  }
+  func cutSelected() {
+    guard !busy && !chatting else { return }
+    // Cut takes the selected clips, not a marked stretch.
+    timeline.range = nil
+    if copyClip() { removeClip() }
+  }
+  func pasteClips() {
+    guard !clipboard.isEmpty else {
+      report(problem("Copy a clip first."))
+      return
+    }
+    let f = editFrame
+    commit(["do": "paste", "copies": clipboard, "at": Double(f) / 30], at: f)
+  }
+  func toggleMarker() {
+    commit(["do": "marker", "at": Double(editFrame) / 30])
+  }
+  /// Blends the selected main clip, or the one starting nearest the playhead, with the one before.
+  func addDissolve() {
+    let f = editFrame
+    let clips = Array((project?.edit.main?.clips ?? []).dropFirst())
+    guard
+      let clip = clips.first(where: { $0.id == timeline.selected })
+        ?? clips.min(by: { abs($0.start - f) < abs($1.start - f) })
+    else {
+      report(problem("A dissolve needs a clip before it on the main track."))
+      return
+    }
+    commit(["do": "set", "clip": clip.id, "style": ["dissolve": 1.0]], keep: clip.id)
+  }
+  func goToEdit(_ way: Int) {
+    // In the footage, Up and Down step through the files.
+    if activeSource && page == .edit {
+      guard viewed == nil, let i = browser.media.firstIndex(where: { $0.id == browser.selected }),
+        browser.media.indices.contains(i + way)
+      else { return }
+      choose(browser.media[i + way].id, nil)
+      browser.scrollToVisible(
+        NSRect(x: 0, y: CGFloat(i + way) * browser.row, width: 1, height: browser.row))
+      return
+    }
+    guard let edit = project?.edit else { return }
+    let edits = edit.edits(with: timeline.selected)
+    let here = program.cursorFrame
+    let last = max(0, program.length - 1)
+    let next = way < 0 ? edits.last { $0 < here } : edits.first { min($0, last) > here }
+    if let next { jump(false, next) }
+  }
+  /// Connects the marked footage over the video at the playhead, or writes it over the main track.
+  func put(_ how: String) {
+    guard viewed == nil else {
+      report(problem("Another version can be added to the end or inserted."))
+      return
+    }
+    guard let m = selected, let mark = marks[m.id], mark.hi > mark.lo else {
+      report(problem("Pick a clip on the left first."))
+      return
+    }
+    let f = editFrame
+    commit(
+      [
+        "do": "put", "how": how, "media": m.id, "at": Double(f) / 30, "from": Double(mark.lo) / 30,
+        "to": Double(mark.hi) / 30,
+      ], at: f)
   }
   /// Moves in on the picture at the playhead for two seconds, or takes that away.
   func zoomPicture(_ clip: Clip, percent: Int) {
@@ -1288,6 +1620,7 @@ final class Editor: Surface {
   // The chat panel: hidden until asked for, so it does not crowd the editor.
   func toggleChat() {
     guard project != nil else { return }
+    if inspecting && chat.isHidden { toggleInspector() }
     chat.isHidden.toggle()
     if let window {
       let narrowest: CGFloat = chat.isHidden ? 1000 : 1240

@@ -4,7 +4,8 @@ namespace red
 /// `Append` goes after the last clip. `Insert` pushes the rest of the video later to make room at the
 /// playhead. `Layer` goes over what is there, on a track of its own. `Overwrite` replaces the main
 /// track from the playhead, and nothing moves.
-@derive(Copy, Eq, Show)
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "snake_case")
 pub enum How { Append, Insert, Layer, Overwrite }
 
 pub fn How.past(h: How) -> str {
@@ -76,6 +77,8 @@ pub fn Edit.put(mut e: Edit, how: How, media: u64, at: i64, from: i64, to: i64) 
 priv fn spans(e: Edit, ti: u64) -> Vec<(u64, i64, i64)> { [(c.media, c.start, c.len) for c in e.tracks[ti].clips] }
 
 /// A clip taken from the timeline, to be put down again.
+@derive(Eq, Show, std.Json)
+@std.Json(deny_unknown_fields)
 pub struct Copied { pub clip: Clip, pub track: u64 }
 
 /// The clips named, in timeline order, as they can be pasted.
@@ -263,5 +266,25 @@ test "add, insert, layer and overwrite each keep what they should" {
         let tracks = e.tracks.len()
         let _ = e.put(.Layer, 11, 20, 0, 30)?
         assert e.tracks.len() == tracks + 1 && e.fault() is .None
+    } catch { Refused { why } => { assert why == "" } }
+}
+
+test "connect, overwrite, paste and markers arrive as changes from another window" {
+    let e = Edit.start(.Youtube)
+    e.media.push(Media { id: 10, name: "a", path: "footage/a.mp4", kind: .Video, frames: 900, w: 16, h: 9, sound: true })
+    e.next_id = 20
+    try {
+        e.apply(.Put { how: .Append, media: 10, at: 0.0, from: 0.0, to: 2.0 })?
+        e.apply(.Put { how: .Layer, media: 10, at: 1.0, from: 0.0, to: 0.5 })?
+        assert spans(e, 0) == [(10u64, 0i64, 60i64)] && spans(e, 1) == [(10u64, 30i64, 15i64)]
+        e.apply(.Put { how: .Overwrite, media: 10, at: 0.5, from: 3.0, to: 3.5 })?
+        assert spans(e, 0) == [(10u64, 0i64, 15i64), (10, 15, 15), (10, 30, 30)]
+        let held = e.lift_copies([e.tracks[0].clips[1].id])
+        e.apply(.Paste { copies: held, at: 1.0 })?
+        assert e.length() == 75 && e.fault() is .None
+        e.apply(.Marker { at: 1.0 })?
+        assert e.markers == [30i64]
+        e.apply(.Marker { at: 1.0 })?
+        assert e.markers.is_empty()
     } catch { Refused { why } => { assert why == "" } }
 }

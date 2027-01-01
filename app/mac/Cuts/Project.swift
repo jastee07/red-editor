@@ -114,6 +114,7 @@ struct Track: Decodable {
 struct Edit: Decodable {
     let media: [Media], tracks: [Track], format: String, next_id: Int
     let fonts: [Font]?
+  let markers: [Int]?
     struct Font: Decodable { let name: String, file: String }
     var main: Track? { tracks.first { $0.kind == "video" } }
     var length: Int {
@@ -158,7 +159,19 @@ struct Project: Decodable {
         try JSONDecoder().decode(
             Self.self, from: Data(contentsOf: root.appendingPathComponent(".red/project.json")))
     }
-    func change(_ root: URL, action: Object?, redo: Bool = false) throws {
+    /// The open version's clips as they are saved, with their tracks, so that a copy keeps every setting.
+  static func copies(_ root: URL, clips: Set<Int>) throws -> [Object] {
+    let data = try Data(contentsOf: root.appendingPathComponent(".red/project.json"))
+    let edit = (try JSONSerialization.jsonObject(with: data) as? Object)?["edit"] as? Object
+    var found = [Object]()
+    for track in edit?["tracks"] as? [Object] ?? [] {
+      for clip in track["clips"] as? [Object] ?? [] where clips.contains(clip["id"] as? Int ?? -1) {
+        found.append(["clip": clip, "track": track["id"] ?? 0])
+      }
+    }
+    return found
+  }
+  func change(_ root: URL, action: Object?, redo: Bool = false) throws {
         try change(root, actions: action.map { [$0] }, redo: redo)
     }
     /// Several actions are one step to undo. None at all means undo, or redo.

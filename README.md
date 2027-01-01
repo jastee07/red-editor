@@ -77,7 +77,26 @@ Keys are not printed in the window. Point at a button to see its key, or open **
 - With a picture clip selected, **Clip ▸ Mask** puts a rectangle, ellipse or drawn mask on the selected clip, to show only that part or to blur it. Drag its points in the viewer. **Add a mask key here** makes it move: after that, each change at another moment is a new key. **Wipe in** is a ready-made one.
 - For a title behind a person, choose **Copy to a layer above the titles** and draw a mask around them. Red does not find the outline for you. Check the result in the export.
 - Drag down from the filmstrip or yellow selection to a lane. You can also drag the filename. Release outside a lane to cancel. **Add to video** (**E**) appends to Main, or to Music for a sound. **Insert at playhead** (**W**) inserts at the timeline playhead and shifts later edits. Use a free space for B-roll or audio.
-- Click either viewer or press Tab to switch focus. Space plays or pauses at normal speed. **L** plays, and each further press goes to 2×, 4× and 8×. **J** does the same backwards, and **K** stops. Voices keep their pitch. Left and Right step one frame, Shift steps one second. Click or drag on the lower timeline to seek. Use + and − to zoom.
+- The timeline works from Final Cut Pro's keys. **Skimming** (**S**) shows the frame under the pointer without moving the playhead, and the keys below act there. Otherwise they act at the playhead. The **Trim** tool rolls an edit or slips a clip. **Delete** removes a marked range and closes up; **Shift+Delete** leaves a gap.
+
+  | To do this | Press |
+  | --- | --- |
+  | Select, Trim, Blade and Range tools | A, T, B, R |
+  | Mark a range on the timeline, take the clip here | I and O, X |
+  | Select more clips, every clip | Cmd-click or drag a box, Cmd+A |
+  | Show or hide the inspector | Cmd+4 |
+  | Blade at the playhead, blade every track | Cmd+B, Cmd+Shift+B |
+  | Trim the start or end to the playhead | Option+[ or Option+] |
+  | Connect over the video, insert, append, overwrite | Q, W, E, D |
+  | Delete and close the gap, replace with a gap | Delete, Shift+Delete |
+  | Nudge the selected clip one frame | , or . |
+  | Copy, cut, paste at the playhead | Cmd+C, Cmd+X, Cmd+V |
+  | Select the clip here, add or remove a marker | C, M |
+  | Cross dissolve | Cmd+T |
+  | Previous or next edit, start, end | Up, Down, Home, End |
+  | Snapping, zoom to fit | N, Shift+Z |
+
+- Click either viewer or press Tab to switch focus. Space plays or pauses at normal speed. **L** plays, and each further press goes to 2×, 4× and 8×. **J** does the same backwards, and **K** stops. Voices keep their pitch. Left and Right step one frame, Shift steps ten. Click or drag on the lower timeline to seek. Use + and − to zoom.
 - Cuts previews basic video cuts, B-roll, track audio, titles, the project's shape and each clip's crop or bars. It does not reproduce every effect. Export uses the Red engine and original paths.
 
 The viewer headers show which video is loaded. **Proxy** means every video segment uses a proxy. **Mixed** means the timeline combines proxy and original video. **Original** means the viewer uses source video.

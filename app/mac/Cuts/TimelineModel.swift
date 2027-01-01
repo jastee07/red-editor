@@ -26,12 +26,16 @@ extension Edit {
 }
 
 enum Part { case start, middle, end }
+/// What a click on the timeline does, as in Final Cut: select and drag, or cut.
+enum Tool: Int { case select, trim, blade, range }
 
 /// Where a dragged clip would land, and the edit that puts it there.
 struct Change {
   let action: Object
   let track: Int, start: Int, len: Int
   var problem: String?
+  /// What the drag is doing, shown beside the pointer.
+  var note: String?
 }
 
 /// `at`, moved onto a mark no more than `reach` frames away.
@@ -46,7 +50,9 @@ extension Edit {
   /// the gap, and moving a Main clip takes the layers that start over it along.
   func drag(clip id: Int, part: Part, by: Int, onto: Int?, pointer: Int, playhead: Int, reach: Int) -> Change? {
     guard let source = track(of: id), let c = source.clips.first(where: { $0.id == id }) else { return nil }
-    let marks = [0, playhead] + tracks.flatMap(\.clips).filter { $0.id != id }.flatMap { [$0.start, $0.end] }
+    let others = tracks.flatMap(\.clips).filter { $0.id != id }
+    var marks: [Int] = [0, playhead] + (markers ?? [])
+    marks += others.flatMap { [$0.start, $0.end] }
     let ripple = source.id == main?.id
     // How far a file reaches each way. Words, graphics and photos have no end of their own.
     let file = media(c.media).flatMap { $0.kind == "image" || $0.frames == 0 ? nil : $0 }
@@ -106,5 +112,41 @@ extension Edit {
         action: ["do": "trim", "clip": id, "end": Double(to) / 30, "ripple": ripple],
         track: source.id, start: c.start, len: to - c.start)
     }
+  }
+}
+
+extension Edit {
+  /// The clip the playhead is on: the main track's, or else the topmost one there.
+  func clip(at f: Int) -> Clip? {
+    main?.clips.first { $0.start <= f && f < $0.end }
+      ?? rows.lazy.compactMap { $0.clips.first { $0.start <= f && f < $0.end } }.first
+  }
+  /// Where one clip gives way to the next on the main track and the selected clip's track.
+  func edits(with selected: Int) -> [Int] {
+    let lanes = [main, track(of: selected)].compactMap { $0 }
+    return Set([0, length] + lanes.flatMap(\.clips).flatMap { [$0.start, $0.end] }).sorted()
+  }
+}
+
+extension Edit {
+  /// The Trim tool: dragging an edit between two clips rolls it, and dragging a clip's middle slips
+  /// what it shows. Nil when this drag is neither, so the ordinary trim applies.
+  func retrim(clip id: Int, part: Part, by: Int) -> Change? {
+    guard let track = track(of: id), let c = track.clips.first(where: { $0.id == id }) else { return nil }
+    if part == .middle {
+      if by == 0 { return nil }
+      // Dragging right shows what came earlier, as if the footage itself were being pulled.
+      return Change(
+        action: ["do": "slip", "clip": id, "by": Double(-by) / 30], track: track.id, start: c.start, len: c.len,
+        note: String(format: "Slip %+d frames", -by))
+    }
+    let before = part == .start ? track.clips.first { $0.end == c.start } : c
+    let after = part == .start ? c : track.clips.first { $0.start == c.end }
+    guard let left = before, let right = after else { return nil }
+    let to = min(max(left.end + by, left.start + 1), right.end - 1)
+    if to == left.end { return nil }
+    return Change(
+      action: ["do": "roll", "clip": left.id, "to": Double(to) / 30], track: track.id, start: to, len: 0,
+      note: String(format: "Roll %+d frames", to - left.end))
   }
 }

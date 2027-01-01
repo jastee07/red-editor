@@ -18,7 +18,7 @@ final class ShortcutList: Surface {
     return out
   }
   private func order(_ c: Command) -> Int {
-    let groups = ["Watch and move", "Edit", "From the footage", "Project and view"]
+    let groups = ["Watch and move", "Tools", "Edit", "From the footage", "Project and view"]
     return (groups.firstIndex(of: c.group) ?? 0) * 100 + (Command.allCases.firstIndex(of: c) ?? 0)
   }
   var height: CGFloat { CGFloat(rows.count) * row + 8 }

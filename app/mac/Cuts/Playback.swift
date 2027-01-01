@@ -287,6 +287,12 @@ final class Monitor: NSView {
         moved()
         drain()
     }
+    /// Shows another frame without moving the playhead. Nil goes back to the playhead.
+    func skim(_ target: Int?) {
+        guard length > 0, !playing else { return }
+        pending = max(0, min(length - 1, target ?? cursorFrame))
+        drain()
+    }
     // At most one decoder request in flight. Mouse events replace stale work.
     private func drain() {
         guard !seeking, let next = pending else { return }
