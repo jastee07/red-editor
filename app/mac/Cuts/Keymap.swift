@@ -17,19 +17,20 @@ enum Command: String, CaseIterable {
   case CutsFullScreen, CutsGoTo, CutsDuration, CutsIndex
   case CutsEnable, CutsSolo, CutsPosition, CutsTrimSelection
   case CutsFavorite, CutsUnrate, CutsHideRejected, CutsFavoritesOnly
+  case CutsNormalSpeed, CutsFreeze, CutsKeywords
   case Import, Export, ZoomIn, ZoomOut, ZoomFit
   case CutsNew, CutsOpen, CutsNewVersion, CutsSwitchViewer, CutsChat
 
   var group: String {
     switch self {
     case .Play, .Back, .Stop, .Forward, .FrameBack, .FrameForward, .SecondBack, .SecondForward, .PreviousCut,
-      .NextCut, .GoStart, .GoEnd, .CutsPlaySelection, .CutsGoIn, .CutsGoOut, .CutsLoop, .CutsPreviousMarker, .CutsNextMarker, .CutsFullScreen, .CutsGoTo, .CutsIndex, .CutsSolo, .CutsHideRejected, .CutsFavoritesOnly:
+      .NextCut, .GoStart, .GoEnd, .CutsPlaySelection, .CutsGoIn, .CutsGoOut, .CutsLoop, .CutsPreviousMarker, .CutsNextMarker, .CutsFullScreen, .CutsGoTo, .CutsIndex, .CutsSolo, .CutsHideRejected, .CutsFavoritesOnly, .CutsNormalSpeed, .CutsFreeze:
       return "Watch and move"
     case .CutsSelect, .CutsTrim, .CutsBlade, .CutsRange, .CutsPosition, .CutsSkim, .Snapping: return "Tools"
     case .Split, .CutsBladeAll, .TrimStart, .TrimEnd, .Delete, .CutsLift, .CutsNudgeLeft, .CutsNudgeRight,
       .CutsSelectClip, .CutsSelectAll, .CutsMarkClip, .CutsGap, .CutsExtend, .CutsLouder, .CutsQuieter, .CutsTitle, .CutsDetach, .CutsPasteEffects, .CutsDeselect, .CutsDuration, .CutsEnable, .CutsTrimSelection, .Copy, .CutsCut, .Paste, .Marker, .Transition, .Undo, .Redo:
       return "Edit"
-    case .MarkIn, .MarkOut, .ClearMarks, .AppendClip, .InsertClip, .LayerClip, .OverwriteClip, .CutsFavorite, .CutsUnrate:
+    case .MarkIn, .MarkOut, .ClearMarks, .AppendClip, .InsertClip, .LayerClip, .OverwriteClip, .CutsFavorite, .CutsUnrate, .CutsKeywords:
       return "From the footage"
     default: return "Project and view"
     }
@@ -85,6 +86,9 @@ enum Command: String, CaseIterable {
     case .CutsSolo: return "Solo the selected clips"
     case .CutsPosition: return "Position tool"
     case .CutsTrimSelection: return "Trim to the selection"
+    case .CutsNormalSpeed: return "Back to normal speed"
+    case .CutsFreeze: return "Add a freeze frame"
+    case .CutsKeywords: return "Add keywords to footage"
     case .CutsFavorite: return "Favorite this footage"
     case .CutsUnrate: return "Remove the rating"
     case .CutsHideRejected: return "Hide or show rejected footage"
@@ -167,6 +171,9 @@ enum Command: String, CaseIterable {
     case .CutsIndex: return ["cmd+shift+2"]
     case .CutsEnable: return ["v"]
     case .CutsSolo: return ["opt+s"]
+    case .CutsNormalSpeed: return ["shift+n"]
+    case .CutsFreeze: return ["opt+f"]
+    case .CutsKeywords: return ["cmd+shift+k"]
     case .CutsFavorite: return ["f"]
     case .CutsUnrate: return ["u"]
     case .CutsHideRejected: return ["ctrl+h"]
