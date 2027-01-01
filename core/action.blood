@@ -65,6 +65,9 @@ pub enum Action {
     Marker { at: f64 },
     /// Removes several clips at once. The main track closes up over its own.
     Delete { clips: Vec<u64> },
+    /// Moves a clip of the main track to `start` without closing or opening anything else: it leaves
+    /// a gap behind and writes over what it lands on.
+    Position { clip: u64, start: f64 },
     /// Turns clips off, so they keep their place but are not seen or heard, or back on.
     Enable { clips: Vec<u64>, on: bool },
     /// Opens an empty space of `duration` at `at`, moving what follows later. Music stays put.
@@ -238,6 +241,7 @@ priv fn step(mut e: Edit, a: Action) fails { Refused } {
         .Delete { clips } => e.remove_all(clips.clone())?
         .Lift { from, to } => e.clear_main(frames(from), frames(to))?
         .Gap { at, duration } => e.open_gap(frames(at), frames(duration))?
+        .Position { clip, start } => e.position(clip, frames(start))?
         .Enable { clips, on } => {
             for id in clips {
                 let .Some((ti, ci)) = e.find_clip(id) else { fail Refused { why: "There is no clip ${id}." } }

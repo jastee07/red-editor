@@ -67,7 +67,7 @@ extension Edit {
 
 enum Part { case start, middle, end }
 /// What a click on the timeline does, as in Final Cut: select and drag, or cut.
-enum Tool: Int { case select, trim, blade, range }
+enum Tool: Int { case select, trim, blade, range, position }
 
 /// Where a dragged clip would land, and the edit that puts it there.
 struct Change {
