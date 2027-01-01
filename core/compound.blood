@@ -87,7 +87,7 @@ test "clips made one move together, and break apart again" {
     e.media.push(Media { id: 10, name: "a", path: "footage/a.mp4", kind: .Video, frames: 900, w: 16, h: 9, sound: true })
     e.next_id = 20
     try {
-        for from in [0.0, 10.0, 20.0] { e.apply(.Place { media: 10, from: .Some(from), to: .Some(from + 1.0) })? }
+        for from in [0.0f64, 10.0, 20.0] { e.apply(.Place { media: 10, from: .Some(from), to: .Some(from + 1.0) })? }
         let (a, b, c) = (e.tracks[0].clips[0].id, e.tracks[0].clips[1].id, e.tracks[0].clips[2].id)
         assert (try e.apply(.Compound { clips: [a, c] })) is .Err(_)
         assert (try e.apply(.Compound { clips: [a] })) is .Err(_)

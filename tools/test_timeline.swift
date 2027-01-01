@@ -794,14 +794,14 @@ import AppKit
     try settle("turning on") { saved_().main!.clips[0].off != true }
     // Two clips made one are selected, and broken apart, together.
     editor.layoutSubtreeIfNeeded()
-    let pair = Set(saved_().main!.clips.prefix(2).map(\.id))
+    let joined = Set(saved_().main!.clips.prefix(2).map(\.id))
     line.range = nil
-    line.select(pair)
+    line.select(joined)
     type("g", .option)
     try settle("the compound clip") { saved_().main!.clips.prefix(2).allSatisfy { ($0.group ?? 0) > 0 } }
     editor.layoutSubtreeIfNeeded()
     line.selected = saved_().main!.clips[0].id
-    precondition(line.chosen == pair, "A compound clip selected \(line.chosen), not \(pair)")
+    precondition(line.chosen == joined, "A compound clip selected \(line.chosen), not \(joined)")
     try picture(editor, "compound")
     type("g", [.command, .shift])
     try settle("breaking it apart") { saved_().main!.clips.allSatisfy { ($0.group ?? 0) == 0 } }
