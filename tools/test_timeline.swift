@@ -726,6 +726,9 @@ import AppKit
     line.selected = other.id
     type("v", [.command, .option])
     try settle("pasting effects") { saved_().main!.clips[1].brightness == 130 }
+    // A click on the timeline makes it the side the keys act on.
+    line.seek(0)
+    try wait("frame 0") { viewer.cursorFrame == 0 }
     line.range = 30..<60
     type("i", .shift)
     try wait("the marked start") { viewer.cursorFrame == 30 }
