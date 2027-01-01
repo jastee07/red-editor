@@ -139,6 +139,7 @@ final class Browser: RangeSurface {
   var proxies = Set<Int>()
   /// 1 for a favorite, -1 for a rejected file.
   var ratings = [Int: Int]()
+  var keywords = [Int: String]()
   var choose: (Int, Double?) -> Void = { _, _ in }
   var images = [Int: [Int: NSImage]]()
   var hover: CGPoint?
@@ -183,7 +184,8 @@ final class Browser: RangeSurface {
       let mark = ratings[m.id] ?? 0
       label((mark > 0 ? "★ " : mark < 0 ? "✕ " : "") + m.name, 12, y + 71, w, mark < 0 ? accent : .white)
       let badge = proxies.contains(m.id) ? "Proxy" : m.kind == "video" ? "\(m.h)p" : m.kind == "image" ? "Photo" : m.kind
-      label("\(stamp(m.length))    ·    \(badge)", 12, y + 89, w, detail, 11, mono: true)
+      let words = keywords[m.id].map { "    ·    " + $0 } ?? ""
+      label("\(stamp(m.length))    ·    \(badge)\(words)", 12, y + 89, w, detail, 11, mono: true)
     }
   }
   override func mouseExited(with e: NSEvent) {

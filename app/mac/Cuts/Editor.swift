@@ -112,6 +112,8 @@ final class Editor: Surface {
   private var lastError = ""
   private var observer: Any?
   let meter = Meter()
+  /// Narrows the footage to names and keywords holding what is typed.
+  let search = NSSearchField()
   private var hideRejected = true, favoritesOnly = false
   private var released: Any?
   /// K held down makes J and L step a frame at a time.
@@ -260,6 +262,12 @@ final class Editor: Surface {
     toolPick.action = #selector(chooseTool)
     addSubview(toolPick)
     addSubview(meter)
+    search.placeholderString = "Search names and keywords"
+    search.controlSize = .small
+    search.target = self
+    search.action = #selector(searched)
+    search.sendsSearchStringImmediately = true
+    addSubview(search)
     sideScroll.hasVerticalScroller = true
     sideScroll.scrollerStyle = .overlay
     sideScroll.drawsBackground = true
@@ -388,7 +396,10 @@ final class Editor: Surface {
     panel.isHidden = editing
     for (i, button) in a.enumerated() { button.isHidden = !editing || (i == 3 && !trimmed) }
     place(tabs, 6, 51, sidebar - 12, 22)
-    let listTop: CGFloat = tab == .footage || tab == .sounds ? 112 : 80
+    let listed = tab == .footage || tab == .sounds
+    let listTop: CGFloat = listed ? 140 : 80
+    search.isHidden = !editing || !listed
+    place(search, 10, 113, sidebar - 20, 22)
     place(addButton, 10, 78, sidebar - 20, 30)
     place(scroll, 0, listTop, sidebar, bottom - 32 - listTop)
     browser.frame = NSRect(
@@ -705,10 +716,14 @@ final class Editor: Surface {
   private func listMedia() {
     let kinds: Set = tab == .sounds ? ["audio"] : ["video", "image"]
     browser.ratings = ratings()
+    browser.keywords = keywords()
+    let typed = search.stringValue.trimmingCharacters(in: .whitespaces)
     browser.media =
       project?.edit.media.filter {
         let mark = browser.ratings[$0.id] ?? 0
         return kinds.contains($0.kind) && (!favoritesOnly || mark > 0) && (!hideRejected || mark >= 0)
+          && (typed.isEmpty || $0.name.localizedCaseInsensitiveContains(typed)
+            || browser.keywords[$0.id]?.localizedCaseInsensitiveContains(typed) == true)
       } ?? []
     browser.empty = tab == .sounds ? "Your sounds and music show here." : "Your footage shows here."
     browser.needsDisplay = true
@@ -758,6 +773,86 @@ final class Editor: Surface {
       }
     }
     return loudest
+  }
+  @objc private func searched() {
+    listMedia()
+    needsLayout = true
+  }
+  private var keywordsFile: URL? { root?.appendingPathComponent(".red/keywords.json") }
+  private func keywords() -> [Int: String] {
+    guard let file = keywordsFile, let data = try? Data(contentsOf: file),
+      let saved = (try? JSONSerialization.jsonObject(with: data)) as? [String: String]
+    else { return [:] }
+    return Dictionary(saved.compactMap { k, v in Int(k).map { ($0, v) } }, uniquingKeysWith: { a, _ in a })
+  }
+  func askKeywords() {
+    guard viewed == nil, browser.selected >= 0 else {
+      report(problem("Pick a clip on the left first."))
+      return
+    }
+    guard
+      let typed = ask(
+        title: "Keywords", "Words to find this footage by, such as interview, outdoors.", keywords()[browser.selected] ?? "")
+    else { return }
+    tag(typed)
+  }
+  func tag(_ typed: String) {
+    guard let file = keywordsFile, browser.selected >= 0 else { return }
+    var all = keywords()
+    let words = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+    all[browser.selected] = words.isEmpty ? nil : words
+    let saved = Dictionary(uniqueKeysWithValues: all.map { ("\($0.key)", $0.value) })
+    do { try JSONSerialization.data(withJSONObject: saved).write(to: file, options: .atomic) } catch {
+      return report(error)
+    }
+    listMedia()
+    say(words.isEmpty ? "Keywords removed" : "Keywords saved")
+  }
+  /// Plays the selected clip, or the one under the playhead, at this percent of its speed.
+  func retime(_ percent: Int) {
+    let at = editFrame
+    guard let clip = selectedClip ?? project?.edit.main?.clips.first(where: { $0.start <= at && at < $0.end }) else {
+      report(problem("Select a timeline clip first."))
+      return
+    }
+    commit(["do": "retime", "clip": clip.id, "percent": percent], keep: clip.id)
+  }
+  /// Holds the picture at the playhead for two seconds, as a still placed into the video.
+  func freezeFrame() {
+    let at = editFrame
+    guard viewed == nil, let root, let edit = project?.edit,
+      let clip = edit.main?.clips.first(where: { $0.start <= at && at < $0.end }), let m = edit.media(clip.media),
+      m.kind == "video", clip.speed_keys?.isEmpty != false
+    else {
+      report(problem("Put the playhead on a video clip first."))
+      return
+    }
+    let frame = clip.src_in + (at - clip.start) * clip.speed / 100
+    let folder = root.appendingPathComponent("freeze frames")
+    let still = folder.appendingPathComponent("\((m.name as NSString).deletingPathExtension) frame \(frame).png")
+    let before = Set(edit.media.map(\.id))
+    let source = m.file(root)
+    work(
+      "Adding the freeze frame…",
+      done: { [weak self] in
+        guard let self, let added = self.project?.edit.media.first(where: { !before.contains($0.id) && $0.kind == "image" })
+        else { return }
+        self.commit(
+          ["do": "put", "how": "insert", "media": added.id, "at": Double(at) / 30, "from": 0.0, "to": 2.0], at: at)
+      }
+    ) { root in
+      let reader = AVAssetImageGenerator(asset: AVURLAsset(url: source))
+      reader.appliesPreferredTrackTransform = true
+      reader.requestedTimeToleranceBefore = .zero
+      reader.requestedTimeToleranceAfter = .zero
+      let picture = try reader.copyCGImage(at: CMTime(value: CMTimeValue(frame), timescale: 30), actualTime: nil)
+      guard let png = NSBitmapImageRep(cgImage: picture).representation(using: .png, properties: [:]) else {
+        throw problem("Could not save the frame.")
+      }
+      try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+      try png.write(to: still, options: .atomic)
+      try run(engine, ["ingest", root.path, still.path])
+    }
   }
   private func loadTemplates() {
     guard let root else { return }
@@ -1322,6 +1417,9 @@ final class Editor: Surface {
     case .CutsSolo: toggleSolo()
     case .CutsPosition: use(.position)
     case .CutsTrimSelection: trimToSelection()
+    case .CutsNormalSpeed: retime(100)
+    case .CutsFreeze: freezeFrame()
+    case .CutsKeywords: askKeywords()
     case .CutsFavorite: rate(1)
     case .CutsUnrate: rate(0)
     case .CutsHideRejected: toggleRejected()
@@ -1614,6 +1712,12 @@ final class Editor: Surface {
         ("Solo", { [weak self] in self?.toggleSolo() }),
         ("Detach Audio", { [weak self] in self?.detachSound() }),
         ("Cross Dissolve", { [weak self] in self?.addDissolve() }),
+        nil,
+        ("Slow Motion (50%)", { [weak self] in self?.retime(50) }),
+        ("Normal Speed", { [weak self] in self?.retime(100) }),
+        ("Fast (2×)", { [weak self] in self?.retime(200) }),
+        ("Add Freeze Frame", { [weak self] in self?.freezeFrame() }),
+        nil,
         ("Show Inspector", { [weak self] in if self?.inspecting == false { self?.toggleInspector() } }),
       ]
     } else {

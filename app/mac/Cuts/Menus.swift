@@ -186,6 +186,9 @@ final class MenuBar: NSObject, NSMenuDelegate, NSMenuItemValidation {
     add(marking, "Play Full Screen", .CutsFullScreen, ready: { [weak self] in self?.open == true }) { [weak self] in self?.editor.toggleFullScreen() }
     add(marking, "Enable or Disable Clip", ready: { [weak self] in self?.clip == true }) { [weak self] in self?.editor.toggleEnabled() }
     add(marking, "Solo", ready: cutting) { [weak self] in self?.editor.toggleSolo() }
+    add(marking, "Keywords…", ready: cutting) { [weak self] in self?.editor.askKeywords() }
+    add(marking, "Add Freeze Frame", ready: cutting) { [weak self] in self?.editor.freezeFrame() }
+    add(marking, "Normal Speed", ready: cutting) { [weak self] in self?.editor.retime(100) }
     add(marking, "Favorite", ready: cutting) { [weak self] in self?.editor.rate(1) }
     add(marking, "Reject", ready: cutting) { [weak self] in self?.editor.rate(-1) }
     add(marking, "Remove Rating", ready: cutting) { [weak self] in self?.editor.rate(0) }
