@@ -128,6 +128,7 @@ pub fn Model.message_for(s: Model, command: Command) -> Option<Msg> {
         .GoStart => .Seek { at: 0 }
         .GoEnd => .Seek { at: s.shown.length() }
         .Split => .Split
+        .CutsBladeAll => .BladeAll
         .TrimStart => .Trim { start: true }
         .TrimEnd => .Trim { start: false }
         .Delete => .Remove

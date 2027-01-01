@@ -113,7 +113,7 @@ test "an agent sees markers, footage that is waiting and the new actions" {
     assert red.timeline(e).contains("Markers, in seconds: 1\n")
     for (name, _, schema) in red.tool_list() {
         if name == "edit" {
-            for one in ["put", "marker", "delete", "lift", "gap", "enable", "compound", "break_apart", "move_compound", "position", "roll", "slip"] { assert schema.contains("\"const\":\"${one}\"") }
+            for one in ["put", "blade_all", "marker", "delete", "lift", "gap", "enable", "compound", "break_apart", "move_compound", "position", "roll", "slip"] { assert schema.contains("\"const\":\"${one}\"") }
         }
         if name == "plan_edit" { assert !schema.contains(r#""const":"put""#) }
     }

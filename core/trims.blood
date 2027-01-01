@@ -91,6 +91,24 @@ priv fn two_clips() -> Edit {
 
 priv fn main_spans(e: Edit) -> Vec<(i64, i64, i64)> { [(c.start, c.len, c.src_in) for c in e.tracks[0].clips] }
 
+test "blade all skips boundaries and splits overlapping tracks once" {
+    let e = two_clips()
+    try {
+        e.apply(.Place { media: 10, to: .Some(4.0) })?
+        e.apply(.Text { text: "Title", start: 1.0, duration: 2.0 })?
+        e.apply(.BladeAll { at: 1.0 })?
+        assert main_spans(e) == [(0i64, 30i64, 0i64), (30, 90, 30)]
+        let before = e.clone()
+        assert (try e.apply(.BladeAll { at: 1.0 })) is .Err(_)
+        assert e == before
+        e.apply(.BladeAll { at: 2.0 })?
+        assert main_spans(e) == [(0i64, 30i64, 0i64), (30, 30, 30), (60, 60, 60)]
+        let titles: u64 = 0
+        for t in e.tracks { if t.kind == .Text { titles += t.clips.len() } }
+        assert titles == 2 && e.length() == 120
+    } catch { Refused { why } => { assert why == "" } }
+}
+
 test "a gap opens in the middle of a clip and pushes the rest later" {
     let e = two_clips()
     try {

@@ -45,6 +45,7 @@ pub enum Msg {
     Drag { x: f64 }
     Release
     Split
+    BladeAll
     Remove
     Undo
     Redo
@@ -667,7 +668,7 @@ pub fn update(mut s: Model, move m: Msg, mut c: ui.Cmds<Msg>) needs { std.sys.Fs
         _ => ()
     }
     match m {
-        .Play | .Faster | .Use { .. } | .Split | .Trim { .. } | .Copy | .Paste | .Duplicate | .Fade { .. } | .Blend | .Speed { .. } | .Separate | .AddTitle | .NewTrack { .. } | .Mark | .Effect { .. } | .Kit { .. } | .Remove | .Undo | .Redo | .Seek { .. } | .FitZoom =>
+        .Play | .Faster | .Use { .. } | .Split | .BladeAll | .Trim { .. } | .Copy | .Paste | .Duplicate | .Fade { .. } | .Blend | .Speed { .. } | .Separate | .AddTitle | .NewTrack { .. } | .Mark | .Effect { .. } | .Kit { .. } | .Remove | .Undo | .Redo | .Seek { .. } | .FitZoom =>
             c.focus(ui.key("root").child("work").child("bench").child("field"))
         _ => ()
     }
@@ -918,6 +919,7 @@ pub fn update(mut s: Model, move m: Msg, mut c: ui.Cmds<Msg>) needs { std.sys.Fs
                 s.take(move p)
             } catch { Refused { why } => { s.notice = why.clone(); s.shown = s.project.edit.clone() } }
         }
+        .BladeAll => s.act("Blade every track", [.BladeAll { at: seconds(s.at) }])
         .Split => {
             let id = s.under()
             if id == 0 { s.notice = "Put the playhead on a clip first."; return }

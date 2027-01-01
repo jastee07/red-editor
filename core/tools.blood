@@ -175,6 +175,7 @@ pub fn tool_list() -> Vec<(str, str, str)> {
         {"type":"object","additionalProperties":false,"required":["do","clip","to"],"description":"Roll: move the cut between this clip and the one that starts where it ends. The video keeps its length","properties":{"do":{"const":"roll"},CLIP,"to":{"type":"number","description":"Where the cut goes, in seconds of the video"}}},
         {"type":"object","additionalProperties":false,"required":["do","clip","by"],"description":"Slip: show footage from later in the file (negative: earlier) without moving or resizing the clip","properties":{"do":{"const":"slip"},CLIP,"by":{"type":"number","description":"Seconds"}}},
         {"type":"object","additionalProperties":false,"required":["do","from","to"],"description":"Take a stretch out of the whole video and close the gap. Music stays whole.","properties":{"do":{"const":"cut"},"from":{"type":"number"},"to":{"type":"number"}}},
+        {"type":"object","additionalProperties":false,"required":["do","at"],"description":"Split every clip crossing this timeline time in seconds, including hidden and muted tracks. Skip gaps and existing cuts.","properties":{"do":{"const":"blade_all"},"at":{"type":"number"}}},
         {"type":"object","additionalProperties":false,"required":["do","clip","at"],"description":"Split a clip in two. The left part keeps the id.","properties":{"do":{"const":"split"},CLIP,"at":{"type":"number"}}},
         {"type":"object","additionalProperties":false,"required":["do","clip"],"description":"Move a clip's edges, in seconds of the video. ripple closes or opens the gap on every track.","properties":{"do":{"const":"trim"},CLIP,"start":{"type":"number"},"end":{"type":"number"},"ripple":{"type":"boolean"}}},
         {"type":"object","additionalProperties":false,"required":["do","clip","start"],"properties":{"do":{"const":"move"},CLIP,"start":{"type":"number"},"track":{"type":"integer"},"carry":{"type":"boolean","description":"On the main track, the layers over the clip move with it"}}},
@@ -1096,6 +1097,7 @@ priv fn action_kind(a: Action) -> str {
         .Place { .. } => "place"
         .Text { .. } => "text"
         .Graphic { .. } => "graphic"
+        .BladeAll { .. } => "blade_all"
         .Split { .. } => "split"
         .Put { .. } => "put"
         .Paste { .. } => "paste"
@@ -1153,6 +1155,7 @@ priv fn action_about(a: Action) -> str {
         .Gap { at, duration } => "Insert a ${decimal(duration, 2)}s gap at ${decimal(at, 2)}"
         .Roll { clip, to } => "Roll the edit after clip ${clip} to ${decimal(to, 2)}"
         .Slip { clip, by } => "Slip clip ${clip} by ${decimal(by, 2)}s"
+        .BladeAll { at } => "Blade every track at ${decimal(at, 2)}"
         .Split { clip, at } => "Split clip ${clip} at ${decimal(at, 2)}"
         .Trim { clip, .. } => "Trim clip ${clip}"
         .Move { clip, start, .. } => "Move clip ${clip} to ${decimal(start, 2)}"

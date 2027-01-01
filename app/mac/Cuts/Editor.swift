@@ -1975,11 +1975,7 @@ final class Editor: Surface {
     commit(["do": "split", "clip": clip.id, "at": Double(f) / 30])
   }
   func bladeAll() {
-    let f = editFrame
-    let cuts: [Object] = (project?.edit.tracks.flatMap(\.clips) ?? []).filter { $0.start < f && f < $0.end }.map {
-      ["do": "split", "clip": $0.id, "at": Double(f) / 30]
-    }
-    if cuts.isEmpty { report(problem("Place the playhead inside a clip.")) } else { commit(cuts) }
+    commit(["do": "blade_all", "at": Double(editFrame) / 30])
   }
   func trimToPlayhead(start: Bool) {
     let f = editFrame

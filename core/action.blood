@@ -56,6 +56,7 @@ pub enum Action {
         style: Style = Style {}
     },
     Split { clip: u64, at: f64 },
+    BladeAll { at: f64 },
     /// Puts part of a file down the way an editor asks for it: at the end, inserted at `at`, on a
     /// layer of its own over `at`, or over the main track from `at`. `from` and `to` are in the file.
     Put { how: How, media: u64, at: f64, from: f64, to: f64 },
@@ -259,6 +260,18 @@ priv fn step(mut e: Edit, a: Action) fails { Refused } {
         }
         .Roll { clip, to } => e.roll(clip, frames(to))?
         .Slip { clip, by } => e.slip(clip, frames(by))?
+        .BladeAll { at } => {
+            let frame = frames(at)
+            let cut = false
+            for ti in 0..e.tracks.len() {
+                let .Some(ci) = e.tracks[ti].clip_at(frame) else { continue }
+                if e.tracks[ti].clips[ci].start == frame { continue }
+                let new = e.new_id()
+                split_at(mut e.tracks[ti], ci, frame, new)
+                cut = true
+            }
+            if !cut { fail Refused { why: "Place the playhead inside a clip." } }
+        }
         .Split { clip, at } => {
             let _ = split(mut e, clip, frames(at))?
         }
