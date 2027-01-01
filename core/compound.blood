@@ -13,7 +13,9 @@ pub fn Edit.compound(mut e: Edit, ids: Vec<u64>) fails { Refused } {
     for t in e.tracks { for c in t.clips { if ids.contains(c.id) || joined.contains(c.group) { members.push(c.id) } } }
     if members.len() < 2 { fail Refused { why: "Select two or more clips first." } }
     if e.tracks.find_index({ t => t.kind == .Video }) is .Some(main) {
-        let (first, last, count) = (0, 0, 0)
+        let first: u64 = 0
+        let last: u64 = 0
+        let count: u64 = 0
         for ci in 0..e.tracks[main].clips.len() {
             if !members.contains(e.tracks[main].clips[ci].id) { continue }
             if count == 0 { first = ci }
