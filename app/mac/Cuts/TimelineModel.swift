@@ -25,6 +25,28 @@ extension Edit {
   }
 }
 
+/// A time typed as Final Cut takes it: digits read from the right as frames, seconds and minutes, so
+/// "1000" is ten seconds. A full stop adds two zeros, and a leading + or - moves by that much.
+func timecode(_ text: String) -> (sign: Int, frames: Int)? {
+  var rest = Substring(text.trimmingCharacters(in: .whitespaces))
+  let sign = rest.first == "+" ? 1 : rest.first == "-" ? -1 : 0
+  if sign != 0 { rest = rest.dropFirst() }
+  if rest.hasSuffix(".") { rest = rest.dropLast() + ":00" }
+  var parts = rest.split(omittingEmptySubsequences: false) { $0 == ":" || $0 == "." }.map(String.init)
+  if parts.count == 1 {
+    var digits = parts[0]
+    parts = []
+    while digits.count > 2 {
+      parts.insert(String(digits.suffix(2)), at: 0)
+      digits.removeLast(2)
+    }
+    parts.insert(digits, at: 0)
+  }
+  guard parts.count <= 4, parts.allSatisfy({ !$0.isEmpty && $0.count <= 6 && $0.allSatisfy(\.isNumber) }) else { return nil }
+  let frames = zip(parts.reversed(), [1, 30, 1800, 108_000]).reduce(0) { $0 + Int($1.0)! * $1.1 }
+  return (sign, frames)
+}
+
 enum Part { case start, middle, end }
 /// What a click on the timeline does, as in Final Cut: select and drag, or cut.
 enum Tool: Int { case select, trim, blade, range }

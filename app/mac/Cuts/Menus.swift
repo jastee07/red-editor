@@ -182,6 +182,9 @@ final class MenuBar: NSObject, NSMenuDelegate, NSMenuItemValidation {
     add(marking, "Set Start", ready: cutting) { [weak self] in self?.editor.markHere("i") }
     add(marking, "Set End", ready: cutting) { [weak self] in self?.editor.markHere("o") }
     add(marking, "Use Whole Clip", ready: cutting) { [weak self] in self?.editor.markHere("x") }
+    add(marking, "Play Full Screen", .CutsFullScreen, ready: { [weak self] in self?.open == true }) { [weak self] in self?.editor.toggleFullScreen() }
+    add(marking, "Move Playhead…", ready: cutting) { [weak self] in self?.editor.askTime() }
+    add(marking, "Change Duration…", ready: cutting) { [weak self] in self?.editor.askDuration() }
     add(marking, "Previous Marker", ready: cutting) { [weak self] in self?.editor.goToMarker(-1) }
     add(marking, "Next Marker", ready: cutting) { [weak self] in self?.editor.goToMarker(1) }
     add(marking, "Deselect All", .CutsDeselect, ready: cutting) { [weak self] in self?.editor.deselect() }

@@ -111,6 +111,10 @@ final class Editor: Surface {
   private var token = UUID().uuidString
   private var lastError = ""
   private var observer: Any?
+  private var released: Any?
+  /// K held down makes J and L step a frame at a time.
+  private var stopHeld = false
+  private(set) var fullScreen: NSPanel?
   private var clicks: Any?
   let chat = ChatPanel()
   private lazy var chatButton = Button("Chat") { [weak self] in self?.toggleChat() }
@@ -309,6 +313,10 @@ final class Editor: Surface {
         self.handles.cancel()
         return nil
       }
+      if e.keyCode == 53 && self.fullScreen != nil {
+        self.toggleFullScreen()
+        return nil
+      }
       // Escape also drops a marked range, and then the selection.
       if e.keyCode == 53 && self.handles.drawing == nil {
         if self.timeline.range != nil {
@@ -330,6 +338,10 @@ final class Editor: Surface {
         return nil
       }
       return self.key(e) ? nil : e
+    }
+    released = NSEvent.addLocalMonitorForEvents(matching: .keyUp) { [weak self] e in
+      if let pressed = chord(e), Keymap.shared.command(for: pressed) == .Stop { self?.stopHeld = false }
+      return e
     }
     Timer.scheduledTimer(withTimeInterval: 0.35, repeats: true) { [weak self] _ in self?.check() }
   }
@@ -1150,6 +1162,11 @@ final class Editor: Surface {
       if let f = timeline.skim { jump(false, f + step) } else { jump(activeSource, active.cursorFrame + step) }
       return true
     }
+    // With K held, each press or repeat of J or L is one frame.
+    if stopHeld && (command == .Back || command == .Forward) {
+      jump(activeSource, active.cursorFrame + (command == .Back ? -1 : 1))
+      return true
+    }
     // Holding a key down repeats only the steps above.
     if e.isARepeat { return true }
     // While recording, the play key ends the take.
@@ -1161,6 +1178,7 @@ final class Editor: Surface {
     case .Play: play(activeSource && timeline.skim == nil)
     case .Back: shuttle(-1)
     case .Stop:
+      stopHeld = true
       active.pause()
       sync()
     case .Forward: shuttle(1)
@@ -1206,6 +1224,9 @@ final class Editor: Surface {
     case .CutsPreviousMarker: goToMarker(-1)
     case .CutsNextMarker: goToMarker(1)
     case .CutsDeselect: deselect()
+    case .CutsFullScreen: toggleFullScreen()
+    case .CutsGoTo: askTime()
+    case .CutsDuration: askDuration()
     case .AppendClip: placeRange(insert: false)
     case .InsertClip: placeRange(insert: true)
     case .Split: split()
@@ -1316,6 +1337,74 @@ final class Editor: Surface {
     work("Saving edit…", done: { [weak self] in self?.timeline.select(ids, first: first) }) { root in
       try project.change(root, actions: changes)
     }
+  }
+  /// The video alone over the whole screen. Keys still go to the editor, and Escape or a click closes it.
+  func toggleFullScreen() {
+    if let shown = fullScreen {
+      shown.orderOut(nil)
+      fullScreen = nil
+      return
+    }
+    guard let screen = window?.screen ?? NSScreen.main else { return }
+    let panel = NSPanel(
+      contentRect: screen.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+    panel.level = NSWindow.Level(rawValue: NSWindow.Level.mainMenu.rawValue + 1)
+    panel.backgroundColor = .black
+    panel.hidesOnDeactivate = true
+    panel.isReleasedWhenClosed = false
+    let view = FullScreenView(frame: NSRect(origin: .zero, size: screen.frame.size))
+    view.show(program.player)
+    view.clicked = { [weak self] in self?.toggleFullScreen() }
+    panel.contentView = view
+    panel.orderFront(nil)
+    fullScreen = panel
+  }
+  private func ask(title: String, _ note: String, _ value: String) -> String? {
+    let alert = NSAlert()
+    alert.messageText = title
+    alert.informativeText = note
+    let field = NSTextField(string: value)
+    field.frame = NSRect(x: 0, y: 0, width: 200, height: 24)
+    alert.accessoryView = field
+    alert.addButton(withTitle: "OK")
+    alert.addButton(withTitle: "Cancel")
+    alert.window.initialFirstResponder = field
+    return alert.runModal() == .alertFirstButtonReturn ? field.stringValue : nil
+  }
+  func askTime() {
+    guard let typed = ask(title: "Move the playhead", "Type a time, such as 1000 for ten seconds, or +15 for 15 frames on.", "")
+    else { return }
+    goTo(typed)
+  }
+  func goTo(_ typed: String) {
+    guard let time = timecode(typed) else {
+      report(problem("Type a time as numbers, such as 1:00:00."))
+      return
+    }
+    jump(false, time.sign == 0 ? time.frames : program.cursorFrame + time.sign * time.frames)
+  }
+  func askDuration() {
+    guard let clip = selectedClip else {
+      report(problem("Select a timeline clip first."))
+      return
+    }
+    guard let typed = ask(title: "Clip length", "Type the new length, or +1. for a second longer.", stamp(clip.len))
+    else { return }
+    setDuration(typed)
+  }
+  func setDuration(_ typed: String) {
+    guard let clip = selectedClip, let time = timecode(typed) else {
+      report(problem("Select a clip and type its length as numbers."))
+      return
+    }
+    let length = time.sign == 0 ? time.frames : clip.len + time.sign * time.frames
+    if length == clip.len { return }
+    guard length > 0 else {
+      report(problem("A clip needs a length."))
+      return
+    }
+    commit(
+      ["do": "trim", "clip": clip.id, "end": Double(clip.start + length) / 30, "ripple": onMain(clip.id)], keep: clip.id)
   }
   var looping: Bool { program.looping }
   func toggleLoop() {
@@ -1923,6 +2012,7 @@ final class Editor: Surface {
     }
   }
   func stop() {
+    if fullScreen != nil { toggleFullScreen() }
     chatRun?.stop(everything: true)
     queue.cancel()
     source.pause()

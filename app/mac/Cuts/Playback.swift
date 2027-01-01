@@ -336,3 +336,21 @@ final class Monitor: NSView {
         }
     }
 }
+
+/// The video's picture for playing full screen.
+final class FullScreenView: NSView {
+    var clicked: () -> Void = {}
+    private let screen = AVPlayerLayer()
+    override init(frame rect: NSRect) {
+        super.init(frame: rect)
+        wantsLayer = true
+        layer?.backgroundColor = NSColor.black.cgColor
+        screen.videoGravity = .resizeAspect
+        screen.frame = bounds
+        layer?.addSublayer(screen)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    func show(_ player: AVPlayer) { screen.player = player }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseDown(with event: NSEvent) { clicked() }
+}

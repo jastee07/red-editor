@@ -759,6 +759,23 @@ import AppKit
     precondition(viewer.playing && viewer.cursorFrame >= 28 && viewer.cursorFrame <= 46, "Loop: \(viewer.playing) at \(viewer.cursorFrame)")
     type("k")
     type("l", .command)
+
+    // Typed times read from the right, K held steps by a frame, and full screen opens and closes.
+    precondition(timecode("1000")! == (0, 300) && timecode("+15")! == (1, 15) && timecode("-1.")! == (-1, 30))
+    precondition(timecode("1:00:00")! == (0, 1800) && timecode("abc") == nil)
+    editor.goTo("100")
+    try wait("the typed time") { viewer.cursorFrame == 30 }
+    type("k")
+    type("l")
+    try wait("one frame on") { viewer.cursorFrame == 31 && !viewer.playing }
+    let first1 = saved_().main!.clips[0]
+    line.selected = first1.id
+    editor.setDuration("-10")
+    try settle("the new length") { saved_().main!.clips[0].len == first1.len - 10 }
+    type("f", [.command, .shift])
+    precondition(editor.fullScreen != nil, "No full screen")
+    type("f", [.command, .shift])
+    precondition(editor.fullScreen == nil, "Full screen stayed")
     print("Final Cut keys passed")
 
     print("Timeline drag, trim and versions passed")
