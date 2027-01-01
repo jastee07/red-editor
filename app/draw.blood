@@ -652,7 +652,7 @@ priv fn stage(s: Model, w: f32, h: f32, mut v: ui.View<Msg>) {
             if !s.playing && s.source_preview is .None {
                 for n in s.talk.notes {
                     if n.strokes.is_empty() || n.done || !s.strokes.is_empty() { continue }
-                    if n.now(s.shown) is .Some(at) && (at - s.at).abs() <= 1 {
+                    if n.now(s.shown) is .Some(at) && (at - s.preview_frame()).abs() <= 1 {
                         v.stack("old${n.id}", ui.Box { w: .Fill, h: .Fill }) { mut v => marks(mut v, n.strokes, pw, ph) }
                     }
                 }
@@ -739,9 +739,10 @@ priv fn transport(s: Model, mut v: ui.View<Msg>) {
         press(mut v, "play", if s.starting { "Getting ready" } else if s.playing { "Pause" } else { "Play" }, .Plain, .Play)
         let digits = words(mut v, 13.0, ui.FACE_MEDIUM, c_ink())
         if (s.playing || s.starting) && s.rate > 1 { v.text("rate", "${s.rate}×", digits) }
-        v.text("time", "${clock(s.at)} of ${clock(s.shown.length())}", digits)
+        v.text("time", "${clock(s.preview_frame())} of ${clock(s.shown.length())}", digits)
         v.space()
         if s.source_preview is .Some(_) { return }
+        if s.cut_preview is .None && !s.choices.open { press(mut v, "skim", "Skim", if s.skimming { .On } else { .Quiet }, .ToggleSkim) }
         if s.cut_preview is .None { voice_button(s, mut v) }
         press(mut v, "pen", if s.pen { "Drawing" } else { "Draw" }, if s.pen { .On } else { .Plain }, .Pen)
         if !s.strokes.is_empty() { press(mut v, "wipe", "Clear drawing", .Quiet, .Wipe) }
@@ -856,7 +857,8 @@ priv fn bench(s: Model, w: f32, mut v: ui.View<Msg>) {
                 for l in all { lane(s, l, scale, mut v) }
             }
             pointing_marks(s, all, scale, mut v)
-            playhead(s, scale, tall, mut v)
+            playhead(s.at, false, scale, tall, mut v)
+            if s.skim is .Some(frame) { playhead(frame, true, scale, tall, mut v) }
             if s.footage_drag is .Some(d) && d.target is .Some(hit) {
                 let x = std.f64.min(scale.x(hit.at), scale.width - 1.0)
                 let width = std.f64.min(scale.width - x, std.f64.max(2.0, scale.x(hit.at + hit.length) - x))
@@ -875,7 +877,11 @@ priv fn bench(s: Model, w: f32, mut v: ui.View<Msg>) {
             let (x, y) = (e.x.to_f64(), e.y.to_f64())
             match e.kind {
                 .Down { button: .Left, .. } => if e.mods.cmd { .Send(.Pick { x, y, width: e.rect.w.to_f64() }) } else if armed || e.mods.shift { .Send(.Point { what: .Down { x, y, width: e.rect.w.to_f64() } }) } else { .Send(.Press { x, y, width: e.rect.w.to_f64() }) }
-                .Move => if marking { .Send(.Point { what: .Drag { x, y } }) } else if holding { .Send(.Drag { x }) } else { .Pass }
+                .Move => if marking { .Send(.Point { what: .Drag { x, y } }) } else if holding { .Send(.Drag { x }) }
+                    else if s.skimming && !armed && s.footage_drag is .None {
+                        .Send(.Skim { frame: if e.mods.opt { .None } else { .Some(scale.frame(x)) } })
+                    } else { .Pass }
+                .Leave | .Blur => if s.skim is .Some(_) { .Send(.Skim { frame: .None }) } else { .Pass }
                 .Cancel => if holding { .Send(.CancelDrag) } else if marking { .Send(.Point { what: .Up }) } else { .Pass }
                 .Up { .. } => if marking { .Send(.Point { what: .Up }) } else if holding { .Send(.Release) } else { .Pass }
                 .Key { key, .. } => key_reply(s, key, e.mods)
@@ -996,12 +1002,12 @@ priv fn cut_to(name: str, n: u64) -> str {
     out
 }
 
-priv fn playhead(s: Model, scale: Scale, tall: f32, mut v: ui.View<Msg>) {
-    let x = scale.x(s.at)
+priv fn playhead(frame: i64, skim: bool, scale: Scale, tall: f32, mut v: ui.View<Msg>) {
+    let x = scale.x(frame)
     if x < 0.0 || x > scale.width { return }
-    v.row("head", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+    v.row(if skim { "skimmer" } else { "head" }, ui.Box { w: .Fill, h: .Fill }) { mut v =>
         v.spacer("s", .Fixed(std.f64.max(x - 1.0, 0.0).to_f32()), .Fill)
-        v.rect("line", ui.Box { w: .Fixed(2.0), h: .Fixed(tall), style: v.style(ui.Style { bg: .Some(c_ink()) }) })
+        v.rect("line", ui.Box { w: .Fixed(2.0), h: .Fixed(tall), style: v.style(ui.Style { bg: .Some(if skim { c_grease() } else { c_ink() }) }) })
     }
 }
 

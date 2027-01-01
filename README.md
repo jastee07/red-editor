@@ -184,7 +184,8 @@ Click the timeline or preview to focus the editor. While typing, spaces and lett
 | Select the clip at the playhead, preferring Main | C |
 | Select all timeline clips or clear the selection | Cmd+A or Cmd+Shift+A (Ctrl on Linux) |
 | Cut selected clips to paste elsewhere | Cmd+X (Ctrl+X on Linux) |
-| Split the selected clip or main video at the playhead | Cmd+B (Ctrl+B on Linux) or S |
+| Toggle timeline skimming | S |
+| Split the selected clip or main video | Cmd+B (Ctrl+B on Linux) |
 | Blade all tracks at the playhead in one undo step | Cmd+Shift+B (Ctrl+Shift+B on Linux) |
 | Disable or enable selected clips in place | V |
 | Insert a three-second gap at the playhead | Option+W (Alt+W on Linux) |
@@ -211,6 +212,8 @@ Click the timeline or preview to focus the editor. While typing, spaces and lett
 | Zoom the timeline in, out, or show all of it | Cmd+= , Cmd+- , Shift+Z |
 
 These follow Final Cut Pro. To change them, press **Shortcuts** above the picture, click a key and press the new one. A key already in use moves to the new command, and Red says which one lost it. **Reset to default** puts every shortcut back. J jumps back; it does not play in reverse.
+
+Turn on **Skim** and move across the paused timeline to preview the frame at the red line. Leaving the timeline or holding Option (Alt on Linux) while moving restores the playhead preview. Split, Blade All, marker, select clip, trim and insert gap use the skimmed frame. Space plays from there.
 
 Click the tool name beside the timeline ruler to cycle through **Select**, **Trim** and **Position**. In Select, drag past another Main clip’s midpoint to reorder it. Layers that start over a clip travel with it. Music stays put. Drag an edge to ripple trim Main. In Trim, drag a join to roll the cut or drag inside a clip to slip its source without changing its timing. In Position, dragging a Main clip leaves a gap and overwrites footage at the destination. Press Escape before releasing to cancel.
 

@@ -6,7 +6,7 @@ namespace red
 @derive(Copy, Eq, Show)
 pub enum Command {
     Play, Back, Stop, Forward, FrameBack, FrameForward, SecondBack, SecondForward, PreviousCut, NextCut, GoStart, GoEnd
-    CutsSelect, CutsTrim, CutsPosition, CutsSelectClip, CutsSelectAll, CutsDeselect, CutsCut
+    CutsSelect, CutsTrim, CutsPosition, CutsSkim, CutsSelectClip, CutsSelectAll, CutsDeselect, CutsCut
     Split, CutsBladeAll, CutsEnable, CutsGap, CutsLift, TrimStart, TrimEnd, Delete, Copy, Paste, Duplicate, Undo, Redo
     AddTitle, Transition, SeparateSound, Marker, Snapping
     MarkIn, MarkOut, ClearMarks, AppendClip, InsertClip, LayerClip, OverwriteClip
@@ -18,7 +18,7 @@ pub enum Command {
 pub fn commands() -> Vec<Command> {
     [
         .Play, .Back, .Stop, .Forward, .FrameBack, .FrameForward, .SecondBack, .SecondForward, .PreviousCut, .NextCut, .GoStart, .GoEnd
-        .CutsSelect, .CutsTrim, .CutsPosition, .CutsSelectClip, .CutsSelectAll, .CutsDeselect, .CutsCut
+        .CutsSelect, .CutsTrim, .CutsPosition, .CutsSkim, .CutsSelectClip, .CutsSelectAll, .CutsDeselect, .CutsCut
         .Split, .CutsBladeAll, .CutsEnable, .CutsGap, .CutsLift, .TrimStart, .TrimEnd, .Delete, .Copy, .Paste, .Duplicate, .Undo, .Redo
         .AddTitle, .Transition, .SeparateSound, .Marker, .Snapping
         .MarkIn, .MarkOut, .ClearMarks, .AppendClip, .InsertClip, .LayerClip, .OverwriteClip
@@ -31,7 +31,7 @@ pub fn commands() -> Vec<Command> {
 pub fn Command.group(c: Command) -> str {
     match c {
         .Play | .Back | .Stop | .Forward | .FrameBack | .FrameForward | .SecondBack | .SecondForward | .PreviousCut | .NextCut | .GoStart | .GoEnd => "Watch and move"
-        .CutsSelect | .CutsTrim | .CutsPosition | .CutsSelectClip | .CutsSelectAll | .CutsDeselect | .CutsCut => "Edit"
+        .CutsSelect | .CutsTrim | .CutsPosition | .CutsSkim | .CutsSelectClip | .CutsSelectAll | .CutsDeselect | .CutsCut => "Edit"
         .Split | .CutsBladeAll | .CutsEnable | .CutsGap | .CutsLift | .TrimStart | .TrimEnd | .Delete | .Copy | .Paste | .Duplicate | .Undo | .Redo | .AddTitle | .Transition | .SeparateSound | .Marker | .Snapping => "Edit"
         .MarkIn | .MarkOut | .ClearMarks | .AppendClip | .InsertClip | .LayerClip | .OverwriteClip => "From the source viewer"
         .Draw | .Highlight => "Notes for your editor"
@@ -56,6 +56,7 @@ pub fn Command.label(c: Command) -> str {
         .CutsSelect => "Select tool"
         .CutsTrim => "Trim tool"
         .CutsPosition => "Position tool"
+        .CutsSkim => "Toggle timeline skimming"
         .CutsSelectClip => "Select the clip at the playhead"
         .CutsSelectAll => "Select every timeline clip"
         .CutsDeselect => "Deselect all clips"
@@ -117,7 +118,8 @@ pub fn Command.defaults(c: Command) -> Vec<str> {
         .CutsSelectAll => ["cmd+a"]
         .CutsDeselect => ["cmd+shift+a"]
         .CutsCut => ["cmd+x"]
-        .Split => ["cmd+b", "s"]
+        .Split => ["cmd+b"]
+        .CutsSkim => ["s"]
         .CutsBladeAll => ["cmd+shift+b"]
         .CutsEnable => ["v"]
         .CutsGap => ["opt+w"]
@@ -240,7 +242,7 @@ test "no key does two things to begin with" {
             seen.push(k.clone())
         }
     }
-    assert command_for([], "cmd+b") == .Some(.Split) && command_for([], "s") == .Some(.Split)
+    assert command_for([], "cmd+b") == .Some(.Split) && command_for([], "s") == .Some(.CutsSkim)
     assert command_for([], "shift+d") == .Some(.Draw) && command_for([], "d") == .Some(.OverwriteClip)
 }
 
@@ -248,7 +250,7 @@ test "a new key moves from its old command, and the usual keys leave nothing sav
     let changes: Vec<Rebound> = []
     assert rebind(mut changes, .Split, "l") == .Some(.Forward)
     assert command_for(changes, "l") == .Some(.Split) && keys_of(changes, .Forward).is_empty()
-    assert command_for(changes, "s") is .None && command_for(changes, "cmd+b") is .None
+    assert command_for(changes, "s") == .Some(.CutsSkim) && command_for(changes, "cmd+b") is .None
     assert shortcut_names(changes, .Forward, true) == "None"
     assert rebind(mut changes, .Forward, "l") == .Some(.Split)
     assert changes.len() == 1 && changes[0].command == "Split" && keys_of(changes, .Split).is_empty()

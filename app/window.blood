@@ -45,6 +45,8 @@ pub enum Msg {
     Drag { x: f64 }
     Release
     CancelDrag
+    ToggleSkim
+    Skim { frame: Option<i64> }
     UseTool { tool: TimelineTool }
     SelectHere
     SelectAllClips
@@ -311,6 +313,8 @@ pub struct Model {
     edit_more: bool = false
     shapes_open: bool = false
     steps_hidden: bool = false
+    skimming: bool = false
+    skim: Option<i64> = .None
     tool: TimelineTool = .Select
     snap_off: bool = false
     /// The row of built-in sounds is showing.
@@ -387,6 +391,7 @@ pub fn Model.take(mut s: Model, move p: Project) needs { std.sys.Fs } {
         if prior is .Some(j) && s.project.edit.media[j].path != m.path { s.refresh_file(m) }
     }
     s.point.mark = if p.version != s.project.version { .None } else { still_there(s.point.mark, p.edit) }
+    s.skim = .None
     s.shown = p.edit.clone()
     s.project = move p
     if s.tab == 1 { let _ = s.check_files() }
@@ -624,6 +629,20 @@ pub fn update(mut s: Model, move m: Msg, mut c: ui.Cmds<Msg>) needs { std.sys.Fs
         if s.shortcuts is .None && s.message_for(command) is .Some(next) { update(mut s, move next, mut c) }
         return
     }
+    // Hover is transient. It must never cancel a drag, take focus or move the saved playhead.
+    if m is .Skim { frame } {
+        s.skim = .None
+        if !s.skimming || s.playing || s.starting || s.hold is .Some(_) || s.footage_drag is .Some(_)
+            || s.point.armed || s.point.drag is .Some(_) || s.booth.live() || s.pen || !s.strokes.is_empty()
+            || s.choices.open || s.source_preview is .Some(_) || s.cut_preview is .Some(_) { return }
+        if frame is .Some(f) && f >= 0 && f < s.shown.length() { s.skim = .Some(f) }
+        return
+    }
+    match m {
+        .Tick | .Split | .BladeAll | .Mark | .SelectHere | .Trim { .. } | .InsertGap => ()
+        .Play | .Faster => { s.at = s.preview_frame(); s.skim = .None }
+        _ => s.skim = .None
+    }
     // While a voice is recorded nothing else may move the video. Space or a click on the picture stops.
     if s.booth.live() {
         match m {
@@ -678,12 +697,13 @@ pub fn update(mut s: Model, move m: Msg, mut c: ui.Cmds<Msg>) needs { std.sys.Fs
         _ => ()
     }
     match m {
-        .Play | .Faster | .Use { .. } | .UseTool { .. } | .SelectHere | .SelectAllClips | .DeselectClips | .CutClips | .Split | .BladeAll | .ToggleClips | .InsertGap | .LiftSelection | .Trim { .. } | .Copy | .Paste | .Duplicate | .Fade { .. } | .Blend | .Speed { .. } | .Separate | .AddTitle | .NewTrack { .. } | .Mark | .Effect { .. } | .Kit { .. } | .Remove | .Undo | .Redo | .Seek { .. } | .FitZoom =>
+        .Play | .Faster | .Use { .. } | .ToggleSkim | .UseTool { .. } | .SelectHere | .SelectAllClips | .DeselectClips | .CutClips | .Split | .BladeAll | .ToggleClips | .InsertGap | .LiftSelection | .Trim { .. } | .Copy | .Paste | .Duplicate | .Fade { .. } | .Blend | .Speed { .. } | .Separate | .AddTitle | .NewTrack { .. } | .Mark | .Effect { .. } | .Kit { .. } | .Remove | .Undo | .Redo | .Seek { .. } | .FitZoom =>
             c.focus(ui.key("root").child("work").child("bench").child("field"))
         _ => ()
     }
     match move m {
-        .Tick => ()
+        .Tick | .Skim { .. } => ()
+        .ToggleSkim => s.skimming = !s.skimming
         .Run { .. } => ()
         .Shortcuts => {
             s.notice = ""
@@ -944,7 +964,7 @@ pub fn update(mut s: Model, move m: Msg, mut c: ui.Cmds<Msg>) needs { std.sys.Fs
                 s.take(move p)
             } catch { Refused { why } => { s.notice = why.clone(); s.shown = s.project.edit.clone() } }
         }
-        .InsertGap => s.act("Inserted a gap", [.Gap { at: seconds(s.at), duration: 3.0 }])
+        .InsertGap => s.act("Inserted a gap", [.Gap { at: seconds(s.preview_frame()), duration: 3.0 }])
         .LiftSelection => {
             let ids = s.chosen()
             if ids.is_empty() { s.notice = "Select a timeline clip first."; return }
@@ -957,7 +977,7 @@ pub fn update(mut s: Model, move m: Msg, mut c: ui.Cmds<Msg>) needs { std.sys.Fs
             let enable = s.selection_off()
             s.act(if enable { "Enabled clips" } else { "Disabled clips" }, [.Enable { clips: move ids, on: enable }])
         }
-        .BladeAll => s.act("Blade every track", [.BladeAll { at: seconds(s.at) }])
+        .BladeAll => s.act("Blade every track", [.BladeAll { at: seconds(s.preview_frame()) }])
         .SelectHere => {
             let id = s.clip_here()
             s.choose(id)
@@ -974,7 +994,7 @@ pub fn update(mut s: Model, move m: Msg, mut c: ui.Cmds<Msg>) needs { std.sys.Fs
         .Split => {
             let id = s.under()
             if id == 0 { s.notice = "Put the playhead on a clip first."; return }
-            s.act("Split a clip", [.Split { clip: id, at: seconds(s.at) }])
+            s.act("Split a clip", [.Split { clip: id, at: seconds(s.preview_frame()) }])
         }
         .Remove => {
             if !s.also.is_empty() { s.remove_chosen(false); return }
@@ -1284,12 +1304,14 @@ priv fn Model.held(s: Model, scale: Scale, h: Hold, x: f64) -> Option<Action> {
     drag(s.project.edit, id, part, by, s.at, reach, s.tool, .Some(scale.frame(x)))
 }
 
+pub fn Model.preview_frame(s: Model) -> i64 { s.skim ?? s.at }
+
 /// Prefer Main at a join, then use the topmost occupied lane in a gap.
 priv fn Model.clip_here(s: Model) -> u64 {
     let fallback: u64 = 0
     for lane in lanes(s.shown, LANES) {
         let t = s.shown.tracks[lane.track]
-        let .Some(ci) = t.clip_at(s.at) else { continue }
+        let .Some(ci) = t.clip_at(s.preview_frame()) else { continue }
         if is_main(s.shown, lane.track) { return t.clips[ci].id }
         if fallback == 0 { fallback = t.clips[ci].id }
     }
@@ -1298,13 +1320,14 @@ priv fn Model.clip_here(s: Model) -> u64 {
 
 /// The clip a split should cut: the selected one if the playhead is on it, else the main one there.
 priv fn Model.under(s: Model) -> u64 {
+    let at = s.preview_frame()
     if s.shown.find_clip(s.selected) is .Some((ti, ci)) {
         let c = s.shown.tracks[ti].clips[ci]
-        if c.start < s.at && s.at < c.end() { return c.id }
+        if c.start < at && at < c.end() { return c.id }
     }
     for t in s.shown.tracks {
         if t.kind != .Video { continue }
-        if t.clip_at(s.at) is .Some(ci) { return t.clips[ci].id }
+        if t.clip_at(at) is .Some(ci) { return t.clips[ci].id }
     }
     0
 }
@@ -1357,9 +1380,10 @@ priv fn Model.trim_here(mut s: Model, start: bool) needs { std.sys.Fs } {
     let id = s.under()
     let .Some((ti, ci)) = s.shown.find_clip(id) else { s.notice = "Put the playhead on a clip first."; return }
     let c = s.shown.tracks[ti].clips[ci].clone()
-    if s.at <= c.start || s.at >= c.end() { s.notice = "Put the playhead inside the clip first."; return }
+    let at = s.preview_frame()
+    if at <= c.start || at >= c.end() { s.notice = "Put the playhead inside the clip first."; return }
     let ripple = is_main(s.shown, ti)
-    let edge: Option<f64> = .Some(seconds(s.at))
+    let edge: Option<f64> = .Some(seconds(at))
     if start {
         s.act("Trimmed the start of a clip", [.Trim { clip: id, start: edge, ripple }])
         // The rest of the clip has moved up to where it began.
@@ -1446,7 +1470,7 @@ priv fn Model.add_title(mut s: Model) needs { std.sys.Fs } {
 }
 
 priv fn Model.mark(mut s: Model) needs { std.sys.Fs } {
-    let at = s.at
+    let at = s.preview_frame()
     s.playing = false
     s.starting = false
     try {
@@ -1552,6 +1576,41 @@ test "play cancels a pending fast start and recording locks the edit" {
         assert s.booth.live() && s.wants.is_empty() && s.at == 25
         update(mut s, .Play, mut cmds)
         assert s.booth.halt && !s.starting
+    }
+}
+
+test "skimming previews without seeking, edits under the pointer and plays from there" {
+    provide { std.sys.MemFs } {
+        try {
+            open_project("/v", .Youtube)?
+            let p = change("/v", .You, "Clips", { mut e =>
+                e.media.push(Media { id: 50, name: "a.mp4", path: "footage/a.mp4", kind: .Video, frames: 300, w: 16, h: 9 })
+                e.next_id = 51
+                try e.apply(.Place { media: 50, to: .Some(3.0) })
+            })?
+            let s = Model.open("/v", p, Talk {}, "")
+            let cmds = ui.Cmds.new<Msg>()
+            s.at = 10
+            update(mut s, .Skim { frame: .Some(40) }, mut cmds)
+            assert s.preview_frame() == 10
+            update(mut s, .Run { command: .CutsSkim }, mut cmds)
+            update(mut s, .Skim { frame: .Some(40) }, mut cmds)
+            update(mut s, .Tick, mut cmds)
+            assert s.preview_frame() == 40 && s.at == 10
+            update(mut s, .Skim { frame: .None }, mut cmds)
+            assert s.preview_frame() == 10
+            update(mut s, .Skim { frame: .Some(40) }, mut cmds)
+            update(mut s, .Run { command: .Split }, mut cmds)
+            assert s.shown.tracks[0].clips[0].len == 40 && s.at == 10
+            update(mut s, .Skim { frame: .Some(70) }, mut cmds)
+            update(mut s, .Run { command: .Marker }, mut cmds)
+            assert s.shown.markers == [70i64] && s.at == 10
+            update(mut s, .Skim { frame: .Some(50) }, mut cmds)
+            update(mut s, .Run { command: .Play }, mut cmds)
+            assert s.starting && s.at == 50 && s.skim is .None
+            update(mut s, .Skim { frame: .Some(45) }, mut cmds)
+            assert s.preview_frame() == 50
+        } catch { Refused { why } => { assert why == "" } }
     }
 }
 

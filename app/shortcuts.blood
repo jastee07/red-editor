@@ -98,7 +98,7 @@ pub fn Model.message_for(s: Model, command: Command) -> Option<Msg> {
         if s.source is .None { return .None }
         return .Some(.Source { what: move what })
     }
-    if s.source is .Some(v) && v.active {
+    if s.source is .Some(v) && v.active && s.skim is .None {
         let end = if s.viewed() is .Some(m) { source_length(m) } else { 0 }
         let looking: Option<SourceDo> = match command {
             .Play => .Some(.Play)
@@ -131,6 +131,7 @@ pub fn Model.message_for(s: Model, command: Command) -> Option<Msg> {
         .CutsSelect => .UseTool { tool: .Select }
         .CutsTrim => .UseTool { tool: .Trim }
         .CutsPosition => .UseTool { tool: .Position }
+        .CutsSkim => .ToggleSkim
         .CutsSelectClip => .SelectHere
         .CutsSelectAll => .SelectAllClips
         .CutsDeselect => .DeselectClips

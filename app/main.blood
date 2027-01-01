@@ -177,7 +177,7 @@ fn run(move s: Model) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Pr
     while r.next(mut s, { s, mut sh =>
         sh.window(.Main, if s.start is .Some(_) { "Red" } else { file_name(s.root) }, 1320.0, 860.0)
         // Look often while something is moving, and seldom while nothing is.
-        let soon = s.playing || s.starting || s.hold is .Some(_) || s.scrubbing || (s.source is .Some(v) && (v.playing || v.starting)) || s.drawing || s.sliding || s.booth.live() || s.point.drag is .Some(_)
+        let soon = s.playing || s.starting || s.skim is .Some(_) || s.hold is .Some(_) || s.scrubbing || (s.source is .Some(v) && (v.playing || v.starting)) || s.drawing || s.sliding || s.booth.live() || s.point.drag is .Some(_)
         sh.every("tick", std.time.millis(if soon { 16 } else { 60 }), .Tick)
     }, { _, s, mut v => draw(s, mut v) }, { mut s, move m, mut cmds => update(mut s, move m, mut cmds) }) {
         trace.observe(s)
@@ -383,7 +383,7 @@ fn tend(mut s: Model, mut c: Crew, mut trace: PlaybackTrace, now: u64) -> Found
         return found
     }
     if c.player.playing() { c.player.pause() }
-    if move c.player.still_of(s.root, s.shown, s.version, s.at)? is .Some(p) { found.pictures.push((s.picture, 0, move p)) }
+    if move c.player.still_of(s.root, s.shown, s.version, s.preview_frame())? is .Some(p) { found.pictures.push((s.picture, 0, move p)) }
     // Once the edit has been left alone for a moment, get its sound ready, so Play starts at once.
     if c.version != s.version { c.version = s.version; c.calm_at = now + 1_500_000_000 }
     if now >= c.calm_at && s.shown.length() > 0 && s.hold is .None && !s.sliding { let _ = c.player.mixed(s.root, s.version, c.me, cut, source, s.choices.selected)? }
