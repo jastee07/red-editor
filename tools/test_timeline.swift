@@ -591,10 +591,10 @@ import AppKit
         if kind == .leftMouseDown { line.mouseDown(with: event) } else { line.mouseUp(with: event) }
       }
     }
-    func middle(_ c: Clip) -> Int { c.start + c.len / 2 }
+    func midway(_ c: Clip) -> Int { c.start + c.len / 2 }
     let pair = Array(saved_().main!.clips.prefix(2))
-    click(at(middle(pair[0]), "Main"))
-    click(at(middle(pair[1]), "Main"), .command)
+    click(at(midway(pair[0]), "Main"))
+    click(at(midway(pair[1]), "Main"), .command)
     precondition(line.chosen == Set(pair.map(\.id)), "Chosen \(line.chosen)")
     let had2 = saved_().main!.clips.count
     type("\u{7f}", code: 51)
@@ -614,7 +614,7 @@ import AppKit
     try settle("the roll") { saved_().main!.clips.last!.start > tail[1].start }
     precondition(saved_().length == length3, "A roll changed the length")
     let slipped = saved_().main!.clips.last!
-    drag(at(middle(slipped), "Main"), CGPoint(x: at(middle(slipped), "Main").x + line.px(6) - line.px(0), y: at(0, "Main").y))
+    drag(at(midway(slipped), "Main"), CGPoint(x: at(midway(slipped), "Main").x + line.px(6) - line.px(0), y: at(0, "Main").y))
     try settle("the slip") { saved_().main!.clips.last!.src_in < slipped.src_in }
     precondition(saved_().main!.clips.last!.start == slipped.start && saved_().length == length3, "A slip moved the clip")
     type("a")
