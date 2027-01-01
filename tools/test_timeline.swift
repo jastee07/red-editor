@@ -247,6 +247,10 @@ import AppKit
         NSEvent.keyEvent(
           with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
           context: nil, characters: key, charactersIgnoringModifiers: key, isARepeat: false, keyCode: 0)!)
+      editor.letGo(
+        NSEvent.keyEvent(
+          with: .keyUp, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+          context: nil, characters: key, charactersIgnoringModifiers: key, isARepeat: false, keyCode: 0)!)
     }
     let viewer = editor.program
     line.seek(0)
@@ -739,8 +743,11 @@ import AppKit
     // Right-click selects the clip and offers the edits. Markers, loop and deselect have keys.
     editor.layoutSubtreeIfNeeded()
     line.selected = -1
-    let right = line.menu(for: mouse(.rightMouseDown, at(45, "Main")))
-    precondition(line.selected == saved_().main!.clips[0].id, "Right-click did not select")
+    let opening = saved_().main!.clips[0]
+    let right = line.menu(for: mouse(.rightMouseDown, at(opening.start + opening.len / 2, "Main")))
+    precondition(
+      line.selected == opening.id,
+      "Right-click selected \(line.selected), not \(opening.id): \(saved_().main!.clips.map { [$0.id, $0.start, $0.len] })")
     precondition(right?.items.contains { $0.title == "Detach Audio" } == true, "No clip menu")
     type("a", [.command, .shift])
     precondition(line.selected == -1, "Deselect All kept a clip")
