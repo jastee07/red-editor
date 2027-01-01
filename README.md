@@ -93,6 +93,8 @@ Keys are not printed in the window. Point at a button to see its key, or open **
   | Nudge the selected clip one frame | , or . |
   | Insert a three-second gap, extend the edit to the playhead | Option+W, Shift+X |
   | Volume up or down, copy a clip by dragging | Control+= or Control+-, Option-drag |
+  | Add a title, detach the sound, paste effects | Control+T, Control+Shift+S, Option+Cmd+V |
+  | Go to the marked start or end | Shift+I, Shift+O |
   | Copy, cut, paste at the playhead | Cmd+C, Cmd+X, Cmd+V |
   | Select the clip here, add or remove a marker | C, M |
   | Cross dissolve | Cmd+T |

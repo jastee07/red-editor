@@ -1196,6 +1196,11 @@ final class Editor: Surface {
     case .CutsExtend: extendEdit()
     case .CutsLouder: changeVolume(1)
     case .CutsQuieter: changeVolume(-1)
+    case .CutsTitle: addText("title")
+    case .CutsDetach: detachSound()
+    case .CutsPasteEffects: pasteEffects()
+    case .CutsGoIn: goToMark(end: false)
+    case .CutsGoOut: goToMark(end: true)
     case .AppendClip: placeRange(insert: false)
     case .InsertClip: placeRange(insert: true)
     case .Split: split()
@@ -1264,6 +1269,56 @@ final class Editor: Surface {
     guard let project else { return }
     work("Saving edit…", done: { [weak self] in self?.timeline.select(ids, first: first) }) { root in
       try project.change(root, actions: changes)
+    }
+  }
+  /// Puts the selected video clip's sound on a track of its own.
+  func detachSound() {
+    guard let clip = selectedClip, let edit = project?.edit, edit.track(of: clip.id)?.kind == "video",
+      edit.media(clip.media)?.sound == true
+    else {
+      report(problem("Select a video clip with sound first."))
+      return
+    }
+    commit(["do": "detach_sound", "clip": clip.id])
+  }
+  /// Final Cut's Paste Effects: the copied clip's colour, framing and sound go onto the selected clips.
+  func pasteEffects() {
+    guard let copied = clipboard.first?["clip"] as? Object else {
+      report(problem("Copy a clip first."))
+      return
+    }
+    guard let project else { return }
+    let ids = timeline.chosen
+    let changes: [Object] = project.edit.tracks.flatMap { track -> [Object] in
+      track.clips.filter { ids.contains($0.id) }.compactMap { c in
+        guard c.graphic == nil, let m = project.edit.media(c.media) else { return nil }
+        var keys = [String]()
+        if track.kind == "video" && m.kind != "audio" {
+          keys += ["brightness", "contrast", "saturation", "warmth", "tint", "shadows", "highlights"]
+          keys += ["fit", "x", "y", "scale", "focus_x", "focus_y"]
+        }
+        if m.kind == "audio" || m.sound { keys += ["volume", "level", "clean", "voice", "bass", "treble"] }
+        var style = Object()
+        for key in keys { style[key] = copied[key] }
+        return style.isEmpty ? nil : ["do": "set", "clip": c.id, "style": style]
+      }
+    }
+    if changes.isEmpty {
+      report(problem("Select the clips to paste onto."))
+      return
+    }
+    let first = timeline.selected
+    work("Saving edit…", done: { [weak self] in self?.timeline.select(ids, first: first) }) { root in
+      try project.change(root, actions: changes)
+    }
+  }
+  /// Final Cut's Shift+I and Shift+O.
+  func goToMark(end: Bool) {
+    if activeSource && page == .edit {
+      guard let mark = sourceMark else { return }
+      jump(true, end ? max(mark.lo, mark.hi - 1) : mark.lo)
+    } else if let range = timeline.range {
+      jump(false, end ? max(range.lowerBound, range.upperBound - 1) : range.lowerBound)
     }
   }
   /// Option-drag: a copy of the clip goes where it was dropped, and the original stays.
