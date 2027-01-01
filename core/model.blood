@@ -93,6 +93,8 @@ pub struct Clip {
     pub volume: i64 = 100
     /// Turned off: it keeps its place but is not seen or heard.
     pub off: bool = false
+    /// Clips with the same number above 0 make one compound clip.
+    pub group: u64 = 0
     pub fade_in: i64 = 0
     pub fade_out: i64 = 0
     /// Audio overlap with the next clip on this track, in frames. 0 keeps the short edge fade.

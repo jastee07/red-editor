@@ -17,14 +17,14 @@ enum Command: String, CaseIterable {
   case CutsFullScreen, CutsGoTo, CutsDuration, CutsIndex
   case CutsEnable, CutsSolo, CutsPosition, CutsTrimSelection
   case CutsFavorite, CutsUnrate, CutsHideRejected, CutsFavoritesOnly
-  case CutsNormalSpeed, CutsFreeze, CutsKeywords
+  case CutsNormalSpeed, CutsFreeze, CutsKeywords, CutsCompound, CutsBreakApart
   case Import, Export, ZoomIn, ZoomOut, ZoomFit
   case CutsNew, CutsOpen, CutsNewVersion, CutsSwitchViewer, CutsChat
 
   var group: String {
     switch self {
     case .Play, .Back, .Stop, .Forward, .FrameBack, .FrameForward, .SecondBack, .SecondForward, .PreviousCut,
-      .NextCut, .GoStart, .GoEnd, .CutsPlaySelection, .CutsGoIn, .CutsGoOut, .CutsLoop, .CutsPreviousMarker, .CutsNextMarker, .CutsFullScreen, .CutsGoTo, .CutsIndex, .CutsSolo, .CutsHideRejected, .CutsFavoritesOnly, .CutsNormalSpeed, .CutsFreeze:
+      .NextCut, .GoStart, .GoEnd, .CutsPlaySelection, .CutsGoIn, .CutsGoOut, .CutsLoop, .CutsPreviousMarker, .CutsNextMarker, .CutsFullScreen, .CutsGoTo, .CutsIndex, .CutsSolo, .CutsHideRejected, .CutsFavoritesOnly, .CutsNormalSpeed, .CutsFreeze, .CutsCompound, .CutsBreakApart:
       return "Watch and move"
     case .CutsSelect, .CutsTrim, .CutsBlade, .CutsRange, .CutsPosition, .CutsSkim, .Snapping: return "Tools"
     case .Split, .CutsBladeAll, .TrimStart, .TrimEnd, .Delete, .CutsLift, .CutsNudgeLeft, .CutsNudgeRight,
@@ -86,6 +86,8 @@ enum Command: String, CaseIterable {
     case .CutsSolo: return "Solo the selected clips"
     case .CutsPosition: return "Position tool"
     case .CutsTrimSelection: return "Trim to the selection"
+    case .CutsCompound: return "New compound clip"
+    case .CutsBreakApart: return "Break apart a compound clip"
     case .CutsNormalSpeed: return "Back to normal speed"
     case .CutsFreeze: return "Add a freeze frame"
     case .CutsKeywords: return "Add keywords to footage"
@@ -171,6 +173,8 @@ enum Command: String, CaseIterable {
     case .CutsIndex: return ["cmd+shift+2"]
     case .CutsEnable: return ["v"]
     case .CutsSolo: return ["opt+s"]
+    case .CutsCompound: return ["opt+g"]
+    case .CutsBreakApart: return ["cmd+shift+g"]
     case .CutsNormalSpeed: return ["shift+n"]
     case .CutsFreeze: return ["opt+f"]
     case .CutsKeywords: return ["cmd+shift+k"]

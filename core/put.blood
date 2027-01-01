@@ -108,10 +108,20 @@ pub fn Edit.paste(mut e: Edit, what: Vec<Copied>, at: i64) -> Vec<u64> fails { R
     }
     if to > from && e.find_track(main) is .Some(ti) && !clear_from(e.tracks[ti], from, to) { make_room(mut e, at, to - from) }
     let made: Vec<u64> = []
+    // A pasted compound clip is its own, not part of the one it was copied from.
+    let groups: Vec<(u64, u64)> = []
     for one in what {
         if one.clip.media != 0 && e.find_media(one.clip.media) is .None { fail Refused { why: "The file for a copied clip is no longer in this video." } }
         let c = one.clip.clone()
         c.id = e.new_id()
+        let was = one.clip.group
+        if was != 0 {
+            if groups.find_index({ g => g.0 == was }) is .Some(i) { c.group = groups[i].1 } else {
+                let fresh = e.new_id()
+                groups.push((was, fresh))
+                c.group = fresh
+            }
+        }
         c.start = at + one.clip.start - first
         // A copy starts and ends clean rather than blending with what is beside it.
         c.crossfade = 0

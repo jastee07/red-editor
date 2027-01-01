@@ -792,6 +792,19 @@ import AppKit
     line.selected = switched
     type("v")
     try settle("turning on") { saved_().main!.clips[0].off != true }
+    // Two clips made one are selected, and broken apart, together.
+    editor.layoutSubtreeIfNeeded()
+    let joined = Set(saved_().main!.clips.prefix(2).map(\.id))
+    line.range = nil
+    line.select(joined)
+    type("g", .option)
+    try settle("the compound clip") { saved_().main!.clips.prefix(2).allSatisfy { ($0.group ?? 0) > 0 } }
+    editor.layoutSubtreeIfNeeded()
+    line.selected = saved_().main!.clips[0].id
+    precondition(line.chosen == joined, "A compound clip selected \(line.chosen), not \(joined)")
+    try picture(editor, "compound")
+    type("g", [.command, .shift])
+    try settle("breaking it apart") { saved_().main!.clips.allSatisfy { ($0.group ?? 0) == 0 } }
     print("Final Cut keys passed")
 
     print("Timeline drag, trim and versions passed")

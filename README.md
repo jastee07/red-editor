@@ -104,6 +104,7 @@ Keys are not printed in the window. Point at a button to see its key, or open **
   | Hide rejected footage, show favorites only | Control+H, Control+F |
   | Keywords on footage (the search box finds them) | Command+Shift+K |
   | Freeze frame at the playhead, back to normal speed | Option+F, Shift+N |
+  | New compound clip, break it apart (double-click opens it) | Option+G, Command+Shift+G |
   | Position tool (move and leave a gap), trim to the range | P, Option+\ |
 
   The **Graphics** tab holds titles, transitions and motion graphics: click one to add it at the playhead, or drag it onto the timeline.
