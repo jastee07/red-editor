@@ -13,17 +13,18 @@ enum Command: String, CaseIterable {
   case CutsTrim, CutsRange, CutsSelectAll, CutsInspector, CutsMarkClip, CutsPlaySelection
   case CutsGap, CutsExtend, CutsLouder, CutsQuieter
   case CutsTitle, CutsDetach, CutsPasteEffects, CutsGoIn, CutsGoOut
+  case CutsLoop, CutsPreviousMarker, CutsNextMarker, CutsDeselect
   case Import, Export, ZoomIn, ZoomOut, ZoomFit
   case CutsNew, CutsOpen, CutsNewVersion, CutsSwitchViewer, CutsChat
 
   var group: String {
     switch self {
     case .Play, .Back, .Stop, .Forward, .FrameBack, .FrameForward, .SecondBack, .SecondForward, .PreviousCut,
-      .NextCut, .GoStart, .GoEnd, .CutsPlaySelection, .CutsGoIn, .CutsGoOut:
+      .NextCut, .GoStart, .GoEnd, .CutsPlaySelection, .CutsGoIn, .CutsGoOut, .CutsLoop, .CutsPreviousMarker, .CutsNextMarker:
       return "Watch and move"
     case .CutsSelect, .CutsTrim, .CutsBlade, .CutsRange, .CutsSkim, .Snapping: return "Tools"
     case .Split, .CutsBladeAll, .TrimStart, .TrimEnd, .Delete, .CutsLift, .CutsNudgeLeft, .CutsNudgeRight,
-      .CutsSelectClip, .CutsSelectAll, .CutsMarkClip, .CutsGap, .CutsExtend, .CutsLouder, .CutsQuieter, .CutsTitle, .CutsDetach, .CutsPasteEffects, .Copy, .CutsCut, .Paste, .Marker, .Transition, .Undo, .Redo:
+      .CutsSelectClip, .CutsSelectAll, .CutsMarkClip, .CutsGap, .CutsExtend, .CutsLouder, .CutsQuieter, .CutsTitle, .CutsDetach, .CutsPasteEffects, .CutsDeselect, .Copy, .CutsCut, .Paste, .Marker, .Transition, .Undo, .Redo:
       return "Edit"
     case .MarkIn, .MarkOut, .ClearMarks, .AppendClip, .InsertClip, .LayerClip, .OverwriteClip: return "From the footage"
     default: return "Project and view"
@@ -68,6 +69,10 @@ enum Command: String, CaseIterable {
     case .CutsPasteEffects: return "Paste effects"
     case .CutsGoIn: return "Go to the marked start"
     case .CutsGoOut: return "Go to the marked end"
+    case .CutsLoop: return "Loop playback on or off"
+    case .CutsPreviousMarker: return "Previous marker"
+    case .CutsNextMarker: return "Next marker"
+    case .CutsDeselect: return "Deselect all"
     case .CutsInspector: return "Show or hide the inspector"
     case .CutsBlade: return "Blade tool"
     case .CutsSkim: return "Skimming on or off"
@@ -136,6 +141,10 @@ enum Command: String, CaseIterable {
     case .CutsPasteEffects: return ["cmd+opt+v"]
     case .CutsGoIn: return ["shift+i"]
     case .CutsGoOut: return ["shift+o"]
+    case .CutsLoop: return ["cmd+l"]
+    case .CutsPreviousMarker: return ["ctrl+;"]
+    case .CutsNextMarker: return ["ctrl+'"]
+    case .CutsDeselect: return ["cmd+shift+a"]
     case .CutsInspector: return ["cmd+4"]
     case .CutsBlade: return ["b"]
     case .CutsSkim: return ["s"]

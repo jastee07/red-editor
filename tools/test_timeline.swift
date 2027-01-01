@@ -735,6 +735,30 @@ import AppKit
     let texts = saved_().tracks.filter { $0.kind == "text" }.flatMap(\.clips).count
     type("t", .control)
     try settle("the title") { saved_().tracks.filter { $0.kind == "text" }.flatMap(\.clips).count == texts + 1 }
+
+    // Right-click selects the clip and offers the edits. Markers, loop and deselect have keys.
+    editor.layoutSubtreeIfNeeded()
+    line.selected = -1
+    let right = line.menu(for: mouse(.rightMouseDown, at(45, "Main")))
+    precondition(line.selected == saved_().main!.clips[0].id, "Right-click did not select")
+    precondition(right?.items.contains { $0.title == "Detach Audio" } == true, "No clip menu")
+    type("a", [.command, .shift])
+    precondition(line.selected == -1, "Deselect All kept a clip")
+    line.seek(60)
+    try wait("frame 60") { viewer.cursorFrame == 60 }
+    type("m")
+    try settle("a marker") { saved_().markers?.contains(60) == true }
+    line.seek(20)
+    try wait("frame 20") { viewer.cursorFrame == 20 }
+    type("'", .control)
+    try wait("the marker") { viewer.cursorFrame == 60 }
+    type("l", .command)
+    line.range = 30..<45
+    type("/")
+    RunLoop.current.run(until: Date(timeIntervalSinceNow: 2))
+    precondition(viewer.playing && viewer.cursorFrame >= 28 && viewer.cursorFrame <= 46, "Loop: \(viewer.playing) at \(viewer.cursorFrame)")
+    type("k")
+    type("l", .command)
     print("Final Cut keys passed")
 
     print("Timeline drag, trim and versions passed")

@@ -273,6 +273,7 @@ final class Editor: Surface {
       self?.handles.selected = id
       self?.selectionChanged()
     }
+    timeline.menuFor = { [weak self] onClip in self?.chatting == false ? self?.clipMenu(onClip) : nil }
     timeline.duplicate = { [weak self] clip, track, at in self?.duplicate(clip, onto: track, at: at) }
     timeline.drop = { [weak self] track, at in self?.placeRange(insert: true, track: track, at: at)
     }
@@ -1201,6 +1202,10 @@ final class Editor: Surface {
     case .CutsPasteEffects: pasteEffects()
     case .CutsGoIn: goToMark(end: false)
     case .CutsGoOut: goToMark(end: true)
+    case .CutsLoop: toggleLoop()
+    case .CutsPreviousMarker: goToMarker(-1)
+    case .CutsNextMarker: goToMarker(1)
+    case .CutsDeselect: deselect()
     case .AppendClip: placeRange(insert: false)
     case .InsertClip: placeRange(insert: true)
     case .Split: split()
@@ -1311,6 +1316,66 @@ final class Editor: Surface {
     work("Saving edit…", done: { [weak self] in self?.timeline.select(ids, first: first) }) { root in
       try project.change(root, actions: changes)
     }
+  }
+  var looping: Bool { program.looping }
+  func toggleLoop() {
+    program.looping.toggle()
+    source.looping = program.looping
+    say(program.looping ? "Loop playback on" : "Loop playback off")
+  }
+  func goToMarker(_ step: Int) {
+    let markers = (project?.edit.markers ?? []).sorted()
+    let f = editFrame
+    if let next = step > 0 ? markers.first(where: { $0 > f }) : markers.last(where: { $0 < f }) {
+      jump(false, next)
+    }
+  }
+  func deselect() {
+    timeline.range = nil
+    timeline.selected = -1
+    timeline.needsDisplay = true
+  }
+  /// What right-clicking the timeline offers, on a clip or on empty space.
+  func clipMenu(_ onClip: Bool) -> NSMenu {
+    let menu = NSMenu()
+    menu.autoenablesItems = false
+    var choices: [(String, () -> Void)?] = []
+    if onClip {
+      choices = [
+        ("Cut", { [weak self] in self?.cutSelected() }),
+        ("Copy", { [weak self] in _ = self?.copyClip() }),
+        ("Paste", { [weak self] in self?.pasteClips() }),
+        ("Paste Effects", { [weak self] in self?.pasteEffects() }),
+        nil,
+        ("Delete", { [weak self] in self?.removeClip() }),
+        ("Replace with Gap", { [weak self] in self?.removeClip(ripple: false) }),
+        ("Blade at Playhead", { [weak self] in self?.split() }),
+        nil,
+        ("Detach Audio", { [weak self] in self?.detachSound() }),
+        ("Cross Dissolve", { [weak self] in self?.addDissolve() }),
+        ("Show Inspector", { [weak self] in if self?.inspecting == false { self?.toggleInspector() } }),
+      ]
+    } else {
+      choices = [
+        ("Paste", { [weak self] in self?.pasteClips() }),
+        ("Insert Gap", { [weak self] in self?.insertGap() }),
+        ("Add Title", { [weak self] in self?.addText("title") }),
+        ("Add or Remove Marker", { [weak self] in self?.toggleMarker() }),
+      ]
+    }
+    for choice in choices {
+      guard let (title, run) = choice else {
+        menu.addItem(.separator())
+        continue
+      }
+      let item = menu.addItem(withTitle: title, action: #selector(chooseFromClipMenu), keyEquivalent: "")
+      item.target = self
+      item.representedObject = run
+    }
+    return menu
+  }
+  @objc private func chooseFromClipMenu(_ item: NSMenuItem) {
+    (item.representedObject as? () -> Void)?()
   }
   /// Final Cut's Shift+I and Shift+O.
   func goToMark(end: Bool) {
