@@ -174,7 +174,13 @@ final class GraphicsList: Surface {
   struct Entry {
     let title: String, about: String
     let run: (() -> Void)?
+    /// Set when the line can be dragged onto the timeline: what to do at the frame it is let go on.
+    var drop: ((Int) -> Void)? = nil
   }
+  /// A drag out of the list: where the pointer is, and whether it was let go. The timeline answers
+  /// with the frame under it, if it is over the timeline.
+  var dragged: (NSEvent, Bool) -> Int? = { _, _ in nil }
+  private var pressed: (index: Int, at: CGPoint, moved: Bool)?
   var entries = [Entry]() { didSet { needsDisplay = true } }
   private var over = -1
   private func tall(_ e: Entry) -> CGFloat { e.run == nil ? 28 : e.about.isEmpty ? 30 : 46 }
@@ -214,7 +220,27 @@ final class GraphicsList: Surface {
   }
   override func mouseDown(with e: NSEvent) {
     let i = index(point(e))
-    if entries.indices.contains(i) { entries[i].run?() }
+    pressed = entries.indices.contains(i) ? (i, point(e), false) : nil
+  }
+  override func mouseDragged(with e: NSEvent) {
+    guard var now = pressed, entries[now.index].drop != nil else { return }
+    let p = point(e)
+    if !now.moved && hypot(p.x - now.at.x, p.y - now.at.y) < 5 { return }
+    now.moved = true
+    pressed = now
+    NSCursor.dragCopy.set()
+    _ = dragged(e, false)
+  }
+  override func mouseUp(with e: NSEvent) {
+    guard let was = pressed, entries.indices.contains(was.index) else { return }
+    pressed = nil
+    NSCursor.arrow.set()
+    // A click does it at the playhead, and a drag where it is let go.
+    if !was.moved {
+      entries[was.index].run?()
+    } else if let frame = dragged(e, true) {
+      entries[was.index].drop?(frame)
+    }
   }
 
   /// The name, what it is for, of each line the engine's `templates` tool answers.

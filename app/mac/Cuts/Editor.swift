@@ -716,30 +716,62 @@ final class Editor: Surface {
     }
   }
   private func listGraphics() {
-    func entry(_ title: String, _ about: String = "", _ run: (() -> Void)? = nil) -> GraphicsList.Entry {
-      GraphicsList.Entry(title: title, about: about, run: run)
+    func entry(
+      _ title: String, _ about: String = "", _ run: (() -> Void)? = nil, drop: ((Int) -> Void)? = nil
+    ) -> GraphicsList.Entry {
+      GraphicsList.Entry(title: title, about: about, run: run, drop: drop)
     }
+    graphics.dragged = { [weak self] e, done in self?.timeline.aim(e, done: done) }
     var entries = [entry("Text")]
     for (name, about, look) in [
       ("Title", "Large, in the middle", "title"), ("Hook", "Big opening words", "hook"),
       ("Name label", "Who or where", "label"), ("Caption", "One line, low", "caption"),
     ] {
-      entries.append(entry(name, about) { [weak self] in self?.addText(look) })
+      entries.append(
+        entry(name, about, { [weak self] in self?.addText(look) }, drop: { [weak self] f in self?.addText(look, at: f) }))
     }
     entries.append(entry("Caption everything said", "Red listens and writes them") { [weak self] in self?.addCaptions() })
+    entries.append(entry("Transitions"))
+    for (name, about, kind) in [
+      ("Cross dissolve", "Blend two clips", Transition.dissolve), ("Fade from black", "One second in", .fadeIn),
+      ("Fade to black", "One second out", .fadeOut),
+    ] {
+      entries.append(
+        entry(
+          name, about, { [weak self] in self.map { $0.addTransition(kind, at: $0.editFrame) } },
+          drop: { [weak self] f in self?.addTransition(kind, at: f) }))
+    }
     if !templates.isEmpty {
       entries.append(entry("Motion graphics"))
       for template in templates {
-        entries.append(entry(template.name, template.about) { [weak self] in self?.addGraphic(template.name) })
+        entries.append(
+          entry(
+            template.name, template.about, { [weak self] in self?.addGraphic(template.name) },
+            drop: { [weak self] f in self?.addGraphic(template.name, at: f) }))
       }
     }
     graphics.entries = entries
   }
-  /// Puts a motion graphic at the playhead.
-  func addGraphic(_ name: String) {
+  enum Transition { case dissolve, fadeIn, fadeOut }
+  /// A dissolve goes on the cut nearest `f`; a fade goes on the main clip there.
+  func addTransition(_ kind: Transition, at f: Int) {
+    let clips = project?.edit.main?.clips ?? []
+    let found: Clip? =
+      kind == .dissolve
+      ? clips.dropFirst().min { abs($0.start - f) < abs($1.start - f) }
+      : clips.first { $0.start <= f && f < $0.end } ?? clips.min { abs($0.start - f) < abs($1.start - f) }
+    guard let clip = found else {
+      report(problem(kind == .dissolve ? "A dissolve needs two clips." : "Add a clip first."))
+      return
+    }
+    let style: Object = kind == .dissolve ? ["dissolve": 1.0] : [kind == .fadeIn ? "fade_in" : "fade_out": 1.0]
+    commit(["do": "set", "clip": clip.id, "style": style], keep: clip.id)
+  }
+  /// Puts a motion graphic at the playhead, or where it was dropped.
+  func addGraphic(_ name: String, at frame: Int? = nil) {
     guard let project, !chatting else { return }
     let before = Set(project.edit.tracks.flatMap(\.clips).map(\.id))
-    let at = program.cursorFrame
+    let at = frame ?? program.cursorFrame
     work(
       "Adding the graphic…", at: at, success: "Added “\(name)”. Motion graphics show in the export, not in this preview.",
       done: { [weak self] in

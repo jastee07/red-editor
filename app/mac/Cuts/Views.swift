@@ -854,6 +854,18 @@ final class Timeline: Surface {
     if snapping, let near, abs(px(near) - x) < 7 { return near }
     return frameAt(x)
   }
+  /// Shows where something dragged from a list would land, and gives that frame.
+  func aim(_ event: NSEvent, done: Bool) -> Int? {
+    let p = point(event)
+    defer { needsDisplay = true }
+    guard bounds.contains(p), p.x >= inset else {
+      skim = nil
+      return nil
+    }
+    let frame = cutAt(p.x)
+    skim = done ? nil : frame
+    return frame
+  }
   func preview(_ event: NSEvent, token: String) -> (Int, Int)? {
     let p = point(event)
     defer { needsDisplay = true }
