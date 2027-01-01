@@ -140,7 +140,8 @@ final class ClipArt {
   }
 
   private static func peaks(_ asset: AVURLAsset) -> [Float] {
-    let rate = 6000, each = rate / 30
+    // The reader takes no rate under 8000.
+    let rate = 12000, each = rate / 30
     guard let track = asset.tracks(withMediaType: .audio).first, let reader = try? AVAssetReader(asset: asset)
     else { return [] }
     let output = AVAssetReaderTrackOutput(
