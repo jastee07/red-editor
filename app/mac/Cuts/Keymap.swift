@@ -10,18 +10,19 @@ enum Command: String, CaseIterable {
   case TrimStart, TrimEnd, LayerClip, OverwriteClip, Copy, Paste, Marker, Snapping, Transition
   case PreviousCut, NextCut, GoStart, GoEnd
   case CutsSelect, CutsBlade, CutsBladeAll, CutsSkim, CutsCut, CutsLift, CutsNudgeLeft, CutsNudgeRight, CutsSelectClip
-  case CutsTrim, CutsRange, CutsSelectAll, CutsInspector
+  case CutsTrim, CutsRange, CutsSelectAll, CutsInspector, CutsMarkClip, CutsPlaySelection
+  case CutsGap, CutsExtend, CutsLouder, CutsQuieter
   case Import, Export, ZoomIn, ZoomOut, ZoomFit
   case CutsNew, CutsOpen, CutsNewVersion, CutsSwitchViewer, CutsChat
 
   var group: String {
     switch self {
     case .Play, .Back, .Stop, .Forward, .FrameBack, .FrameForward, .SecondBack, .SecondForward, .PreviousCut,
-      .NextCut, .GoStart, .GoEnd:
+      .NextCut, .GoStart, .GoEnd, .CutsPlaySelection:
       return "Watch and move"
     case .CutsSelect, .CutsTrim, .CutsBlade, .CutsRange, .CutsSkim, .Snapping: return "Tools"
     case .Split, .CutsBladeAll, .TrimStart, .TrimEnd, .Delete, .CutsLift, .CutsNudgeLeft, .CutsNudgeRight,
-      .CutsSelectClip, .CutsSelectAll, .Copy, .CutsCut, .Paste, .Marker, .Transition, .Undo, .Redo:
+      .CutsSelectClip, .CutsSelectAll, .CutsMarkClip, .CutsGap, .CutsExtend, .CutsLouder, .CutsQuieter, .Copy, .CutsCut, .Paste, .Marker, .Transition, .Undo, .Redo:
       return "Edit"
     case .MarkIn, .MarkOut, .ClearMarks, .AppendClip, .InsertClip, .LayerClip, .OverwriteClip: return "From the footage"
     default: return "Project and view"
@@ -55,6 +56,12 @@ enum Command: String, CaseIterable {
     case .CutsTrim: return "Trim tool"
     case .CutsRange: return "Range tool"
     case .CutsSelectAll: return "Select every clip"
+    case .CutsMarkClip: return "Mark the clip here as the range"
+    case .CutsPlaySelection: return "Play the selection"
+    case .CutsGap: return "Insert a gap"
+    case .CutsExtend: return "Extend the edit to the playhead"
+    case .CutsLouder: return "Volume up"
+    case .CutsQuieter: return "Volume down"
     case .CutsInspector: return "Show or hide the inspector"
     case .CutsBlade: return "Blade tool"
     case .CutsSkim: return "Skimming on or off"
@@ -112,6 +119,12 @@ enum Command: String, CaseIterable {
     case .CutsTrim: return ["t"]
     case .CutsRange: return ["r"]
     case .CutsSelectAll: return ["cmd+a"]
+    case .CutsMarkClip: return ["x"]
+    case .CutsPlaySelection: return ["/"]
+    case .CutsGap: return ["opt+w"]
+    case .CutsExtend: return ["shift+x"]
+    case .CutsLouder: return ["ctrl+="]
+    case .CutsQuieter: return ["ctrl+-"]
     case .CutsInspector: return ["cmd+4"]
     case .CutsBlade: return ["b"]
     case .CutsSkim: return ["s"]
@@ -124,7 +137,7 @@ enum Command: String, CaseIterable {
     case .Redo: return ["cmd+shift+z"]
     case .MarkIn: return ["i"]
     case .MarkOut: return ["o"]
-    case .ClearMarks: return ["opt+x", "x"]
+    case .ClearMarks: return ["opt+x"]
     case .AppendClip: return ["e"]
     case .InsertClip: return ["w"]
     case .LayerClip: return ["q"]

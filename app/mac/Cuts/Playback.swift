@@ -231,6 +231,7 @@ final class Monitor: NSView {
             guard let self, self.playing, !self.seeking, t.seconds.isFinite else { return }
             self.cursorFrame = min(max(0, self.length - 1), max(0, Int(t.seconds * 30)))
             if self.rate < 0 ? self.cursorFrame <= 0 : self.cursorFrame >= self.length - 1 { self.pause() }
+            if let end = self.stopAt, self.cursorFrame >= end - 1 { self.pause() }
             self.moved()
         }
     }
@@ -255,7 +256,15 @@ final class Monitor: NSView {
         cursorFrame = 0
         if item != nil { seek(at) }
     }
+    /// Where playing a selection ends.
+    private var stopAt: Int?
+    func play(from: Int, to: Int) {
+        seek(from)
+        play(at: 1)
+        stopAt = to
+    }
     func pause() {
+        stopAt = nil
         player.pause()
         playing = false
     }
@@ -275,6 +284,7 @@ final class Monitor: NSView {
             pause()
             return
         }
+        stopAt = nil
         rate = speed
         playing = true
         if !seeking { player.rate = speed }

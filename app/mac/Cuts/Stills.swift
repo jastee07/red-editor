@@ -67,3 +67,110 @@ enum Stills {
     try FileManager.default.moveItem(at: part, to: out)
   }
 }
+
+/// The pictures and sound shapes drawn on timeline clips. Both are read in the background and kept,
+/// so drawing never waits for the footage.
+final class ClipArt {
+  private var library: Library?
+  private var pictures = [String: CGImage]()
+  private var shapes = [Int: [Float]]()
+  private var asked = Set<String>()
+  private var generators = [URL: AVAssetImageGenerator]()
+  private let frames = DispatchQueue(label: "red.filmstrip", qos: .utility)
+  private let sounds = DispatchQueue(label: "red.waveform", qos: .utility)
+  var ready: () -> Void = {}
+
+  func use(_ next: Library) {
+    if library === next { return }
+    library = next
+    pictures = [:]
+    shapes = [:]
+    asked = []
+    generators = [:]
+  }
+
+  /// The picture of `media` near source frame `at`, one for each second of footage.
+  func picture(_ media: Media, at: Int) -> CGImage? {
+    guard let library else { return nil }
+    // A photo shows once its small movie is made.
+    if media.kind == "image" && library.proxies[media.id] == nil { return nil }
+    let second = media.kind == "image" ? 0 : max(0, at / 30)
+    let key = "\(media.id) \(second)"
+    if let have = pictures[key] { return have }
+    guard asked.insert(key).inserted else { return nil }
+    let asset = library.asset(media, video: true)
+    let generator =
+      generators[asset.url]
+      ?? {
+        let made = AVAssetImageGenerator(asset: asset)
+        made.maximumSize = CGSize(width: 160, height: 90)
+        made.appliesPreferredTrackTransform = true
+        // Near enough is much quicker than the exact frame, above all in 4K.
+        made.requestedTimeToleranceBefore = CMTime(value: 1, timescale: 2)
+        made.requestedTimeToleranceAfter = CMTime(value: 1, timescale: 2)
+        generators[asset.url] = made
+        return made
+      }()
+    frames.async { [weak self] in
+      guard let image = try? generator.copyCGImage(at: time(second * 30), actualTime: nil) else { return }
+      DispatchQueue.main.async {
+        guard let self, self.library === library else { return }
+        self.pictures[key] = image
+        self.ready()
+      }
+    }
+    return nil
+  }
+
+  /// The loudest sample in each thirtieth of a second, from 0 to 1.
+  func shape(_ media: Media) -> [Float]? {
+    guard let library else { return nil }
+    if let have = shapes[media.id] { return have }
+    guard asked.insert("sound \(media.id)").inserted else { return nil }
+    let asset = library.asset(media, video: false)
+    sounds.async { [weak self] in
+      let peaks = ClipArt.peaks(asset)
+      DispatchQueue.main.async {
+        guard let self, self.library === library else { return }
+        self.shapes[media.id] = peaks
+        self.ready()
+      }
+    }
+    return nil
+  }
+
+  private static func peaks(_ asset: AVURLAsset) -> [Float] {
+    // The reader takes no rate under 8000.
+    let rate = 12000, each = rate / 30
+    guard let track = asset.tracks(withMediaType: .audio).first, let reader = try? AVAssetReader(asset: asset)
+    else { return [] }
+    let output = AVAssetReaderTrackOutput(
+      track: track,
+      outputSettings: [
+        AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: rate, AVNumberOfChannelsKey: 1,
+        AVLinearPCMBitDepthKey: 16, AVLinearPCMIsFloatKey: false, AVLinearPCMIsBigEndianKey: false,
+        AVLinearPCMIsNonInterleaved: false,
+      ])
+    reader.add(output)
+    guard reader.startReading() else { return [] }
+    var peaks = [Float](), loudest: Int32 = 0, count = 0
+    while let sample = output.copyNextSampleBuffer() {
+      guard let block = CMSampleBufferGetDataBuffer(sample) else { continue }
+      var data = [Int16](repeating: 0, count: CMBlockBufferGetDataLength(block) / 2)
+      let copied = data.withUnsafeMutableBytes {
+        CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: $0.count, destination: $0.baseAddress!)
+      }
+      guard copied == kCMBlockBufferNoErr else { continue }
+      for value in data {
+        loudest = max(loudest, abs(Int32(value)))
+        count += 1
+        if count == each {
+          peaks.append(Float(loudest) / 32768)
+          loudest = 0
+          count = 0
+        }
+      }
+    }
+    return peaks
+  }
+}

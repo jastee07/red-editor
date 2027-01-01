@@ -634,6 +634,80 @@ import AppKit
     try image.representation(using: .png, properties: [:])!.write(
       to: URL(fileURLWithPath: CommandLine.arguments[1].replacingOccurrences(of: ".png", with: "-inspector.png")))
     type("4", .command)
+
+    // Clips show their footage and sound. The volume line and fade handles drag on the clip.
+    let tone = root2.appendingPathComponent("tone.mp4")
+    try run(
+      URL(fileURLWithPath: "/usr/bin/env"),
+      [
+        "ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=s=640x360:r=30:d=3", "-f", "lavfi", "-i",
+        "aevalsrc=0.6*sin(2*PI*220*t)*gt(mod(t\\,0.5)\\,0.2):d=3:s=48000", "-pix_fmt", "yuv420p", "-shortest", tone.path,
+      ])
+    try run(engine, ["ingest", root2.path, tone.path])
+    let toneMedia = saved_().media.first { $0.name == "tone.mp4" }!
+    try Project.read(root2).change(root2, action: ["do": "put", "how": "append", "media": toneMedia.id, "at": 0, "from": 0, "to": 3])
+    editor.open(root2)
+    editor.layoutSubtreeIfNeeded()
+    let toned = saved_().main!.clips.last!
+    try wait("the sound's shape") { line.art.shape(toneMedia)?.isEmpty == false }
+    precondition(line.art.shape(toneMedia)!.max()! > 0.4, "The waveform is silent")
+    try wait("the filmstrip") { line.art.picture(toneMedia, at: 0) != nil }
+    func now() -> Clip { saved_().main!.clips.last! }
+    var grip = line.handle(toned.id, .volume)!
+    drag(grip, CGPoint(x: grip.x, y: grip.y + 10))
+    try settle("the volume line") { now().volume == 60 }
+    editor.layoutSubtreeIfNeeded()
+    grip = line.handle(toned.id, .fadeIn)!
+    drag(grip, CGPoint(x: grip.x + line.px(15) - line.px(0), y: grip.y))
+    try settle("the fade") { now().fade_in > 5 }
+    precondition(now().start == toned.start && now().len == toned.len, "A fade drag moved the clip")
+
+    // X marks the clip as the range, and / plays it and stops at its end.
+    line.selected = toned.id
+    line.seek(toned.start + 10)
+    try wait("the clip") { viewer.cursorFrame == toned.start + 10 }
+    type("x")
+    precondition(line.range == toned.start..<toned.end, "X marked \(String(describing: line.range))")
+    type("/")
+    try wait("the selection to play through") { !viewer.playing && viewer.cursorFrame >= toned.end - 3 }
+    editor.layoutSubtreeIfNeeded()
+    RunLoop.current.run(until: Date(timeIntervalSinceNow: 2))
+    try picture(editor, "clips")
+
+    // A gap, an extended edit, the volume keys and a copy dragged with Option.
+    line.range = nil
+    line.selected = toned.id
+    let loud = now().volume
+    type("=", .control)
+    try settle("louder") { now().volume > loud }
+    line.seek(toned.start)
+    try wait("the start of the clip") { viewer.cursorFrame == toned.start }
+    let long = saved_().length
+    type("w", .option)
+    try settle("the gap") { saved_().length == long + 90 }
+    precondition(now().start == toned.start + 90, "The gap did not push the clip: \(now().start)")
+    // The gap follows the clip before it, which can now reach into it.
+    let ahead = saved_().main!.clips.dropLast().last!
+    line.selected = ahead.id
+    line.seek(ahead.end - 10)
+    try wait("inside the clip") { viewer.cursorFrame == ahead.end - 10 }
+    type("x", .shift)
+    try settle("the edit moving to the playhead") { saved_().main!.clips.dropLast().last!.end == ahead.end - 10 }
+    editor.layoutSubtreeIfNeeded()
+    let mainCount = saved_().main!.clips.count
+    let from = at(now().start + now().len / 2, "Main")
+    func option(_ type: NSEvent.EventType, _ p: CGPoint) -> NSEvent {
+      NSEvent.mouseEvent(
+        with: type, location: line.convert(p, to: nil), modifierFlags: .option, timestamp: 0,
+        windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+    }
+    let aside = CGPoint(x: from.x - (line.px(60) - line.px(0)), y: from.y)
+    line.mouseDown(with: option(.leftMouseDown, from))
+    line.mouseDragged(with: option(.leftMouseDragged, CGPoint(x: aside.x, y: at(0, "B-roll").y)))
+    line.mouseUp(with: option(.leftMouseUp, CGPoint(x: aside.x, y: at(0, "B-roll").y)))
+    let layersBefore = saved_().tracks.first { $0.name == "B-roll" }!.clips.count
+    try settle("the duplicate") { saved_().tracks.first { $0.name == "B-roll" }!.clips.count == layersBefore + 1 }
+    precondition(saved_().main!.clips.count == mainCount, "The original moved")
     print("Final Cut keys passed")
 
     print("Timeline drag, trim and versions passed")
