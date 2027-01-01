@@ -213,7 +213,7 @@ Click the timeline or preview to focus the editor. While typing, spaces and lett
 
 These follow Final Cut Pro. To change them, press **Shortcuts** above the picture, click a key and press the new one. A key already in use moves to the new command, and Red says which one lost it. **Reset to default** puts every shortcut back. J jumps back; it does not play in reverse.
 
-Open **Appearance** above the timeline to choose Compact, Standard or Large clip heights and toggle audio waveforms. These window settings leave the project and exported video unchanged.
+Open **Appearance** above the timeline to choose Compact, Standard or Large clip heights and toggle filmstrips or audio waveforms. Filmstrips load while paused and follow the visible source frames as you trim and zoom. These window settings leave the project and exported video unchanged.
 
 Turn on **Skim** and move across the paused timeline to preview the frame at the red line. Leaving the timeline or holding Option (Alt on Linux) while moving restores the playhead preview. Split, Blade All, marker, select clip, trim and insert gap use the skimmed frame. Space plays from there.
 

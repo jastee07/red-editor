@@ -42,6 +42,7 @@ struct Crew {
     poster_bytes: std.bytes.Bytes
     poster_for: u64
     /// What the picture being made is of, and its size.
+    poster_slot: u64 = 0
     poster_of: u64
     poster_size: (i64, i64)
     /// Templates whose picture has been tried.
@@ -82,6 +83,8 @@ const FACE_H: i64 = 126
 const EXAMPLE: u64 = 18_446_744_073_709_551_615
 /// What a picture for the source viewer says it is of.
 const VIEWED: u64 = 18_446_744_073_709_551_614
+
+const FILM_TILE: u64 = 18_446_744_073_709_551_613
 
 fn crew(me: str) -> Crew {
     Crew {
@@ -198,6 +201,11 @@ fn run(move s: Model) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Pr
                     let submitted = r.with_window(.Main) { mut w => id = w.replace_image(id, one.2.rgba.view_of(), one.2.w.to_u64(), one.2.h.to_u64()) }
                     if submitted && trace.active && of == 0 && one.2.frame >= 0 && s.playing && !s.booth.live() {
                         trace.event(s, if id.is_none() { "picture_submission_failed" } else { "picture_submitted" }, one.2.frame, s.at)
+                    }
+                    if of == FILM_TILE {
+                        s.tiles[c.poster_slot].image = id
+                        s.tiles[c.poster_slot].ready = submitted && !id.is_none()
+                        continue
                     }
                     if of == 0 { s.picture = id; s.picture_w = one.2.w.to_u64(); s.picture_h = one.2.h.to_u64() } else if of == EXAMPLE { s.lesson.picture = id } else if of == VIEWED { s.source_picture = id } else if prior is .Some(i) { s.posters[i] = (of, id) } else { s.posters.push((of, id)) }
                 }
@@ -829,6 +837,11 @@ fn next_poster(mut s: Model, mut c: Crew) -> Option<(ui.ImageId, u64, Picture)> 
         if c.poster_bytes.len() >= need {
             c.poster.stop()
             let rgba = std.mem.replace<std.bytes.Bytes>(mut c.poster_bytes, std.bytes.Bytes.new())
+            if c.poster_of == FILM_TILE {
+                let tile = s.tiles[c.poster_slot]
+                if tile.key.0 == 0 { return .None }
+                return .Some((tile.image, FILM_TILE, Picture { rgba: move rgba, w, h }))
+            }
             return .Some((ui.ImageId.none(), c.poster_of, Picture { rgba: move rgba, w, h }))
         }
         let _ = heard
@@ -842,15 +855,24 @@ fn next_poster(mut s: Model, mut c: Crew) -> Option<(ui.ImageId, u64, Picture)> 
         } else if m.id <= c.poster_for { continue }
         c.poster_for = std.num.max<u64>(m.id, c.poster_for)
         c.poster_of = m.id
-        c.poster_size = (POSTER_W, POSTER_H)
-        c.poster_bytes.clear()
-        let args: Vec<str> = if m.kind == .Image { [] } else { ["-ss", decimal(seconds(m.frames / 4), 2)] }
-        for a in [
-            "-i", media_path(s.root, m), "-frames:v", "1"
-            "-vf", "scale=${POSTER_W}:${POSTER_H}:force_original_aspect_ratio=increase,crop=${POSTER_W}:${POSTER_H}", "-pix_fmt", "rgba", "-f", "rawvideo", "pipe:1"
-        ] { args.push(a.clone()) }
-        c.poster.start(ffmpeg(s.root, args), "", false)?
+        start_thumbnail(s.root, m, m.frames / 4, mut c)?
         return .None
+    }
+    if s.filmstrips && s.skim is .None && s.hold is .None && !s.sliding && s.footage_drag is .None {
+        let scale = Scale.around(s.shown.length(), s.zoom, s.at, 1.0)
+        let page = (s.version, scale.left, scale.span, s.clip_size)
+        if s.strip_page != .Some(page) {
+            if s.reserve_tile(scale) is .Some(slot) {
+                let (media, frame) = s.tiles[slot].key
+                if s.shown.find_media(media) is .Some(mi) {
+                    c.poster_of = FILM_TILE
+                    c.poster_slot = slot
+                    start_thumbnail(s.root, s.shown.media[mi], frame, mut c)?
+                    return .None
+                }
+            }
+            s.strip_page = .Some(page)
+        }
     }
     if s.tab != 2 { return .None }
     for one in s.shelf {
@@ -865,4 +887,15 @@ fn next_poster(mut s: Model, mut c: Crew) -> Option<(ui.ImageId, u64, Picture)> 
         return .None
     }
     .None
+}
+
+priv fn start_thumbnail(root: str, m: Media, frame: i64, mut c: Crew) needs { std.sys.Fs, std.sys.Process } fails { Refused } {
+    c.poster_size = (POSTER_W, POSTER_H)
+    c.poster_bytes.clear()
+    let args: Vec<str> = if m.kind == .Image { [] } else { ["-ss", decimal(seconds(frame), 2)] }
+    for a in [
+        "-i", media_path(root, m), "-frames:v", "1"
+        "-vf", "scale=${POSTER_W}:${POSTER_H}:force_original_aspect_ratio=increase,crop=${POSTER_W}:${POSTER_H}", "-pix_fmt", "rgba", "-f", "rawvideo", "pipe:1"
+    ] { args.push(a.clone()) }
+    c.poster.start(ffmpeg(root, args), "", false)?
 }

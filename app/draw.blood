@@ -809,6 +809,7 @@ priv fn edit_bar(s: Model, mut v: ui.View<Msg>) {
             press(mut v, "standard", "Standard", if s.clip_size == .Standard { .On } else { .Plain }, .ClipHeight { size: .Standard })
             press(mut v, "large", "Large", if s.clip_size == .Large { .On } else { .Plain }, .ClipHeight { size: .Large })
             v.spacer("gap", .Fixed(12.0), .Fill)
+            press(mut v, "filmstrips", "Filmstrips", if s.filmstrips { .On } else { .Plain }, .Filmstrips)
             press(mut v, "waveforms", "Waveforms", if s.waveforms { .On } else { .Plain }, .Waveforms)
         }
         return
@@ -980,14 +981,27 @@ priv fn lane(s: Model, l: Lane, scale: Scale, mut v: ui.View<Msg>) {
                 border_w: if on { 1.5 } else { 0.0 }, border: .Some(c_ink())
             })
             v.stack("c${c.id}", ui.Box { w: .Fixed(wide.to_f32()), h: .Fill, style: st }) { mut v =>
+                let images = if s.filmstrips && t.kind == .Video && !t.hidden && !s.missing.contains(c.media) { s.strip_images(c, scale, l.h) } else { [] }
+                let strip = !images.is_empty()
+                let top = if strip { std.f64.floor(l.h * 0.62) } else { 0.0 }
                 if t.kind == .Audio { wave(s, c, scale, a, wide, l.h, false, mut v) } else if t.kind == .Video && l.h > 30.0 {
-                    let tall = std.f64.floor(l.h * 0.45)
+                    let tall = if strip { l.h - top } else { std.f64.floor(l.h * 0.45) }
                     v.col("low", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                         v.spacer("over", .Fill, .Fixed((l.h - tall).to_f32()))
                         wave(s, c, scale, a, wide, tall, true, mut v)
                     }
                 }
-                v.row("face", ui.Box { w: .Fill, h: .Fill, align: .Center, gap: 6.0 }) { mut v => face(s, c, l, wide, mut v) }
+                v.col("content", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    if strip {
+                        let cell = (wide / images.len().to_f64()).to_f32()
+                        v.row("strip", ui.Box { w: .Fill, h: .Fixed(top.to_f32()) }) { mut v =>
+                            for j in 0..images.len() {
+                                v.image("f${j}", ui.Size { w: cell, h: top.to_f32() }, images[j])
+                            }
+                        }
+                    }
+                    v.row("face", ui.Box { w: .Fill, h: .Fill, align: .Center, gap: 6.0 }) { mut v => face(s, c, l, wide, !strip, mut v) }
+                }
             }
             used = a + wide
         }
@@ -996,9 +1010,9 @@ priv fn lane(s: Model, l: Lane, scale: Scale, mut v: ui.View<Msg>) {
 }
 
 /// What a clip shows of itself: its picture if there is room, and its name.
-priv fn face(s: Model, c: Clip, l: Lane, wide: f64, mut v: ui.View<Msg>) {
+priv fn face(s: Model, c: Clip, l: Lane, wide: f64, poster: bool, mut v: ui.View<Msg>) {
     let left = 7.0
-    if c.media != 0 && l.h > 24.0 && s.posters.find_index({ p => p.0 == c.media }) is .Some(i) {
+    if poster && c.media != 0 && l.h > 24.0 && s.posters.find_index({ p => p.0 == c.media }) is .Some(i) {
         let w = l.h * 16.0 / 9.0
         if wide > w {
             v.image("p", ui.Size { w: w.to_f32(), h: l.h.to_f32() }, s.posters[i].1)
@@ -1011,7 +1025,12 @@ priv fn face(s: Model, c: Clip, l: Lane, wide: f64, mut v: ui.View<Msg>) {
     if c.off { name = "Off · ${name}" }
     if left < 8.0 { v.spacer("in", .Fixed(1.0), .Fill) }
     let fits = std.num.max<i64>((room / 6.4).to_i64(), 1).to_u64()
-    v.text("n", if fits < 9 || c.media == 0 { cut_to(name, fits) } else { short(name, fits) }, words(mut v, 11.0, ui.FACE_MEDIUM, c_ink()))
+    let label = if fits < 9 || c.media == 0 { cut_to(name, fits) } else { short(name, fits) }
+    let ink = words(mut v, 11.0, ui.FACE_MEDIUM, c_ink())
+    if !poster && s.waveforms {
+        let backing = v.style(ui.Style { bg: .Some(c_room().with_alpha(0.82)), pad: ui.Insets.xy(3.0, 0.0), radius: 2.0 })
+        v.row("label", ui.Box { w: .Hug, style: backing, align: .Center }) { mut v => v.text("n", label, ink) }
+    } else { v.text("n", label, ink) }
 }
 
 /// The first of a graphic's words and then its name, to tell two of the same kind apart.

@@ -181,6 +181,7 @@ pub enum Msg {
     Appearance
     ClipHeight { size: ClipSize }
     Waveforms
+    Filmstrips
     ShapeList
     CheckVideo
     CloseCheck
@@ -317,6 +318,9 @@ pub struct Model {
     appearance_open: bool = false
     clip_size: ClipSize = .Standard
     waveforms: bool = true
+    filmstrips: bool = true
+    tiles: Vec<Tile> = []
+    strip_page: Option<(i64, i64, i64, ClipSize)> = .None
     shapes_open: bool = false
     steps_hidden: bool = false
     skimming: bool = false
@@ -1021,6 +1025,7 @@ pub fn update(mut s: Model, move m: Msg, mut c: ui.Cmds<Msg>) needs { std.sys.Fs
         .EditMore => { s.edit_more = !s.edit_more; s.appearance_open = false; s.sounds = false }
         .Appearance => { s.appearance_open = !s.appearance_open; s.edit_more = false; s.sounds = false }
         .ClipHeight { size } => s.clip_size = size
+        .Filmstrips => s.filmstrips = !s.filmstrips
         .Waveforms => s.waveforms = !s.waveforms
         .ShapeList => s.shapes_open = !s.shapes_open
         .Mark => s.mark()
@@ -1512,6 +1517,13 @@ pub fn Model.check_files(mut s: Model) -> bool needs { std.sys.Fs } {
 
 priv fn Model.refresh_file(mut s: Model, m: Media) {
     s.analysis.forget(m.id)
+    s.strip_page = .None
+    for i in 0..s.tiles.len() {
+        if s.tiles[i].key.0 == m.id {
+            s.tiles[i].key = (0, 0)
+            s.tiles[i].ready = false
+        }
+    }
     if m.kind != .Audio && !s.refresh_posters.contains(m.id) { s.refresh_posters.push(m.id) }
 }
 

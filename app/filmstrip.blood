@@ -1,0 +1,97 @@
+/// Source thumbnails shared across edits of the same footage.
+namespace red
+
+pub struct Tile {
+    key: (u64, i64)
+    image: ui.ImageId
+    ready: bool = false
+}
+
+const TILE_LIMIT: u64 = 72
+
+/// Sample the centres of the visible cells, including the source offset and speed curve.
+pub fn strip_frames(c: Clip, scale: Scale, h: f64) -> Vec<i64> {
+    let frames: Vec<i64> = []
+    let first = std.num.max<i64>(scale.left, c.start)
+    let length = std.num.min<i64>(scale.left + scale.span, c.end()) - first
+    if length <= 0 || h < 32.0 { return frames }
+    let across: i64 = if h >= 64.0 { 9 } else if h >= 45.0 { 16 } else { 24 }
+    let count = std.num.min<i64>(length, (length * across + scale.span / 2) / scale.span)
+    if count < 2 { return frames }
+    for i in 0..count {
+        frames.push(c.source_frame(first - c.start + (2 * i + 1) * length / (2 * count)))
+    }
+    frames
+}
+
+/// Keep the poster until the whole strip can replace it in one redraw.
+pub fn Model.strip_images(s: Model, c: Clip, scale: Scale, h: f64) -> Vec<ui.ImageId> {
+    let images: Vec<ui.ImageId> = []
+    for frame in strip_frames(c, scale, h) {
+        let .Some(i) = s.tiles.find_index({ tile => tile.ready && tile.key == (c.media, frame) }) else { return [] }
+        images.push(s.tiles[i].image)
+    }
+    images
+}
+
+priv fn Model.visible_tiles(s: Model, scale: Scale) -> Vec<(u64, i64)> {
+    let keys: Vec<(u64, i64)> = []
+    for l in s.timeline_lanes() {
+        let t = s.shown.tracks[l.track]
+        if t.kind != .Video || t.hidden { continue }
+        for i in t.first_after(scale.left)..t.clips.len() {
+            let c = t.clips[i]
+            if c.start >= scale.left + scale.span { break }
+            let .Some(mi) = s.shown.find_media(c.media) else { continue }
+            if s.shown.media[mi].kind != .Video || s.missing.contains(c.media) { continue }
+            for f in strip_frames(c, scale, l.h) {
+                let key = (c.media, f)
+                if !keys.contains(key) { keys.push(key) }
+                if keys.len() == TILE_LIMIT { return keys }
+            }
+        }
+    }
+    keys
+}
+
+/// Keep the old image handle for replacement. Failed seeks stay marked as tried.
+pub fn Model.reserve_tile(mut s: Model, scale: Scale) -> Option<u64> {
+    let keys = s.visible_tiles(scale)
+    for key in keys {
+        if s.tiles.find_index({ tile => tile.key == key }) is .Some(_) { continue }
+        if s.tiles.len() < TILE_LIMIT {
+            s.tiles.push(Tile { key, image: ui.ImageId.none() })
+            return .Some(s.tiles.len() - 1)
+        }
+        if s.tiles.find_index({ tile => !keys.contains(tile.key) }) is .Some(i) {
+            s.tiles[i].key = key
+            s.tiles[i].ready = false
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+test "filmstrip cells follow zoom, trim and speed" {
+    let c = Clip { id: 7, media: 6, start: 100, src_in: 20, speed: 200, len: 100 }
+    let page = Scale { left: 140, span: 32, width: 800.0 }
+    let frames = strip_frames(c, page, 48.0)
+    assert frames.len() == 16 && frames[0] == 102 && frames[15] == 162
+    assert strip_frames(c, Scale { left: 199, span: 32, width: 800.0 }, 48.0).is_empty()
+}
+
+test "filmstrip sampling reuses slots outside the visible page" {
+    let e = Edit.start(.Youtube)
+    e.media.push(Media { id: 5, name: "take", path: "a.mp4", kind: .Video, frames: 1000 })
+    e.tracks[0].clips.push(Clip { id: 6, media: 5, start: 0, len: 1000 })
+    let s = Model.open("/v", Project { edit: e.clone() }, Talk {}, "")
+    for page in 0..6 {
+        let scale = Scale { left: page.to_i64() * 100, span: 100, width: 800.0 }
+        for i in 0..16 { assert s.reserve_tile(scale) is .Some(_) }
+        assert s.reserve_tile(scale) is .None
+        assert s.tiles.len() <= TILE_LIMIT
+    }
+    assert s.tiles.len() == TILE_LIMIT
+    s.shown.tracks[0].hidden = true
+    assert s.reserve_tile(Scale { left: 600, span: 100, width: 800.0 }) is .None
+}
