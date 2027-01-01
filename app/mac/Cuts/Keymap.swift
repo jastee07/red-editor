@@ -10,6 +10,7 @@ enum Command: String, CaseIterable {
   case TrimStart, TrimEnd, LayerClip, OverwriteClip, Copy, Paste, Marker, Snapping, Transition
   case PreviousCut, NextCut, GoStart, GoEnd
   case CutsSelect, CutsBlade, CutsBladeAll, CutsSkim, CutsCut, CutsLift, CutsNudgeLeft, CutsNudgeRight, CutsSelectClip
+  case CutsTrim, CutsRange, CutsSelectAll, CutsInspector
   case Import, Export, ZoomIn, ZoomOut, ZoomFit
   case CutsNew, CutsOpen, CutsNewVersion, CutsSwitchViewer, CutsChat
 
@@ -18,9 +19,9 @@ enum Command: String, CaseIterable {
     case .Play, .Back, .Stop, .Forward, .FrameBack, .FrameForward, .SecondBack, .SecondForward, .PreviousCut,
       .NextCut, .GoStart, .GoEnd:
       return "Watch and move"
-    case .CutsSelect, .CutsBlade, .CutsSkim, .Snapping: return "Tools"
+    case .CutsSelect, .CutsTrim, .CutsBlade, .CutsRange, .CutsSkim, .Snapping: return "Tools"
     case .Split, .CutsBladeAll, .TrimStart, .TrimEnd, .Delete, .CutsLift, .CutsNudgeLeft, .CutsNudgeRight,
-      .CutsSelectClip, .Copy, .CutsCut, .Paste, .Marker, .Transition, .Undo, .Redo:
+      .CutsSelectClip, .CutsSelectAll, .Copy, .CutsCut, .Paste, .Marker, .Transition, .Undo, .Redo:
       return "Edit"
     case .MarkIn, .MarkOut, .ClearMarks, .AppendClip, .InsertClip, .LayerClip, .OverwriteClip: return "From the footage"
     default: return "Project and view"
@@ -51,6 +52,10 @@ enum Command: String, CaseIterable {
     case .Marker: return "Add or remove a marker"
     case .Transition: return "Cross dissolve"
     case .CutsSelect: return "Select tool"
+    case .CutsTrim: return "Trim tool"
+    case .CutsRange: return "Range tool"
+    case .CutsSelectAll: return "Select every clip"
+    case .CutsInspector: return "Show or hide the inspector"
     case .CutsBlade: return "Blade tool"
     case .CutsSkim: return "Skimming on or off"
     case .Snapping: return "Snapping on or off"
@@ -104,6 +109,10 @@ enum Command: String, CaseIterable {
     case .Marker: return ["m"]
     case .Transition: return ["cmd+t"]
     case .CutsSelect: return ["a"]
+    case .CutsTrim: return ["t"]
+    case .CutsRange: return ["r"]
+    case .CutsSelectAll: return ["cmd+a"]
+    case .CutsInspector: return ["cmd+4"]
     case .CutsBlade: return ["b"]
     case .CutsSkim: return ["s"]
     case .Snapping: return ["n"]

@@ -7,6 +7,8 @@ final class Inspector: NSViewController {
   let clip: Clip
   let words: Bool, heard: Bool, pictured: Bool, timed: Bool, follows: Bool, separable: Bool
   var apply: ([Object]) -> Void = { _ in }
+  /// Beside the viewer, each change is saved as it is made.
+  var live = false
   static let speeds = [50, 75, 100, 125, 150, 200, 400]
   static let fits = [("Fill the frame", "cover"), ("Whole picture, black bars", "contain"), ("Whole picture, blurred edges", "blur")]
   let speed = NSPopUpButton(), framing = NSPopUpButton()
@@ -66,6 +68,10 @@ final class Inspector: NSViewController {
       text.target = self
       text.action = #selector(done)
       row("Words", text, 54)
+      for menu in [look, position] {
+        menu.target = self
+        menu.action = #selector(picked)
+      }
       look.addItems(withTitles: ["Title", "Hook", "Name label", "Caption"])
       look.selectItem(at: Self.looks.firstIndex(of: clip.look ?? "title") ?? 0)
       row("Style", look)
@@ -86,6 +92,10 @@ final class Inspector: NSViewController {
       entry.action = #selector(done)
       fields.append((name, entry))
       row(name.prefix(1).uppercased() + name.dropFirst(), entry)
+    }
+    for menu in [framing, speed] {
+      menu.target = self
+      menu.action = #selector(picked)
     }
     if pictured {
       framing.addItems(withTitles: Self.fits.map(\.0))
@@ -114,18 +124,25 @@ final class Inspector: NSViewController {
       place(apart, 10, y, 160, 30)
       box.addSubview(apart)
     }
-    let ok = Button("Apply") { [weak self] in self?.done() }
-    ok.bezelColor = accent
-    ok.keyEquivalent = "\r"
-    place(ok, 222, y, 88, 30)
-    box.addSubview(ok)
+    if !live {
+      let ok = Button("Apply") { [weak self] in self?.done() }
+      ok.bezelColor = accent
+      ok.keyEquivalent = "\r"
+      place(ok, 222, y, 88, 30)
+      box.addSubview(ok)
+    }
+    // Beside the viewer there is no Apply, so leaving a box saves it too.
+    if live { for entry in [text] + fields.map(\.box) { entry.cell?.sendsActionOnEndEditing = true } }
     box.frame = NSRect(x: 0, y: 0, width: 324, height: y + 40)
     view = box
     preferredContentSize = box.frame.size
   }
   @objc private func moved() {
     for (s, readout, format) in readouts { readout.stringValue = format(s.doubleValue) }
+    // Saved when the slider is let go.
+    if live && NSApp.currentEvent?.type != .leftMouseDragged && NSApp.currentEvent?.type != .leftMouseDown { done() }
   }
+  @objc private func picked() { if live { done() } }
   /// Only what was changed. Empty when nothing was.
   var changes: [Object] {
     var action: Object = ["do": "set", "clip": clip.id]

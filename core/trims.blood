@@ -1,0 +1,102 @@
+/// The trims Final Cut's Trim tool makes, and clearing several clips or a stretch at once.
+namespace red
+
+/// Moves the edit between clip `id` and the clip that starts where it ends to the frame `to`. One
+/// gets longer by as much as the other gets shorter, so nothing else moves.
+pub fn Edit.roll(mut e: Edit, id: u64, to: i64) fails { Refused } {
+    let .Some((ti, ci)) = e.find_clip(id) else { fail Refused { why: "There is no clip ${id}." } }
+    if ci + 1 >= e.tracks[ti].clips.len() || e.tracks[ti].clips[ci + 1].start != e.tracks[ti].clips[ci].end() {
+        fail Refused { why: "Rolling needs a clip that starts where this one ends." }
+    }
+    let left = e.tracks[ti].clips[ci].clone()
+    let right = e.tracks[ti].clips[ci + 1].clone()
+    can_retrim(left)?
+    can_retrim(right)?
+    let by = to - left.end()
+    if left.len + by < 1 || right.len - by < 1 { fail Refused { why: "That would leave a clip with no length." } }
+    let next = e.clone()
+    next.tracks[ti].clips[ci].len += by
+    if has_moments(next, right) { next.tracks[ti].clips[ci + 1].advance_source(by) }
+    next.tracks[ti].clips[ci + 1].start += by
+    next.tracks[ti].clips[ci + 1].len -= by
+    if next.fault() is .Some(why) { fail Refused { why: "There is not enough footage to roll that far: ${why}" } }
+    e = move next
+}
+
+/// Shows a part of the file `by` frames later in the same place on the timeline.
+pub fn Edit.slip(mut e: Edit, id: u64, by: i64) fails { Refused } {
+    let .Some((ti, ci)) = e.find_clip(id) else { fail Refused { why: "There is no clip ${id}." } }
+    let c = e.tracks[ti].clips[ci].clone()
+    can_retrim(c)?
+    if !has_moments(e, c) || c.media == 0 { fail Refused { why: "Only footage and sound can be slipped." } }
+    let next = e.clone()
+    next.tracks[ti].clips[ci].advance_source(by)
+    if next.fault() is .Some(why) { fail Refused { why: "There is not enough footage to slip that far: ${why}" } }
+    e = move next
+}
+
+priv fn can_retrim(c: Clip) fails { Refused } {
+    if c.graphic is .Some(_) { fail Refused { why: "Change a graphic's length by dragging its edge." } }
+    if !c.speed_keys.is_empty() { fail Refused { why: "A clip with a speed curve cannot be rolled or slipped." } }
+}
+
+/// Whether the clip looks different from one moment to the next, so its place in the file matters.
+priv fn has_moments(e: Edit, c: Clip) -> bool {
+    if c.zoom is .Some(_) || c.mask is .Some(_) { return true }
+    if c.media == 0 { return false }
+    if e.find_media(c.media) is .Some(mi) { e.media[mi].kind != .Image } else { false }
+}
+
+/// Empties the main track from `from` up to `to`, leaving a gap. Clips crossing an edge are split.
+pub fn Edit.clear_main(mut e: Edit, from: i64, to: i64) fails { Refused } {
+    if to <= from { fail Refused { why: "Choose a stretch of the video first." } }
+    let .Some(mi) = e.tracks.find_index({ t => t.kind == .Video }) else { fail Refused { why: "This video has no track for footage." } }
+    let main = e.tracks[mi].id
+    for edge in [from, to] {
+        let .Some(ti) = e.find_track(main) else { continue }
+        let crossing: Option<u64> = if e.tracks[ti].clips.find_index({ c => c.start < edge && edge < c.end() }) is .Some(ci) { .Some(e.tracks[ti].clips[ci].id) } else { .None }
+        if crossing is .Some(id) { e.apply(.Split { clip: id, at: seconds(edge) })? }
+    }
+    let under: Vec<u64> = []
+    if e.find_track(main) is .Some(ti) {
+        for c in e.tracks[ti].clips { if c.start >= from && c.end() <= to { under.push(c.id) } }
+    }
+    for id in under { e.apply(.Remove { clip: id, ripple: false })? }
+}
+
+priv fn two_clips() -> Edit {
+    let e = Edit.start(.Youtube)
+    e.media.push(Media { id: 10, name: "a", path: "footage/a.mp4", kind: .Video, frames: 900, w: 16, h: 9, sound: true })
+    e.next_id = 20
+    e
+}
+
+priv fn main_spans(e: Edit) -> Vec<(i64, i64, i64)> { [(c.start, c.len, c.src_in) for c in e.tracks[0].clips] }
+
+test "a roll moves one edit and nothing else, and a slip moves only the footage" {
+    let e = two_clips()
+    try {
+        e.apply(.Place { media: 10, from: .Some(1.0), to: .Some(3.0) })?
+        e.apply(.Place { media: 10, from: .Some(10.0), to: .Some(12.0) })?
+        let first = e.tracks[0].clips[0].id
+        e.apply(.Roll { clip: first, to: 2.5 })?
+        assert main_spans(e) == [(0i64, 75i64, 30i64), (75, 45, 315)]
+        e.apply(.Slip { clip: first, by: -1.0 })?
+        assert main_spans(e) == [(0i64, 75i64, 0i64), (75, 45, 315)]
+        assert (try e.apply(.Slip { clip: first, by: -1.0 })) is .Err(_)
+        assert (try e.apply(.Roll { clip: first, to: 4.0 })) is .Err(_)
+        assert main_spans(e) == [(0i64, 75i64, 0i64), (75, 45, 315)]
+    } catch { Refused { why } => { assert why == "" } }
+}
+
+test "a stretch is replaced with a gap, and chosen clips are deleted together" {
+    let e = two_clips()
+    try {
+        e.apply(.Place { media: 10, from: .Some(0.0), to: .Some(4.0) })?
+        e.apply(.Lift { from: 1.0, to: 2.0 })?
+        assert main_spans(e) == [(0i64, 30i64, 0i64), (60, 60, 60)]
+        let both: Vec<u64> = [e.tracks[0].clips[0].id, e.tracks[0].clips[1].id]
+        e.apply(.Delete { clips: both })?
+        assert e.tracks[0].clips.is_empty()
+    } catch { Refused { why } => { assert why == "" } }
+}

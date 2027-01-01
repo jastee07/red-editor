@@ -136,7 +136,13 @@ final class MenuBar: NSObject, NSMenuDelegate, NSMenuItemValidation {
         if inText() { _ = NSApp.sendAction(NSSelectorFromString(action), to: nil, from: nil) } else { run() }
       }
     }
-    edit.addItem(withTitle: "Select All", action: NSSelectorFromString("selectAll:"), keyEquivalent: "a")
+    add(edit, "Select All", .CutsSelectAll, ready: { [weak self] in inText() || self?.free == true }) { [weak self] in
+      if inText() {
+        _ = NSApp.sendAction(NSSelectorFromString("selectAll:"), to: nil, from: nil)
+      } else {
+        self?.editor.selectAllClips()
+      }
+    }
     edit.addItem(.separator())
     let footage: () -> Bool = { [weak self] in self?.free == true && self?.editor.page == .edit }
     add(edit, "Connect to Video", ready: footage) { [weak self] in self?.editor.put("layer") }
@@ -144,7 +150,10 @@ final class MenuBar: NSObject, NSMenuDelegate, NSMenuItemValidation {
     add(edit, "Append to Video", ready: footage) { [weak self] in self?.editor.placeRange(insert: false) }
     add(edit, "Overwrite", ready: footage) { [weak self] in self?.editor.put("overwrite") }
     edit.addItem(.separator())
-    let chosen: () -> Bool = { [weak self] in self?.clip == true }
+    let chosen: () -> Bool = { [weak self] in
+      self.map { $0.free && $0.typing == nil && (!$0.editor.timeline.chosen.isEmpty || $0.editor.timeline.range != nil) }
+        ?? false
+    }
     add(edit, "Delete", ready: chosen) { [weak self] in self?.editor.removeClip() }
     add(edit, "Replace with Gap", ready: chosen) { [weak self] in self?.editor.removeClip(ripple: false) }
     add(edit, "Nudge Left", ready: chosen) { [weak self] in self?.editor.nudge(-1) }
@@ -158,16 +167,16 @@ final class MenuBar: NSObject, NSMenuDelegate, NSMenuItemValidation {
     add(trim, "Trim End", ready: cutting) { [weak self] in self?.editor.trimToPlayhead(start: false) }
     add(trim, "Cross Dissolve", .Transition, ready: cutting) { [weak self] in self?.editor.addDissolve() }
     trim.addItem(.separator())
-    for (name, tool) in [("Select Tool", Tool.select), ("Blade Tool", .blade)] {
+    for (name, tool) in [("Select Tool", Tool.select), ("Trim Tool", .trim), ("Blade Tool", .blade), ("Range Tool", .range)] {
       add(trim, name, ready: { [weak self] in self?.open == true }, ticked: { [weak self] in self?.editor.timeline.tool == tool }) {
         [weak self] in self?.editor.use(tool)
       }
     }
 
     let marking = menu(bar, "Mark")
-    add(marking, "Set Start", ready: footage) { [weak self] in self?.editor.mark("i") }
-    add(marking, "Set End", ready: footage) { [weak self] in self?.editor.mark("o") }
-    add(marking, "Use Whole Clip", ready: footage) { [weak self] in self?.editor.mark("x") }
+    add(marking, "Set Start", ready: cutting) { [weak self] in self?.editor.markHere("i") }
+    add(marking, "Set End", ready: cutting) { [weak self] in self?.editor.markHere("o") }
+    add(marking, "Use Whole Clip", ready: cutting) { [weak self] in self?.editor.markHere("x") }
     add(marking, "Select Clip at Playhead", ready: cutting) { [weak self] in self?.editor.selectClipHere() }
     add(marking, "Add or Remove Marker", ready: cutting) { [weak self] in self?.editor.toggleMarker() }
 
@@ -273,6 +282,11 @@ final class MenuBar: NSObject, NSMenuDelegate, NSMenuItemValidation {
         ticked: { [weak self] in self?.editor.page == .edit && self?.editor.tab == tab }
       ) { [weak self] in self?.editor.showTab(tab) }
     }
+    view.addItem(.separator())
+    add(
+      view, "Inspector", .CutsInspector, ready: { [weak self] in self?.open == true },
+      ticked: { [weak self] in self?.editor.inspecting == true }
+    ) { [weak self] in self?.editor.toggleInspector() }
     view.addItem(.separator())
     add(view, "Zoom Timeline In", .ZoomIn, ready: { [weak self] in self?.open == true }) { [weak self] in
       self?.editor.zoom(2)
