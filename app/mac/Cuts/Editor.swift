@@ -1227,6 +1227,7 @@ final class Editor: Surface {
     case .CutsFullScreen: toggleFullScreen()
     case .CutsGoTo: askTime()
     case .CutsDuration: askDuration()
+    case .CutsIndex: showIndex()
     case .AppendClip: placeRange(insert: false)
     case .InsertClip: placeRange(insert: true)
     case .Split: split()
@@ -1405,6 +1406,29 @@ final class Editor: Surface {
     }
     commit(
       ["do": "trim", "clip": clip.id, "end": Double(clip.start + length) / 30, "ripple": onMain(clip.id)], keep: clip.id)
+  }
+  /// Final Cut's timeline index, as a menu under the tools: choosing a line goes there.
+  func indexMenu() -> NSMenu {
+    let menu = NSMenu()
+    menu.autoenablesItems = false
+    for entry in project?.edit.index ?? [] {
+      let item = menu.addItem(
+        withTitle: "\(stamp(entry.frame))   \(entry.title)", action: #selector(chooseFromClipMenu), keyEquivalent: "")
+      item.target = self
+      item.representedObject = { [weak self] in
+        guard let self else { return }
+        self.jump(false, entry.frame)
+        self.timeline.range = nil
+        self.timeline.selected = entry.clip ?? -1
+        self.timeline.follow()
+      } as () -> Void
+    }
+    return menu
+  }
+  func showIndex() {
+    let menu = indexMenu()
+    if menu.items.isEmpty { return }
+    menu.popUp(positioning: nil, at: NSPoint(x: 12, y: 0), in: timeline)
   }
   var looping: Bool { program.looping }
   func toggleLoop() {

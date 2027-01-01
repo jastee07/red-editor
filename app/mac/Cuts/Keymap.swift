@@ -14,14 +14,14 @@ enum Command: String, CaseIterable {
   case CutsGap, CutsExtend, CutsLouder, CutsQuieter
   case CutsTitle, CutsDetach, CutsPasteEffects, CutsGoIn, CutsGoOut
   case CutsLoop, CutsPreviousMarker, CutsNextMarker, CutsDeselect
-  case CutsFullScreen, CutsGoTo, CutsDuration
+  case CutsFullScreen, CutsGoTo, CutsDuration, CutsIndex
   case Import, Export, ZoomIn, ZoomOut, ZoomFit
   case CutsNew, CutsOpen, CutsNewVersion, CutsSwitchViewer, CutsChat
 
   var group: String {
     switch self {
     case .Play, .Back, .Stop, .Forward, .FrameBack, .FrameForward, .SecondBack, .SecondForward, .PreviousCut,
-      .NextCut, .GoStart, .GoEnd, .CutsPlaySelection, .CutsGoIn, .CutsGoOut, .CutsLoop, .CutsPreviousMarker, .CutsNextMarker, .CutsFullScreen, .CutsGoTo:
+      .NextCut, .GoStart, .GoEnd, .CutsPlaySelection, .CutsGoIn, .CutsGoOut, .CutsLoop, .CutsPreviousMarker, .CutsNextMarker, .CutsFullScreen, .CutsGoTo, .CutsIndex:
       return "Watch and move"
     case .CutsSelect, .CutsTrim, .CutsBlade, .CutsRange, .CutsSkim, .Snapping: return "Tools"
     case .Split, .CutsBladeAll, .TrimStart, .TrimEnd, .Delete, .CutsLift, .CutsNudgeLeft, .CutsNudgeRight,
@@ -77,6 +77,7 @@ enum Command: String, CaseIterable {
     case .CutsFullScreen: return "Play full screen"
     case .CutsGoTo: return "Move the playhead to a time"
     case .CutsDuration: return "Change the clip's length"
+    case .CutsIndex: return "Timeline index"
     case .CutsInspector: return "Show or hide the inspector"
     case .CutsBlade: return "Blade tool"
     case .CutsSkim: return "Skimming on or off"
@@ -152,6 +153,7 @@ enum Command: String, CaseIterable {
     case .CutsFullScreen: return ["cmd+shift+f"]
     case .CutsGoTo: return ["ctrl+p"]
     case .CutsDuration: return ["ctrl+d"]
+    case .CutsIndex: return ["cmd+shift+2"]
     case .CutsInspector: return ["cmd+4"]
     case .CutsBlade: return ["b"]
     case .CutsSkim: return ["s"]

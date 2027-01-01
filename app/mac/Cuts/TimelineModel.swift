@@ -47,6 +47,24 @@ func timecode(_ text: String) -> (sign: Int, frames: Int)? {
   return (sign, frames)
 }
 
+/// One line of the timeline index: a clip or a marker, where it starts.
+struct Entry {
+  let frame: Int
+  let title: String
+  let clip: Int?
+}
+
+extension Edit {
+  /// Every clip and marker in the order they come.
+  var index: [Entry] {
+    var all = tracks.flatMap { track in
+      track.clips.map { Entry(frame: $0.start, title: "\(title($0))   (\(track.name))", clip: $0.id) }
+    }
+    all += (markers ?? []).map { Entry(frame: $0, title: "Marker", clip: nil) }
+    return all.sorted { $0.frame < $1.frame }
+  }
+}
+
 enum Part { case start, middle, end }
 /// What a click on the timeline does, as in Final Cut: select and drag, or cut.
 enum Tool: Int { case select, trim, blade, range }

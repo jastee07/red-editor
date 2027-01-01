@@ -776,6 +776,7 @@ import AppKit
     precondition(editor.fullScreen != nil, "No full screen")
     type("f", [.command, .shift])
     precondition(editor.fullScreen == nil, "Full screen stayed")
+    precondition(editor.indexMenu().items.count == saved_().index.count, "The index misses lines")
     print("Final Cut keys passed")
 
     print("Timeline drag, trim and versions passed")
