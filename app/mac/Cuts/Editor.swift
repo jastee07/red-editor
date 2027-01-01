@@ -111,6 +111,10 @@ final class Editor: Surface {
   private var token = UUID().uuidString
   private var lastError = ""
   private var observer: Any?
+  private var released: Any?
+  /// K held down makes J and L step a frame at a time.
+  private var stopHeld = false
+  private(set) var fullScreen: NSPanel?
   private var clicks: Any?
   let chat = ChatPanel()
   private lazy var chatButton = Button("Chat") { [weak self] in self?.toggleChat() }
@@ -273,6 +277,7 @@ final class Editor: Surface {
       self?.handles.selected = id
       self?.selectionChanged()
     }
+    timeline.menuFor = { [weak self] onClip in self?.chatting == false ? self?.clipMenu(onClip) : nil }
     timeline.duplicate = { [weak self] clip, track, at in self?.duplicate(clip, onto: track, at: at) }
     timeline.drop = { [weak self] track, at in self?.placeRange(insert: true, track: track, at: at)
     }
@@ -308,6 +313,10 @@ final class Editor: Surface {
         self.handles.cancel()
         return nil
       }
+      if e.keyCode == 53 && self.fullScreen != nil {
+        self.toggleFullScreen()
+        return nil
+      }
       // Escape also drops a marked range, and then the selection.
       if e.keyCode == 53 && self.handles.drawing == nil {
         if self.timeline.range != nil {
@@ -329,6 +338,10 @@ final class Editor: Surface {
         return nil
       }
       return self.key(e) ? nil : e
+    }
+    released = NSEvent.addLocalMonitorForEvents(matching: .keyUp) { [weak self] e in
+      if let pressed = chord(e), Keymap.shared.command(for: pressed) == .Stop { self?.stopHeld = false }
+      return e
     }
     Timer.scheduledTimer(withTimeInterval: 0.35, repeats: true) { [weak self] _ in self?.check() }
   }
@@ -1149,6 +1162,11 @@ final class Editor: Surface {
       if let f = timeline.skim { jump(false, f + step) } else { jump(activeSource, active.cursorFrame + step) }
       return true
     }
+    // With K held, each press or repeat of J or L is one frame.
+    if stopHeld && (command == .Back || command == .Forward) {
+      jump(activeSource, active.cursorFrame + (command == .Back ? -1 : 1))
+      return true
+    }
     // Holding a key down repeats only the steps above.
     if e.isARepeat { return true }
     // While recording, the play key ends the take.
@@ -1160,6 +1178,7 @@ final class Editor: Surface {
     case .Play: play(activeSource && timeline.skim == nil)
     case .Back: shuttle(-1)
     case .Stop:
+      stopHeld = true
       active.pause()
       sync()
     case .Forward: shuttle(1)
@@ -1196,6 +1215,18 @@ final class Editor: Surface {
     case .CutsExtend: extendEdit()
     case .CutsLouder: changeVolume(1)
     case .CutsQuieter: changeVolume(-1)
+    case .CutsTitle: addText("title")
+    case .CutsDetach: detachSound()
+    case .CutsPasteEffects: pasteEffects()
+    case .CutsGoIn: goToMark(end: false)
+    case .CutsGoOut: goToMark(end: true)
+    case .CutsLoop: toggleLoop()
+    case .CutsPreviousMarker: goToMarker(-1)
+    case .CutsNextMarker: goToMarker(1)
+    case .CutsDeselect: deselect()
+    case .CutsFullScreen: toggleFullScreen()
+    case .CutsGoTo: askTime()
+    case .CutsDuration: askDuration()
     case .AppendClip: placeRange(insert: false)
     case .InsertClip: placeRange(insert: true)
     case .Split: split()
@@ -1264,6 +1295,184 @@ final class Editor: Surface {
     guard let project else { return }
     work("Saving edit…", done: { [weak self] in self?.timeline.select(ids, first: first) }) { root in
       try project.change(root, actions: changes)
+    }
+  }
+  /// Puts the selected video clip's sound on a track of its own.
+  func detachSound() {
+    guard let clip = selectedClip, let edit = project?.edit, edit.track(of: clip.id)?.kind == "video",
+      edit.media(clip.media)?.sound == true
+    else {
+      report(problem("Select a video clip with sound first."))
+      return
+    }
+    commit(["do": "detach_sound", "clip": clip.id])
+  }
+  /// Final Cut's Paste Effects: the copied clip's colour, framing and sound go onto the selected clips.
+  func pasteEffects() {
+    guard let copied = clipboard.first?["clip"] as? Object else {
+      report(problem("Copy a clip first."))
+      return
+    }
+    guard let project else { return }
+    let ids = timeline.chosen
+    let changes: [Object] = project.edit.tracks.flatMap { track -> [Object] in
+      track.clips.filter { ids.contains($0.id) }.compactMap { c in
+        guard c.graphic == nil, let m = project.edit.media(c.media) else { return nil }
+        var keys = [String]()
+        if track.kind == "video" && m.kind != "audio" {
+          keys += ["brightness", "contrast", "saturation", "warmth", "tint", "shadows", "highlights"]
+          keys += ["fit", "x", "y", "scale", "focus_x", "focus_y"]
+        }
+        if m.kind == "audio" || m.sound { keys += ["volume", "level", "clean", "voice", "bass", "treble"] }
+        var style = Object()
+        for key in keys { style[key] = copied[key] }
+        return style.isEmpty ? nil : ["do": "set", "clip": c.id, "style": style]
+      }
+    }
+    if changes.isEmpty {
+      report(problem("Select the clips to paste onto."))
+      return
+    }
+    let first = timeline.selected
+    work("Saving edit…", done: { [weak self] in self?.timeline.select(ids, first: first) }) { root in
+      try project.change(root, actions: changes)
+    }
+  }
+  /// The video alone over the whole screen. Keys still go to the editor, and Escape or a click closes it.
+  func toggleFullScreen() {
+    if let shown = fullScreen {
+      shown.orderOut(nil)
+      fullScreen = nil
+      return
+    }
+    guard let screen = window?.screen ?? NSScreen.main else { return }
+    let panel = NSPanel(
+      contentRect: screen.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+    panel.level = NSWindow.Level(rawValue: NSWindow.Level.mainMenu.rawValue + 1)
+    panel.backgroundColor = .black
+    panel.hidesOnDeactivate = true
+    panel.isReleasedWhenClosed = false
+    let view = FullScreenView(frame: NSRect(origin: .zero, size: screen.frame.size))
+    view.show(program.player)
+    view.clicked = { [weak self] in self?.toggleFullScreen() }
+    panel.contentView = view
+    panel.orderFront(nil)
+    fullScreen = panel
+  }
+  private func ask(title: String, _ note: String, _ value: String) -> String? {
+    let alert = NSAlert()
+    alert.messageText = title
+    alert.informativeText = note
+    let field = NSTextField(string: value)
+    field.frame = NSRect(x: 0, y: 0, width: 200, height: 24)
+    alert.accessoryView = field
+    alert.addButton(withTitle: "OK")
+    alert.addButton(withTitle: "Cancel")
+    alert.window.initialFirstResponder = field
+    return alert.runModal() == .alertFirstButtonReturn ? field.stringValue : nil
+  }
+  func askTime() {
+    guard let typed = ask(title: "Move the playhead", "Type a time, such as 1000 for ten seconds, or +15 for 15 frames on.", "")
+    else { return }
+    goTo(typed)
+  }
+  func goTo(_ typed: String) {
+    guard let time = timecode(typed) else {
+      report(problem("Type a time as numbers, such as 1:00:00."))
+      return
+    }
+    jump(false, time.sign == 0 ? time.frames : program.cursorFrame + time.sign * time.frames)
+  }
+  func askDuration() {
+    guard let clip = selectedClip else {
+      report(problem("Select a timeline clip first."))
+      return
+    }
+    guard let typed = ask(title: "Clip length", "Type the new length, or +1. for a second longer.", stamp(clip.len))
+    else { return }
+    setDuration(typed)
+  }
+  func setDuration(_ typed: String) {
+    guard let clip = selectedClip, let time = timecode(typed) else {
+      report(problem("Select a clip and type its length as numbers."))
+      return
+    }
+    let length = time.sign == 0 ? time.frames : clip.len + time.sign * time.frames
+    if length == clip.len { return }
+    guard length > 0 else {
+      report(problem("A clip needs a length."))
+      return
+    }
+    commit(
+      ["do": "trim", "clip": clip.id, "end": Double(clip.start + length) / 30, "ripple": onMain(clip.id)], keep: clip.id)
+  }
+  var looping: Bool { program.looping }
+  func toggleLoop() {
+    program.looping.toggle()
+    source.looping = program.looping
+    say(program.looping ? "Loop playback on" : "Loop playback off")
+  }
+  func goToMarker(_ step: Int) {
+    let markers = (project?.edit.markers ?? []).sorted()
+    let f = editFrame
+    if let next = step > 0 ? markers.first(where: { $0 > f }) : markers.last(where: { $0 < f }) {
+      jump(false, next)
+    }
+  }
+  func deselect() {
+    timeline.range = nil
+    timeline.selected = -1
+    timeline.needsDisplay = true
+  }
+  /// What right-clicking the timeline offers, on a clip or on empty space.
+  func clipMenu(_ onClip: Bool) -> NSMenu {
+    let menu = NSMenu()
+    menu.autoenablesItems = false
+    var choices: [(String, () -> Void)?] = []
+    if onClip {
+      choices = [
+        ("Cut", { [weak self] in self?.cutSelected() }),
+        ("Copy", { [weak self] in _ = self?.copyClip() }),
+        ("Paste", { [weak self] in self?.pasteClips() }),
+        ("Paste Effects", { [weak self] in self?.pasteEffects() }),
+        nil,
+        ("Delete", { [weak self] in self?.removeClip() }),
+        ("Replace with Gap", { [weak self] in self?.removeClip(ripple: false) }),
+        ("Blade at Playhead", { [weak self] in self?.split() }),
+        nil,
+        ("Detach Audio", { [weak self] in self?.detachSound() }),
+        ("Cross Dissolve", { [weak self] in self?.addDissolve() }),
+        ("Show Inspector", { [weak self] in if self?.inspecting == false { self?.toggleInspector() } }),
+      ]
+    } else {
+      choices = [
+        ("Paste", { [weak self] in self?.pasteClips() }),
+        ("Insert Gap", { [weak self] in self?.insertGap() }),
+        ("Add Title", { [weak self] in self?.addText("title") }),
+        ("Add or Remove Marker", { [weak self] in self?.toggleMarker() }),
+      ]
+    }
+    for choice in choices {
+      guard let (title, run) = choice else {
+        menu.addItem(.separator())
+        continue
+      }
+      let item = menu.addItem(withTitle: title, action: #selector(chooseFromClipMenu), keyEquivalent: "")
+      item.target = self
+      item.representedObject = run
+    }
+    return menu
+  }
+  @objc private func chooseFromClipMenu(_ item: NSMenuItem) {
+    (item.representedObject as? () -> Void)?()
+  }
+  /// Final Cut's Shift+I and Shift+O.
+  func goToMark(end: Bool) {
+    if activeSource && page == .edit {
+      guard let mark = sourceMark else { return }
+      jump(true, end ? max(mark.lo, mark.hi - 1) : mark.lo)
+    } else if let range = timeline.range {
+      jump(false, end ? max(range.lowerBound, range.upperBound - 1) : range.lowerBound)
     }
   }
   /// Option-drag: a copy of the clip goes where it was dropped, and the original stays.
@@ -1803,6 +2012,7 @@ final class Editor: Surface {
     }
   }
   func stop() {
+    if fullScreen != nil { toggleFullScreen() }
     chatRun?.stop(everything: true)
     queue.cancel()
     source.pause()

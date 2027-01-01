@@ -165,6 +165,9 @@ final class MenuBar: NSObject, NSMenuDelegate, NSMenuItemValidation {
     add(trim, "Blade All", .CutsBladeAll, ready: cutting) { [weak self] in self?.editor.bladeAll() }
     add(trim, "Trim Start", ready: cutting) { [weak self] in self?.editor.trimToPlayhead(start: true) }
     add(trim, "Trim End", ready: cutting) { [weak self] in self?.editor.trimToPlayhead(start: false) }
+    add(trim, "Add Title", ready: cutting) { [weak self] in self?.editor.addText("title") }
+    add(trim, "Detach Audio", ready: cutting) { [weak self] in self?.editor.detachSound() }
+    add(trim, "Paste Effects", ready: cutting) { [weak self] in self?.editor.pasteEffects() }
     add(trim, "Extend Edit", ready: cutting) { [weak self] in self?.editor.extendEdit() }
     add(trim, "Insert Gap", ready: cutting) { [weak self] in self?.editor.insertGap() }
     add(trim, "Cross Dissolve", .Transition, ready: cutting) { [weak self] in self?.editor.addDissolve() }
@@ -179,6 +182,17 @@ final class MenuBar: NSObject, NSMenuDelegate, NSMenuItemValidation {
     add(marking, "Set Start", ready: cutting) { [weak self] in self?.editor.markHere("i") }
     add(marking, "Set End", ready: cutting) { [weak self] in self?.editor.markHere("o") }
     add(marking, "Use Whole Clip", ready: cutting) { [weak self] in self?.editor.markHere("x") }
+    add(marking, "Play Full Screen", .CutsFullScreen, ready: { [weak self] in self?.open == true }) { [weak self] in self?.editor.toggleFullScreen() }
+    add(marking, "Move Playhead…", ready: cutting) { [weak self] in self?.editor.askTime() }
+    add(marking, "Change Duration…", ready: cutting) { [weak self] in self?.editor.askDuration() }
+    add(marking, "Previous Marker", ready: cutting) { [weak self] in self?.editor.goToMarker(-1) }
+    add(marking, "Next Marker", ready: cutting) { [weak self] in self?.editor.goToMarker(1) }
+    add(marking, "Deselect All", .CutsDeselect, ready: cutting) { [weak self] in self?.editor.deselect() }
+    add(marking, "Loop Playback", .CutsLoop, ready: { [weak self] in self?.open == true }, ticked: { [weak self] in self?.editor.looping == true }) {
+      [weak self] in self?.editor.toggleLoop()
+    }
+    add(marking, "Go to Start", ready: cutting) { [weak self] in self?.editor.goToMark(end: false) }
+    add(marking, "Go to End", ready: cutting) { [weak self] in self?.editor.goToMark(end: true) }
     add(marking, "Set Clip Range", ready: cutting) { [weak self] in self?.editor.markClip() }
     add(marking, "Play Selection", ready: cutting) { [weak self] in self?.editor.playSelection() }
     add(marking, "Select Clip at Playhead", ready: cutting) { [weak self] in self?.editor.selectClipHere() }

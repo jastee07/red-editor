@@ -230,8 +230,17 @@ final class Monitor: NSView {
         observer = player.addPeriodicTimeObserver(forInterval: time(1), queue: .main) { [weak self] t in
             guard let self, self.playing, !self.seeking, t.seconds.isFinite else { return }
             self.cursorFrame = min(max(0, self.length - 1), max(0, Int(t.seconds * 30)))
-            if self.rate < 0 ? self.cursorFrame <= 0 : self.cursorFrame >= self.length - 1 { self.pause() }
-            if let end = self.stopAt, self.cursorFrame >= end - 1 { self.pause() }
+            if self.rate < 0 && self.cursorFrame <= 0 { self.pause() }
+            // Looping goes round the selection being played, or else the whole video.
+            let end = self.stopAt ?? self.length
+            if self.rate > 0 && self.cursorFrame >= end - 1 && self.looping {
+                let start = self.stopAt == nil ? 0 : self.startAt
+                self.cursorFrame = start
+                self.pending = start
+                self.drain()
+            } else if self.rate > 0 && self.cursorFrame >= end - 1 {
+                self.pause()
+            }
             self.moved()
         }
     }
@@ -258,9 +267,12 @@ final class Monitor: NSView {
     }
     /// Where playing a selection ends.
     private var stopAt: Int?
+    private var startAt = 0
+    var looping = false
     func play(from: Int, to: Int) {
         seek(from)
         play(at: 1)
+        startAt = from
         stopAt = to
     }
     func pause() {
@@ -323,4 +335,22 @@ final class Monitor: NSView {
             }
         }
     }
+}
+
+/// The video's picture for playing full screen.
+final class FullScreenView: NSView {
+    var clicked: () -> Void = {}
+    private let screen = AVPlayerLayer()
+    override init(frame rect: NSRect) {
+        super.init(frame: rect)
+        wantsLayer = true
+        layer?.backgroundColor = NSColor.black.cgColor
+        screen.videoGravity = .resizeAspect
+        screen.frame = bounds
+        layer?.addSublayer(screen)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    func show(_ player: AVPlayer) { screen.player = player }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseDown(with event: NSEvent) { clicked() }
 }

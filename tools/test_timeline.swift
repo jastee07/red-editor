@@ -708,6 +708,74 @@ import AppKit
     let layersBefore = saved_().tracks.first { $0.name == "B-roll" }!.clips.count
     try settle("the duplicate") { saved_().tracks.first { $0.name == "B-roll" }!.clips.count == layersBefore + 1 }
     precondition(saved_().main!.clips.count == mainCount, "The original moved")
+
+    // Detach the sound, paste one clip's effects onto another, go to a mark and add a title.
+    editor.layoutSubtreeIfNeeded()
+    let voiced = saved_().main!.clips.last!
+    line.selected = voiced.id
+    func sounds() -> Int { saved_().tracks.filter { $0.kind == "audio" }.flatMap(\.clips).count }
+    let quiet = sounds()
+    type("s", [.control, .shift])
+    try settle("detaching the sound") { sounds() == quiet + 1 }
+    let model = saved_().main!.clips[0], other = saved_().main!.clips[1]
+    try Project.read(root2).change(root2, action: ["do": "set", "clip": model.id, "style": ["brightness": 130]])
+    editor.open(root2)
+    editor.layoutSubtreeIfNeeded()
+    line.selected = model.id
+    type("c", .command)
+    line.selected = other.id
+    type("v", [.command, .option])
+    try settle("pasting effects") { saved_().main!.clips[1].brightness == 130 }
+    // A click on the timeline makes it the side the keys act on.
+    line.seek(0)
+    try wait("frame 0") { viewer.cursorFrame == 0 }
+    line.range = 30..<60
+    type("i", .shift)
+    try wait("the marked start") { viewer.cursorFrame == 30 }
+    let texts = saved_().tracks.filter { $0.kind == "text" }.flatMap(\.clips).count
+    type("t", .control)
+    try settle("the title") { saved_().tracks.filter { $0.kind == "text" }.flatMap(\.clips).count == texts + 1 }
+
+    // Right-click selects the clip and offers the edits. Markers, loop and deselect have keys.
+    editor.layoutSubtreeIfNeeded()
+    line.selected = -1
+    let right = line.menu(for: mouse(.rightMouseDown, at(45, "Main")))
+    precondition(line.selected == saved_().main!.clips[0].id, "Right-click did not select")
+    precondition(right?.items.contains { $0.title == "Detach Audio" } == true, "No clip menu")
+    type("a", [.command, .shift])
+    precondition(line.selected == -1, "Deselect All kept a clip")
+    line.seek(60)
+    try wait("frame 60") { viewer.cursorFrame == 60 }
+    type("m")
+    try settle("a marker") { saved_().markers?.contains(60) == true }
+    line.seek(20)
+    try wait("frame 20") { viewer.cursorFrame == 20 }
+    type("'", .control)
+    try wait("the marker") { viewer.cursorFrame == 60 }
+    type("l", .command)
+    line.range = 30..<45
+    type("/")
+    RunLoop.current.run(until: Date(timeIntervalSinceNow: 2))
+    precondition(viewer.playing && viewer.cursorFrame >= 28 && viewer.cursorFrame <= 46, "Loop: \(viewer.playing) at \(viewer.cursorFrame)")
+    type("k")
+    type("l", .command)
+
+    // Typed times read from the right, K held steps by a frame, and full screen opens and closes.
+    precondition(timecode("1000")! == (0, 300) && timecode("+15")! == (1, 15) && timecode("-1.")! == (-1, 30))
+    precondition(timecode("1:00:00")! == (0, 1800) && timecode("abc") == nil)
+    editor.goTo("100")
+    try wait("the typed time") { viewer.cursorFrame == 30 }
+    type("k")
+    type("l")
+    try wait("one frame on") { viewer.cursorFrame == 31 && !viewer.playing }
+    let first1 = saved_().main!.clips[0]
+    line.selected = first1.id
+    editor.setDuration("-10")
+    try settle("the new length") { saved_().main!.clips[0].len == first1.len - 10 }
+    type("f", [.command, .shift])
+    precondition(editor.fullScreen != nil, "No full screen")
+    type("f", [.command, .shift])
+    precondition(editor.fullScreen == nil, "Full screen stayed")
     print("Final Cut keys passed")
 
     print("Timeline drag, trim and versions passed")

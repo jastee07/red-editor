@@ -351,6 +351,8 @@ final class Timeline: Surface {
   var change: (Object, Int, String?) -> Void = { _, _, _ in }
   /// A clip was dragged with Option held: put a copy of it here.
   var duplicate: (Int, Int, Int) -> Void = { _, _, _ in }
+  /// The right-click menu, for a clip or for empty space.
+  var menuFor: (Bool) -> NSMenu? = { _ in nil }
   /// A clip was double-clicked.
   var opened: (Int) -> Void = { _ in }
   var dragToken = ""
@@ -648,6 +650,19 @@ final class Timeline: Surface {
     NSCursor.arrow.set()
     pointed = nil
     skimmed(nil)
+  }
+  override func menu(for e: NSEvent) -> NSMenu? {
+    let p = point(e)
+    guard p.x >= inset, p.y >= ruler else { return nil }
+    cancelDrag()
+    skimmed(nil)
+    let hit = grab(p)
+    // Right-clicking outside the selection selects what is under the pointer.
+    if let (clip, _) = hit, !chosen.contains(clip) { selected = clip }
+    if hit == nil { seek(frameAt(p.x)) }
+    picked(selected)
+    needsDisplay = true
+    return menuFor(hit != nil)
   }
   override func mouseDown(with e: NSEvent) {
     cancelDrag()
