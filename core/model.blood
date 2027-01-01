@@ -91,6 +91,8 @@ pub struct Clip {
     pub speed_keys: Vec<SpeedKey> = []
     pub speed_offset: i64 = 0
     pub volume: i64 = 100
+    /// Turned off: it keeps its place but is not seen or heard.
+    pub off: bool = false
     pub fade_in: i64 = 0
     pub fade_out: i64 = 0
     /// Audio overlap with the next clip on this track, in frames. 0 keeps the short edge fade.

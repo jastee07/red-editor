@@ -89,6 +89,8 @@ struct Clip: Decodable {
     let warmth: Int?, tint: Int?, shadows: Int?, highlights: Int?
     let level: Int?, clean: Int?, voice: Int?, bass: Int?, treble: Int?
     let dissolve: Int?
+    /// Turned off: kept in place, not seen or heard.
+    let off: Bool?
     let fit: String?, focus_x: Int?, focus_y: Int?
     let x: Int?, y: Int?
     let mask: Mask?

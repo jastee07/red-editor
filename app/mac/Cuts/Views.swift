@@ -404,7 +404,7 @@ final class Timeline: Surface {
       for c in lane.clips {
         let rect = NSRect(
           x: px(c.start), y: y + 1, width: max(1, px(c.end) - px(c.start) - 1), height: row - 4)
-        box(rect, fill(lane.kind).withAlphaComponent(off || (dragging && c.id == held?.clip) ? 0.4 : 1), 4)
+        box(rect, fill(lane.kind).withAlphaComponent(off || c.off == true || (dragging && c.id == held?.clip) ? 0.4 : 1), 4)
         if c.id == selected || also.contains(c.id) {
           selection.setStroke()
           let border = NSBezierPath(rect: rect.insetBy(dx: 1, dy: 1))
@@ -416,7 +416,7 @@ final class Timeline: Surface {
         if row < 40 {
           label(edit.title(c), start, text, rect.maxX - start - 3)
         } else {
-          draw(inside: c, rect, lane, dimmed: off)
+          draw(inside: c, rect, lane, dimmed: off || c.off == true)
           let words = edit.title(c) as NSString
           let width = min(
             rect.maxX - start - 3,

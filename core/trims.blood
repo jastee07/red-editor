@@ -84,6 +84,20 @@ test "a gap opens in the middle of a clip and pushes the rest later" {
     } catch { Refused { why } => { assert why == "" } }
 }
 
+test "a clip can be turned off and on without moving" {
+    let e = two_clips()
+    try {
+        e.apply(.Place { media: 10, from: .Some(0.0), to: .Some(2.0) })?
+        let id = e.tracks[0].clips[0].id
+        e.apply(.Enable { clips: [id], on: false })?
+        assert e.tracks[0].clips[0].off
+        assert main_spans(e) == [(0i64, 60i64, 0i64)]
+        e.apply(.Enable { clips: [id], on: true })?
+        assert !e.tracks[0].clips[0].off
+        assert (try e.apply(.Enable { clips: [999], on: true })) is .Err(_)
+    } catch { Refused { why } => { assert why == "" } }
+}
+
 test "a roll moves one edit and nothing else, and a slip moves only the footage" {
     let e = two_clips()
     try {

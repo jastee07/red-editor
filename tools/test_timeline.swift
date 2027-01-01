@@ -777,6 +777,14 @@ import AppKit
     type("f", [.command, .shift])
     precondition(editor.fullScreen == nil, "Full screen stayed")
     precondition(editor.indexMenu().items.count == saved_().index.count, "The index misses lines")
+    // V turns a clip off and on.
+    let switched = saved_().main!.clips[0].id
+    line.selected = switched
+    type("v")
+    try settle("turning off") { saved_().main!.clips[0].off == true }
+    line.selected = switched
+    type("v")
+    try settle("turning on") { saved_().main!.clips[0].off != true }
     print("Final Cut keys passed")
 
     print("Timeline drag, trim and versions passed")

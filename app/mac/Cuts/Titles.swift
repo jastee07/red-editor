@@ -14,7 +14,7 @@ final class TitleLayer: Surface {
   /// The words on screen at `frame`, lowest first, as the export stacks them.
   static func shown(_ edit: Edit, at frame: Int) -> [Clip] {
     edit.tracks.filter { $0.kind == "text" && !$0.hidden }.flatMap { track in
-      track.clips.filter { $0.graphic == nil && !($0.text ?? "").isEmpty && $0.start <= frame && frame < $0.end }
+      track.clips.filter { $0.graphic == nil && $0.off != true && !($0.text ?? "").isEmpty && $0.start <= frame && frame < $0.end }
     }
   }
   private func face(_ clip: Clip, _ size: CGFloat) -> NSFont {

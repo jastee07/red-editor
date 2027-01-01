@@ -165,6 +165,7 @@ pub fn tool_list() -> Vec<(str, str, str)> {
         {"type":"object","additionalProperties":false,"required":["do","how","media","at","from","to"],"description":"Put part of a file down the way an editor does. append: at the end of the video. insert: at `at`, pushing the rest later. layer: over what is there from `at` (B-roll, or a sound under the picture). overwrite: replaces the main track from `at`, nothing moves. It takes no style: follow with `set` for that","properties":{"do":{"const":"put"},"how":{"enum":["append","insert","layer","overwrite"]},"media":{"type":"integer"},"at":{"type":"number","description":"Seconds of the video. Not used by append"},"from":{"type":"number","description":"Start of the part to use, in the file. 0 for a photo"},"to":{"type":"number","description":"End of that part. For a photo, how long it shows"}}},
         {"type":"object","additionalProperties":false,"required":["do","at"],"description":"Set a marker at a moment of the video, or remove the one already there","properties":{"do":{"const":"marker"},"at":{"type":"number"}}},
         {"type":"object","additionalProperties":false,"required":["do","clips"],"description":"Remove several clips at once. The main track closes up over its own","properties":{"do":{"const":"delete"},"clips":{"type":"array","minItems":1,"items":{"type":"integer"}}}},
+        {"type":"object","additionalProperties":false,"required":["do","clips","on"],"description":"Turn clips off (kept in place, not seen or heard) or back on","properties":{"do":{"const":"enable"},"clips":{"type":"array","minItems":1,"items":{"type":"integer"}},"on":{"type":"boolean"}}},
         {"type":"object","additionalProperties":false,"required":["do","at","duration"],"description":"Open an empty space in the video and move what follows later. Music stays put","properties":{"do":{"const":"gap"},"at":{"type":"number"},"duration":{"type":"number","description":"Seconds"}}},
         {"type":"object","additionalProperties":false,"required":["do","from","to"],"description":"Replace a stretch of the main track with a gap. Nothing moves","properties":{"do":{"const":"lift"},"from":{"type":"number"},"to":{"type":"number"}}},
         {"type":"object","additionalProperties":false,"required":["do","clip","to"],"description":"Roll: move the cut between this clip and the one that starts where it ends. The video keeps its length","properties":{"do":{"const":"roll"},CLIP,"to":{"type":"number","description":"Where the cut goes, in seconds of the video"}}},
@@ -1098,6 +1099,7 @@ priv fn action_kind(a: Action) -> str {
         .Delete { .. } => "delete"
         .Lift { .. } => "lift"
         .Gap { .. } => "gap"
+        .Enable { .. } => "enable"
         .Roll { .. } => "roll"
         .Slip { .. } => "slip"
         .Trim { .. } => "trim"
@@ -1132,6 +1134,10 @@ priv fn action_about(a: Action) -> str {
         .Marker { at } => "Marker at ${decimal(at, 2)}"
         .Delete { clips } => "Delete ${clips.len()} clips"
         .Lift { from, to } => "Replace ${decimal(from, 2)}-${decimal(to, 2)} with a gap"
+        .Enable { clips, on } => {
+            let what = if on { "Turn on" } else { "Turn off" }
+            "${what} ${clips.len()} clips"
+        }
         .Gap { at, duration } => "Insert a ${decimal(duration, 2)}s gap at ${decimal(at, 2)}"
         .Roll { clip, to } => "Roll the edit after clip ${clip} to ${decimal(to, 2)}"
         .Slip { clip, by } => "Slip clip ${clip} by ${decimal(by, 2)}s"
