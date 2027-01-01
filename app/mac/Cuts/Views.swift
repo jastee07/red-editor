@@ -757,7 +757,20 @@ final class Timeline: Surface {
     if !dragging && hypot(p.x - held.from.x, p.y - held.from.y) < 4 { return }
     dragging = true
     let per = CGFloat(visible) / (bounds.width - inset)
-    let by = Int(((p.x - held.from.x) * per).rounded())
+    // Holding a clip near either end of a zoomed timeline brings more of it into view.
+    let step = max(1, visible / 40)
+    var scrolled = 0
+    if p.x > bounds.width - 24 {
+      scrolled = max(0, min(step, (edit?.length ?? 0) - visible / 2 - left))
+    } else if p.x < inset + 24 {
+      scrolled = -min(step, left)
+    }
+    if scrolled != 0 {
+      left += scrolled
+      // The drag is measured from where it started, which has moved on screen.
+      self.held = (held.clip, held.part, CGPoint(x: held.from.x - CGFloat(scrolled) / per, y: held.from.y))
+    }
+    let by = Int(((p.x - (self.held?.from.x ?? held.from.x)) * per).rounded())
     copying = held.part == .middle && e.modifierFlags.contains(.option)
     if copying, let c = clip(held.clip), let home = edit?.track(of: held.clip) {
       let target = lane(p) ?? home

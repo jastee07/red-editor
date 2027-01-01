@@ -98,6 +98,7 @@ Keys are not printed in the window. Point at a button to see its key, or open **
   | Previous or next marker, loop playback, deselect all | Control+; or Control+', Cmd+L, Cmd+Shift+A |
   | Play full screen, move to a typed time, change a clip's length | Cmd+Shift+F, Control+P, Control+D |
   | Step one frame at a time, or slowly | Hold K and press J or L |
+  | Timeline index of clips and markers | Cmd+Shift+2 |
 
   Right-click the timeline for the same edits as a menu.
   | Copy, cut, paste at the playhead | Cmd+C, Cmd+X, Cmd+V |
