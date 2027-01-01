@@ -334,7 +334,8 @@ final class Timeline: Surface {
   var left = 0
   let ruler: CGFloat = 27, inset: CGFloat = 94
   // Rows shrink as layers are added, so the viewers keep their room.
-  var row: CGFloat { min(36, max(22, floor(288 / CGFloat(max(1, lanes.count))))) }
+  var row: CGFloat { min(52, max(26, floor(300 / CGFloat(max(1, lanes.count))))) }
+  let art = ClipArt()
   var visible: Int { max(30, Int(CGFloat(max(300, edit?.length ?? 0)) * 1.03 / zoom)) }
   var seek: (Int) -> Void = { _ in }
   var tool = Tool.select { didSet { cancelDrag(); window?.invalidateCursorRects(for: self) } }
@@ -354,6 +355,9 @@ final class Timeline: Surface {
   var hint: (Int, Int)?
   var rangeLength = 0
   private var held: (clip: Int, part: Part, from: CGPoint)?
+  /// A volume line or fade handle being dragged, and its value so far.
+  private var level: (clip: Int, control: Control, from: CGPoint, was: Int, now: Int)?
+  private var pointed: Int? { didSet { if pointed != oldValue { needsDisplay = true } } }
   private var dragging = false
   private var ghost: Change?
   func px(_ f: Int) -> CGFloat {
@@ -403,7 +407,20 @@ final class Timeline: Surface {
           border.stroke()
         }
         let start = max(inset, rect.minX) + 7
-        label(edit.title(c), start, text, rect.maxX - start - 3)
+        // A short row has room for the name only.
+        if row < 40 {
+          label(edit.title(c), start, text, rect.maxX - start - 3)
+        } else {
+          draw(inside: c, rect, lane, dimmed: off)
+          let words = edit.title(c) as NSString
+          let width = min(
+            rect.maxX - start - 3,
+            words.size(withAttributes: [.font: NSFont.systemFont(ofSize: 11, weight: .medium)]).width + 2)
+          if width > 8 {
+            box(NSRect(x: start - 3, y: rect.minY + 2, width: width + 6, height: 14), NSColor(white: 0, alpha: 0.5), 3)
+            label(edit.title(c), start, rect.minY + 1, width, .white, 11)
+          }
+        }
       }
       if let (track, f) = hint, lane.id == track {
         box(
@@ -432,6 +449,10 @@ final class Timeline: Surface {
         box(NSRect(x: a, y: ruler - 3, width: b - a, height: 3), selection)
       }
     }
+    if let level, let c = clip(level.clip), px(c.start) >= 0 {
+      let note = level.control == .volume ? "Volume \(level.now)%" : "Fade " + String(format: "%.1f s", Double(level.now) / 30)
+      label(note, min(max(inset, px(c.start)), bounds.width - 130), 6, 130, selection, 11)
+    }
     if let m = marquee {
       let r = NSRect(
         x: min(m.from.x, m.to.x), y: min(m.from.y, m.to.y), width: abs(m.to.x - m.from.x),
@@ -449,6 +470,139 @@ final class Timeline: Surface {
       box(NSRect(x: px(playhead) - 4, y: 0, width: 10, height: 6), accent, 2)
     }
   }
+  enum Control { case volume, fadeIn, fadeOut }
+  private func clip(_ id: Int) -> Clip? { lanes.flatMap(\.clips).first { $0.id == id } }
+  private func sounding(_ c: Clip) -> Media? {
+    guard c.graphic == nil, let m = edit?.media(c.media), m.kind == "audio" || m.sound else { return nil }
+    return m
+  }
+  /// A clip's box in the row that starts at `y`.
+  private func frame(of c: Clip, _ y: CGFloat) -> NSRect {
+    NSRect(x: px(c.start), y: y + 1, width: max(1, px(c.end) - px(c.start) - 1), height: row - 4)
+  }
+  /// Where the sound is drawn: the foot of the clip, or most of a sound clip.
+  private func soundArea(_ rect: NSRect) -> NSRect {
+    NSRect(x: rect.minX, y: rect.maxY - 18, width: rect.width, height: 16)
+  }
+  private func volume(_ c: Clip) -> Int { level.flatMap { $0.clip == c.id && $0.control == .volume ? $0.now : nil } ?? c.volume }
+  private func fade(_ c: Clip, _ control: Control) -> Int {
+    level.flatMap { $0.clip == c.id && $0.control == control ? $0.now : nil }
+      ?? (control == .fadeIn ? c.fade_in : c.fade_out)
+  }
+  /// The height of the volume line: the foot of the sound area is silence and its top 200%.
+  private func lineY(_ c: Clip, _ area: NSRect) -> CGFloat {
+    area.maxY - area.height * CGFloat(min(200, volume(c))) / 200
+  }
+  /// The fade handle sits where the fade ends, clear of the edge that trims.
+  private func knob(_ c: Clip, _ rect: NSRect, _ control: Control) -> CGPoint {
+    let frames = fade(c, control)
+    let x =
+      control == .fadeIn
+      ? max(rect.minX + 12, px(c.start + frames)) : min(rect.maxX - 12, px(c.end - frames))
+    return CGPoint(x: x, y: rect.minY + 6)
+  }
+  /// Footage pictures and the sound's shape, with the volume line and fades over them.
+  private func draw(inside c: Clip, _ rect: NSRect, _ lane: Track, dimmed: Bool) {
+    guard let edit, rect.width > 6 else { return }
+    let m = edit.media(c.media)
+    let sound = sounding(c)
+    let shown = NSRect(x: max(rect.minX, inset), y: rect.minY, width: rect.maxX - max(rect.minX, inset), height: rect.height)
+    guard shown.width > 0 else { return }
+    NSGraphicsContext.saveGraphicsState()
+    defer { NSGraphicsContext.restoreGraphicsState() }
+    NSBezierPath(roundedRect: rect, xRadius: 4, yRadius: 4).addClip()
+    let speed = CGFloat(max(1, c.speed)) / 100
+    let perPoint = CGFloat(visible) / max(1, bounds.width - inset)
+    if lane.kind == "video", c.graphic == nil, let m, m.kind != "audio" {
+      let strip = NSRect(x: rect.minX, y: rect.minY, width: rect.width, height: rect.height - (sound == nil ? 0 : 19))
+      let tile = floor(strip.height * 16 / 9)
+      // Only the tiles on screen are asked for.
+      var x = rect.minX + floor((shown.minX - rect.minX) / tile) * tile
+      while x < shown.maxX {
+        let from = c.src_in + Int((x - rect.minX) * perPoint * speed)
+        if let image = art.picture(m, at: from) {
+          NSImage(cgImage: image, size: .zero).draw(
+            in: NSRect(x: x, y: strip.minY, width: tile - 1, height: strip.height), from: .zero, operation: .sourceOver,
+            fraction: dimmed ? 0.4 : 0.9, respectFlipped: true, hints: nil)
+        }
+        x += tile
+      }
+    }
+    guard let sound, !dimmed else { return }
+    let area = soundArea(rect)
+    box(area, NSColor(white: 0, alpha: 0.35))
+    let loud = CGFloat(min(200, volume(c))) / 100
+    let fadeIn = fade(c, .fadeIn), fadeOut = fade(c, .fadeOut)
+    if let peaks = art.shape(sound) {
+      NSColor.white.withAlphaComponent(0.65).setFill()
+      var x = shown.minX
+      while x < shown.maxX {
+        let into = Int((x - rect.minX) * perPoint)
+        let a = c.src_in + Int(CGFloat(into) * speed)
+        let b = max(a + 1, c.src_in + Int(CGFloat(into) * speed + 2 * perPoint * speed))
+        if a >= 0 && a < peaks.count {
+          var peak = peaks[a..<min(b, peaks.count)].max() ?? 0
+          if fadeIn > 0 && into < fadeIn { peak *= Float(into) / Float(fadeIn) }
+          if fadeOut > 0 && c.len - into < fadeOut { peak *= Float(max(0, c.len - into)) / Float(fadeOut) }
+          let high = min(area.height, CGFloat(peak) * loud * area.height)
+          if high > 0.5 { NSRect(x: x, y: area.maxY - high, width: 1.5, height: high).fill() }
+        }
+        x += 2
+      }
+    }
+    box(NSRect(x: rect.minX, y: lineY(c, area), width: rect.width, height: 1), selection.withAlphaComponent(0.9))
+    let lines = NSBezierPath()
+    if fadeIn > 0 {
+      lines.move(to: CGPoint(x: rect.minX, y: rect.maxY))
+      lines.line(to: CGPoint(x: px(c.start + fadeIn), y: rect.minY + 6))
+    }
+    if fadeOut > 0 {
+      lines.move(to: CGPoint(x: rect.maxX, y: rect.maxY))
+      lines.line(to: CGPoint(x: px(c.end - fadeOut), y: rect.minY + 6))
+    }
+    NSColor.white.withAlphaComponent(0.8).setStroke()
+    lines.stroke()
+    if rect.width > 40 && (pointed == c.id || c.id == selected || level?.clip == c.id) {
+      for control in [Control.fadeIn, .fadeOut] {
+        let p = knob(c, rect, control)
+        box(NSRect(x: p.x - 4, y: p.y - 4, width: 8, height: 8), .white, 4)
+      }
+    }
+  }
+  /// The volume line or fade handle under the pointer.
+  private func control(_ p: CGPoint) -> (Clip, Control)? {
+    guard tool == .select, row >= 40, p.x >= inset, let lane = lane(p),
+      let i = lanes.firstIndex(where: { $0.id == lane.id }),
+      let c = lane.clips.first(where: { px($0.start) <= p.x && p.x < px($0.end) }), sounding(c) != nil,
+      !lane.muted, !lane.hidden
+    else { return nil }
+    let rect = frame(of: c, top(i))
+    // The edges trim, and a narrow clip is only moved and trimmed.
+    guard rect.width > 40, p.x - rect.minX > 7, rect.maxX - p.x > 7 else { return nil }
+    for control in [Control.fadeIn, .fadeOut] {
+      let at = knob(c, rect, control)
+      if abs(at.x - p.x) <= 6 && abs(at.y - p.y) <= 6 { return (c, control) }
+    }
+    return abs(lineY(c, soundArea(rect)) - p.y) <= 3 ? (c, .volume) : nil
+  }
+  /// Where a handle of clip `id` is, for the test.
+  func handle(_ id: Int, _ control: Control) -> CGPoint? {
+    for (i, lane) in lanes.enumerated() {
+      guard let c = lane.clips.first(where: { $0.id == id }) else { continue }
+      let rect = frame(of: c, top(i))
+      if control == .volume { return CGPoint(x: rect.midX, y: lineY(c, soundArea(rect))) }
+      return knob(c, rect, control)
+    }
+    return nil
+  }
+  override func magnify(with e: NSEvent) {
+    let x = max(inset, point(e).x)
+    let under = frameAt(x)
+    zoom = min(256, max(1, zoom * (1 + e.magnification)))
+    // The frame under the fingers stays where it is.
+    left = zoom == 1 ? 0 : max(0, under - Int((x - inset) / (bounds.width - inset) * CGFloat(visible)))
+    needsDisplay = true
+  }
   func lane(_ p: CGPoint) -> Track? {
     guard p.y >= ruler && p.x >= inset else { return nil }
     let i = Int((p.y - ruler) / row)
@@ -463,6 +617,7 @@ final class Timeline: Surface {
     return (c.id, p.x - a < edge ? .start : b - p.x < edge ? .end : .middle)
   }
   func cancelDrag() {
+    level = nil
     held = nil
     rangeFrom = nil
     marquee = nil
@@ -474,7 +629,10 @@ final class Timeline: Surface {
   }
   override func mouseMoved(with e: NSEvent) {
     let p = point(e)
-    if tool == .blade || tool == .range {
+    pointed = grab(p)?.0
+    if let (_, what) = control(p) {
+      (what == .volume ? NSCursor.resizeUpDown : NSCursor.resizeLeftRight).set()
+    } else if tool == .blade || tool == .range {
       NSCursor.crosshair.set()
     } else if let (_, part) = grab(p), part != .middle {
       NSCursor.resizeLeftRight.set()
@@ -485,6 +643,7 @@ final class Timeline: Surface {
   }
   override func mouseExited(with e: NSEvent) {
     NSCursor.arrow.set()
+    pointed = nil
     skimmed(nil)
   }
   override func mouseDown(with e: NSEvent) {
@@ -505,6 +664,12 @@ final class Timeline: Surface {
       return
     }
     range = nil
+    if !e.modifierFlags.contains(.command), let (c, what) = control(p) {
+      selected = c.id
+      let was = what == .volume ? c.volume : what == .fadeIn ? c.fade_in : c.fade_out
+      level = (c.id, what, p, was, was)
+      return
+    }
     // The ruler only scrubs, and leaves the selection as it is.
     if p.y < ruler {
       scrubbing = true
@@ -538,6 +703,21 @@ final class Timeline: Surface {
   override func mouseDragged(with e: NSEvent) {
     let p = point(e)
     if tool == .blade { return }
+    if let held = level {
+      guard let c = clip(held.clip) else { return }
+      var now = held.was
+      if held.control == .volume {
+        // The sound area is 16 points tall and 200% wide; a longer drag than that is easier to steer.
+        now = min(200, max(0, held.was + Int(((held.from.y - p.y) * 4).rounded())))
+      } else {
+        let per = CGFloat(visible) / (bounds.width - inset)
+        let by = Int(((p.x - held.from.x) * per).rounded()) * (held.control == .fadeIn ? 1 : -1)
+        now = min(min(300, c.len), max(0, held.was + by))
+      }
+      level = (held.clip, held.control, held.from, held.was, now)
+      needsDisplay = true
+      return
+    }
     if tool == .range {
       if let from = rangeFrom {
         let to = cutAt(min(max(p.x, inset), bounds.width))
@@ -586,6 +766,12 @@ final class Timeline: Surface {
     if tool == .range {
       rangeFrom = nil
       return
+    }
+    if let done = level, done.now != done.was {
+      let style: Object =
+        done.control == .volume
+        ? ["volume": done.now] : [done.control == .fadeIn ? "fade_in" : "fade_out": Double(done.now) / 30]
+      change(["do": "set", "clip": done.clip, "style": style], done.clip, nil)
     }
     if let held {
       if dragging {

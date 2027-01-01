@@ -244,6 +244,7 @@ final class Editor: Surface {
     programBar.change = { [weak self] f in self?.jump(false, f) }
     browser.choose = { [weak self] id, pos in self?.choose(id, pos) }
     timeline.seek = programBar.change
+    timeline.art.ready = { [weak self] in self?.timeline.needsDisplay = true }
     timeline.skimmed = { [weak self] f in self?.skim(f) }
     timeline.blade = { [weak self] clip, f in self?.cutClip(clip, at: f) }
     toolPick.selectedSegment = 0
@@ -558,6 +559,7 @@ final class Editor: Surface {
     guard let root, let lib = library else { return }
     project = p
     token = UUID().uuidString
+    timeline.art.use(lib)
     timeline.edit = p.edit
     handles.edit = p.edit
     titles.edit = p.edit
@@ -1187,6 +1189,8 @@ final class Editor: Surface {
     case .LayerClip: put("layer")
     case .OverwriteClip: put("overwrite")
     case .ZoomFit: zoomToFit()
+    case .CutsMarkClip: markClip()
+    case .CutsPlaySelection: playSelection()
     case .AppendClip: placeRange(insert: false)
     case .InsertClip: placeRange(insert: true)
     case .Split: split()
@@ -1210,6 +1214,30 @@ final class Editor: Surface {
     case .FrameBack, .FrameForward, .SecondBack, .SecondForward: break
     }
     return true
+  }
+  /// Final Cut's X: the range becomes the clip under the pointer. On the footage it is all of it.
+  func markClip() {
+    if activeSource && page == .edit { return markHere("x") }
+    guard let edit = project?.edit else { return }
+    let f = editFrame
+    let clip = selectedClip.flatMap { $0.start <= f && f < $0.end ? $0 : nil } ?? edit.clip(at: f)
+    if let clip { timeline.range = clip.start..<clip.end }
+  }
+  /// Final Cut's /: plays the marked footage, or the range or selected clips, and stops there.
+  func playSelection() {
+    if activeSource && page == .edit {
+      guard let mark = sourceMark, mark.hi > mark.lo else { return }
+      program.pause()
+      source.play(from: mark.lo, to: mark.hi)
+    } else {
+      let chosen = project?.edit.tracks.flatMap(\.clips).filter { timeline.chosen.contains($0.id) } ?? []
+      let span = timeline.range ?? chosen.map(\.start).min().map { $0..<chosen.map(\.end).max()! }
+      guard let span else { return }
+      timeline.skim = nil
+      source.pause()
+      program.play(from: span.lowerBound, to: span.upperBound)
+    }
+    sync()
   }
   func zoom(_ multiplier: CGFloat) {
     timeline.zoom = min(256, max(1, timeline.zoom * multiplier))

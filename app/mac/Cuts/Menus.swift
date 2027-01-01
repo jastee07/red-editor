@@ -177,6 +177,8 @@ final class MenuBar: NSObject, NSMenuDelegate, NSMenuItemValidation {
     add(marking, "Set Start", ready: cutting) { [weak self] in self?.editor.markHere("i") }
     add(marking, "Set End", ready: cutting) { [weak self] in self?.editor.markHere("o") }
     add(marking, "Use Whole Clip", ready: cutting) { [weak self] in self?.editor.markHere("x") }
+    add(marking, "Set Clip Range", ready: cutting) { [weak self] in self?.editor.markClip() }
+    add(marking, "Play Selection", ready: cutting) { [weak self] in self?.editor.playSelection() }
     add(marking, "Select Clip at Playhead", ready: cutting) { [weak self] in self?.editor.selectClipHere() }
     add(marking, "Add or Remove Marker", ready: cutting) { [weak self] in self?.editor.toggleMarker() }
 

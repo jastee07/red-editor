@@ -634,6 +634,45 @@ import AppKit
     try image.representation(using: .png, properties: [:])!.write(
       to: URL(fileURLWithPath: CommandLine.arguments[1].replacingOccurrences(of: ".png", with: "-inspector.png")))
     type("4", .command)
+
+    // Clips show their footage and sound. The volume line and fade handles drag on the clip.
+    let tone = root2.appendingPathComponent("tone.mp4")
+    try run(
+      URL(fileURLWithPath: "/usr/bin/env"),
+      [
+        "ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=s=640x360:r=30:d=3", "-f", "lavfi", "-i",
+        "aevalsrc=0.6*sin(2*PI*220*t)*gt(mod(t\\,0.5)\\,0.2):d=3:s=48000", "-pix_fmt", "yuv420p", "-shortest", tone.path,
+      ])
+    try run(engine, ["ingest", root2.path, tone.path])
+    let heard = saved_().media.first { $0.name == "tone.mp4" }!
+    try Project.read(root2).change(root2, action: ["do": "put", "how": "append", "media": heard.id, "at": 0, "from": 0, "to": 3])
+    editor.open(root2)
+    editor.layoutSubtreeIfNeeded()
+    let toned = saved_().main!.clips.last!
+    try wait("the sound's shape") { line.art.shape(heard)?.isEmpty == false }
+    precondition(line.art.shape(heard)!.max()! > 0.4, "The waveform is silent")
+    try wait("the filmstrip") { line.art.picture(heard, at: 0) != nil }
+    func now() -> Clip { saved_().main!.clips.last! }
+    var knob = line.handle(toned.id, .volume)!
+    drag(knob, CGPoint(x: knob.x, y: knob.y + 10))
+    try settle("the volume line") { now().volume == 60 }
+    editor.layoutSubtreeIfNeeded()
+    knob = line.handle(toned.id, .fadeIn)!
+    drag(knob, CGPoint(x: knob.x + line.px(15) - line.px(0), y: knob.y))
+    try settle("the fade") { now().fade_in > 5 }
+    precondition(now().start == toned.start && now().len == toned.len, "A fade drag moved the clip")
+
+    // X marks the clip as the range, and / plays it and stops at its end.
+    line.selected = toned.id
+    line.seek(toned.start + 10)
+    try wait("the clip") { viewer.cursorFrame == toned.start + 10 }
+    type("x")
+    precondition(line.range == toned.start..<toned.end, "X marked \(String(describing: line.range))")
+    type("/")
+    try wait("the selection to play through") { !viewer.playing && viewer.cursorFrame >= toned.end - 3 }
+    editor.layoutSubtreeIfNeeded()
+    RunLoop.current.run(until: Date(timeIntervalSinceNow: 2))
+    try picture(editor, "clips")
     print("Final Cut keys passed")
 
     print("Timeline drag, trim and versions passed")

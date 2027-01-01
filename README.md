@@ -77,12 +77,13 @@ Keys are not printed in the window. Point at a button to see its key, or open **
 - With a picture clip selected, **Clip ▸ Mask** puts a rectangle, ellipse or drawn mask on the selected clip, to show only that part or to blur it. Drag its points in the viewer. **Add a mask key here** makes it move: after that, each change at another moment is a new key. **Wipe in** is a ready-made one.
 - For a title behind a person, choose **Copy to a layer above the titles** and draw a mask around them. Red does not find the outline for you. Check the result in the export.
 - Drag down from the filmstrip or yellow selection to a lane. You can also drag the filename. Release outside a lane to cancel. **Add to video** (**E**) appends to Main, or to Music for a sound. **Insert at playhead** (**W**) inserts at the timeline playhead and shifts later edits. Use a free space for B-roll or audio.
-- The timeline works from Final Cut Pro's keys. **Skimming** (**S**) shows the frame under the pointer without moving the playhead, and the keys below act there. Otherwise they act at the playhead. The **Trim** tool rolls an edit or slips a clip. **Delete** removes a marked range and closes up; **Shift+Delete** leaves a gap.
+- The timeline works from Final Cut Pro's keys. **Skimming** (**S**) shows the frame under the pointer without moving the playhead, and the keys below act there. Otherwise they act at the playhead. The **Trim** tool rolls an edit or slips a clip. **Delete** removes a marked range and closes up; **Shift+Delete** leaves a gap. Clips show their footage and the shape of their sound: drag the yellow line to set the volume, and the round handles to fade. Pinch to zoom.
 
   | To do this | Press |
   | --- | --- |
   | Select, Trim, Blade and Range tools | A, T, B, R |
-  | Mark a range on the timeline, take the clip here | I and O, X |
+  | Mark a range on the timeline, mark the clip here | I and O, X |
+  | Clear the range, play the selection | Option+X, / |
   | Select more clips, every clip | Cmd-click or drag a box, Cmd+A |
   | Show or hide the inspector | Cmd+4 |
   | Blade at the playhead, blade every track | Cmd+B, Cmd+Shift+B |
