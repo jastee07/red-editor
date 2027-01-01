@@ -694,7 +694,7 @@ import AppKit
     type("x", .shift)
     try settle("the edit moving to the playhead") { saved_().main!.clips.dropLast().last!.end == ahead.end - 10 }
     editor.layoutSubtreeIfNeeded()
-    let count = saved_().main!.clips.count
+    let mainCount = saved_().main!.clips.count
     let from = at(now().start + now().len / 2, "Main")
     func option(_ type: NSEvent.EventType, _ p: CGPoint) -> NSEvent {
       NSEvent.mouseEvent(
@@ -707,7 +707,7 @@ import AppKit
     line.mouseUp(with: option(.leftMouseUp, CGPoint(x: aside.x, y: at(0, "B-roll").y)))
     let layersBefore = saved_().tracks.first { $0.name == "B-roll" }!.clips.count
     try settle("the duplicate") { saved_().tracks.first { $0.name == "B-roll" }!.clips.count == layersBefore + 1 }
-    precondition(saved_().main!.clips.count == count, "The original moved")
+    precondition(saved_().main!.clips.count == mainCount, "The original moved")
     print("Final Cut keys passed")
 
     print("Timeline drag, trim and versions passed")
