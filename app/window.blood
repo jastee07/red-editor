@@ -44,6 +44,8 @@ pub enum Msg {
     Press { x: f64, y: f64, width: f64 }
     Drag { x: f64 }
     Release
+    CancelDrag
+    UseTool { tool: TimelineTool }
     SelectHere
     SelectAllClips
     DeselectClips
@@ -309,6 +311,7 @@ pub struct Model {
     edit_more: bool = false
     shapes_open: bool = false
     steps_hidden: bool = false
+    tool: TimelineTool = .Select
     snap_off: bool = false
     /// The row of built-in sounds is showing.
     sounds: bool = false
@@ -675,7 +678,7 @@ pub fn update(mut s: Model, move m: Msg, mut c: ui.Cmds<Msg>) needs { std.sys.Fs
         _ => ()
     }
     match m {
-        .Play | .Faster | .Use { .. } | .SelectHere | .SelectAllClips | .DeselectClips | .CutClips | .Split | .BladeAll | .ToggleClips | .InsertGap | .LiftSelection | .Trim { .. } | .Copy | .Paste | .Duplicate | .Fade { .. } | .Blend | .Speed { .. } | .Separate | .AddTitle | .NewTrack { .. } | .Mark | .Effect { .. } | .Kit { .. } | .Remove | .Undo | .Redo | .Seek { .. } | .FitZoom =>
+        .Play | .Faster | .Use { .. } | .UseTool { .. } | .SelectHere | .SelectAllClips | .DeselectClips | .CutClips | .Split | .BladeAll | .ToggleClips | .InsertGap | .LiftSelection | .Trim { .. } | .Copy | .Paste | .Duplicate | .Fade { .. } | .Blend | .Speed { .. } | .Separate | .AddTitle | .NewTrack { .. } | .Mark | .Effect { .. } | .Kit { .. } | .Remove | .Undo | .Redo | .Seek { .. } | .FitZoom =>
             c.focus(ui.key("root").child("work").child("bench").child("field"))
         _ => ()
     }
@@ -875,6 +878,17 @@ pub fn update(mut s: Model, move m: Msg, mut c: ui.Cmds<Msg>) needs { std.sys.Fs
             if s.strokes[i].points.len() >= 240 { s.strokes.push(Stroke { points: [last, p] }) } else { s.strokes[i].points.push(p) }
         }
         .PenUp => s.drawing = false
+        .UseTool { tool } => {
+            s.cancel_drag()
+            s.tool = tool
+            s.point.armed = false
+            s.notice = match tool {
+                .Select => "Drag Main clips to reorder them with their layers."
+                .Trim => "Drag a join to roll it, or drag inside a clip to slip its source."
+                .Position => "Moving a Main clip leaves a gap and overwrites its destination."
+            }
+        }
+        .CancelDrag => s.cancel_drag()
         .Press { x, y, width } => {
             let all = lanes(s.shown, LANES)
             let scale = Scale.around(s.shown.length(), s.zoom, s.at, width)
@@ -900,8 +914,12 @@ pub fn update(mut s: Model, move m: Msg, mut c: ui.Cmds<Msg>) needs { std.sys.Fs
                     let next = s.project.edit.clone()
                     s.notice = ""
                     if s.held(scale, h, x) is .Some(a) {
-                        // Where the clip cannot go, it waits at the last place it fitted.
-                        if (try next.apply(a)) is .Err(Refused { why }) { s.notice = why.clone(); return }
+                        // An invalid drop must not commit an earlier preview.
+                        if (try next.apply(a)) is .Err(Refused { why }) {
+                            s.notice = why.clone()
+                            s.shown = s.project.edit.clone()
+                            return
+                        }
                     }
                     s.shown = move next
                 }
@@ -1252,11 +1270,18 @@ priv fn spot(x: f64, y: f64) -> Spot {
     Spot { x: std.num.clamp<i64>((x * 10000.0).to_i64(), 0, 10_000), y: std.num.clamp<i64>((y * 10000.0).to_i64(), 0, 10_000) }
 }
 
+priv fn Model.cancel_drag(mut s: Model) {
+    if s.hold is .None { return }
+    s.hold = .None
+    s.shown = s.project.edit.clone()
+    s.notice = ""
+}
+
 priv fn Model.held(s: Model, scale: Scale, h: Hold, x: f64) -> Option<Action> {
     let .Clip { id, part } = h.what else { return .None }
     let by = std.f64.round((x - h.x) * scale.span.to_f64() / scale.width).to_i64()
     let reach = if s.snap_off { 0i64 } else { (REACH * scale.span.to_f64() / scale.width).to_i64() }
-    drag(s.project.edit, id, part, by, s.at, reach)
+    drag(s.project.edit, id, part, by, s.at, reach, s.tool, .Some(scale.frame(x)))
 }
 
 /// Prefer Main at a join, then use the topmost occupied lane in a gap.
@@ -1527,6 +1552,41 @@ test "play cancels a pending fast start and recording locks the edit" {
         assert s.booth.live() && s.wants.is_empty() && s.at == 25
         update(mut s, .Play, mut cmds)
         assert s.booth.halt && !s.starting
+    }
+}
+
+test "drag previews can be cancelled and invalid slips never save an earlier preview" {
+    provide { std.sys.MemFs } {
+        try {
+            open_project("/v", .Youtube)?
+            let p = change("/v", .You, "Clips", { mut e =>
+                e.media.push(Media { id: 50, name: "a.mp4", path: "footage/a.mp4", kind: .Video, frames: 300, w: 16, h: 9 })
+                e.next_id = 51
+                try e.apply_all([
+                    .Place { media: 50, to: .Some(2.0) },
+                    .Place { media: 50, from: .Some(1.0), to: .Some(3.0) },
+                    .Text { text: "Title", start: 0.5, duration: 1.0 }
+                ])
+            })?
+            let s = Model.open("/v", p, Talk {}, "")
+            let cmds = ui.Cmds.new<Msg>()
+            let all = lanes(s.shown, LANES)
+            let y = RULER + all[all.find_index({ l => l.track == 0 }) ?? 0].y + 12.0
+            let scale = Scale.around(s.shown.length(), 1, 0, 900.0)
+            update(mut s, .Press { x: scale.x(30), y, width: 900.0 }, mut cmds)
+            update(mut s, .Drag { x: scale.x(105) }, mut cmds)
+            assert s.shown.tracks[2].clips[0].start == 75
+            update(mut s, .CancelDrag, mut cmds)
+            update(mut s, .Release, mut cmds)
+            assert s.shown == p.edit && load("/v")?.revision == p.revision
+            update(mut s, .Run { command: .CutsTrim }, mut cmds)
+            update(mut s, .Press { x: scale.x(90), y, width: 900.0 }, mut cmds)
+            update(mut s, .Drag { x: scale.x(105) }, mut cmds)
+            assert s.shown.tracks[0].clips[1].src_in == 15
+            update(mut s, .Drag { x: scale.x(135) }, mut cmds)
+            update(mut s, .Release, mut cmds)
+            assert !s.notice.is_empty() && s.shown == p.edit && load("/v")?.revision == p.revision
+        } catch { Refused { why } => { assert why == "" } }
     }
 }
 

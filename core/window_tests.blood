@@ -47,6 +47,32 @@ test "drags snap, close gaps on the main track, and ignore small slips" {
     assert e.length() == 210 && e.fault() == .None
 }
 
+test "magnetic dragging follows the pointer and carries connected clips but leaves music" {
+    let e = film()
+    red.action_tests.done(mut e, [.Place { media: 13, track: .Some(4), start: .Some(1.0), to: .Some(2.0) }])
+    let first = e.tracks[0].clips[0].id
+    let second = e.tracks[0].clips[1].id
+    assert red.drag(e, first, .Middle, 130, 0, 0, .Select, .Some(179)) == .None
+    let move_right = red.drag(e, first, .Middle, 130, 0, 0, .Select, .Some(180))
+    assert move_right == .Some(red.Action.Reorder { clip: first })
+    if move_right is .Some(a) { red.action_tests.done(mut e, [a.clone()]) }
+    assert e.tracks[0].clips[0].id == second && e.tracks[2].clips[0].start == 150
+    assert e.tracks[3].clips[0].start == 30 && e.length() == 240
+    assert red.drag(e, first, .Middle, -150, 0, 0) == .Some(red.Action.Reorder { clip: first, before: .Some(second) })
+    assert red.drag(e, first, .Middle, -30, 0, 0, .Position) == .Some(red.Action.Position { clip: first, start: 3.0 })
+}
+
+test "trim tool rolls either side of a join and slips the source in the opposite direction" {
+    let e = film()
+    let first = e.tracks[0].clips[0].id
+    let second = e.tracks[0].clips[1].id
+    let roll = red.Action.Roll { clip: first, to: 4.5 }
+    assert red.drag(e, first, .End, 15, 0, 0, .Trim) == .Some(roll.clone())
+    assert red.drag(e, second, .Start, 15, 0, 0, .Trim) == .Some(roll.clone())
+    assert red.drag(e, second, .Middle, 30, 0, 0, .Trim) == .Some(red.Action.Slip { clip: second, by: -1.0 })
+    assert red.drag(e, second, .End, -30, 0, 0, .Trim) == .Some(red.Action.Trim { clip: second, end: .Some(7.0), ripple: true })
+}
+
 test "the agent's output becomes words for the person" {
     assert red.agent_said(.Claude, "warning: something") == .None
     assert red.agent_said(.Claude, r#"{"type":"user","message":{"role":"user","content":"hi"}}"#) == .None

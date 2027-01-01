@@ -823,7 +823,17 @@ priv fn bench(s: Model, w: f32, mut v: ui.View<Msg>) {
     let tall = (RULER + lanes_height(all)).to_f32()
     v.row("bench", ui.Box { h: .Fixed(tall + BENCH_BOTTOM.to_f32()) }) { mut v =>
         v.col("names", ui.Box { w: .Fixed(HEADER.to_f32()), h: .Fixed(tall) }) { mut v =>
-            v.spacer("top", .Fill, .Fixed(RULER.to_f32()))
+            let (name, next) = match s.tool {
+                .Select => ("Select", TimelineTool.Trim)
+                .Trim => ("Trim", TimelineTool.Position)
+                .Position => ("Position", TimelineTool.Select)
+            }
+            let tool_style = v.style(ui.Style {
+                bg: .Some(if s.tool == .Select { c_raised() } else { c_grease() })
+                hover_bg: .Some(c_lit()), color: .Some(c_ink()), radius: 4.0
+                font: ui.Font.sized(11.5, ui.FACE_SEMIBOLD)
+            })
+            v.button_box("tool", "${name}  ↻", .Fill, .Fixed(RULER.to_f32()), tool_style, .UseTool { tool: next })
             for l in all {
                 let t = s.shown.tracks[l.track]
                 let off = t.hidden || t.muted
@@ -866,7 +876,8 @@ priv fn bench(s: Model, w: f32, mut v: ui.View<Msg>) {
             match e.kind {
                 .Down { button: .Left, .. } => if e.mods.cmd { .Send(.Pick { x, y, width: e.rect.w.to_f64() }) } else if armed || e.mods.shift { .Send(.Point { what: .Down { x, y, width: e.rect.w.to_f64() } }) } else { .Send(.Press { x, y, width: e.rect.w.to_f64() }) }
                 .Move => if marking { .Send(.Point { what: .Drag { x, y } }) } else if holding { .Send(.Drag { x }) } else { .Pass }
-                .Up { .. } | .Cancel => if marking { .Send(.Point { what: .Up }) } else if holding { .Send(.Release) } else { .Pass }
+                .Cancel => if holding { .Send(.CancelDrag) } else if marking { .Send(.Point { what: .Up }) } else { .Pass }
+                .Up { .. } => if marking { .Send(.Point { what: .Up }) } else if holding { .Send(.Release) } else { .Pass }
                 .Key { key, .. } => key_reply(s, key, e.mods)
                 .Text { text } => text_reply(s, text, e.mods)
                 _ => .Pass

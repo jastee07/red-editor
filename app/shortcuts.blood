@@ -71,6 +71,7 @@ fn everywhere(s: Model, mut v: ui.View<Msg>) {
 /// Keys that work once the picture or the timeline has been clicked, so they never get in the way
 /// of typing.
 fn key_reply(s: Model, key: ui.KeyIn, mods: ui.Mods) -> ui.Reply<Msg> {
+    if key is .Escape && s.hold is .Some(_) { return .Send(.CancelDrag) }
     if key is .Escape { return .Send(.Point { what: .Clear }) }
     let k = pressed(key, mods)
     if command_for(s.settings.keys, k) is .Some(command) { .Send(.Run { command }) } else { .Pass }
@@ -127,6 +128,9 @@ pub fn Model.message_for(s: Model, command: Command) -> Option<Msg> {
         .NextCut => .Seek { at: video_cut(s.shown, s.at, false) }
         .GoStart => .Seek { at: 0 }
         .GoEnd => .Seek { at: s.shown.length() }
+        .CutsSelect => .UseTool { tool: .Select }
+        .CutsTrim => .UseTool { tool: .Trim }
+        .CutsPosition => .UseTool { tool: .Position }
         .CutsSelectClip => .SelectHere
         .CutsSelectAll => .SelectAllClips
         .CutsDeselect => .DeselectClips

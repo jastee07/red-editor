@@ -179,6 +179,8 @@ Click the timeline or preview to focus the editor. While typing, spaces and lett
 | Stop | K |
 | Play, then speed up the preview without changing the export | L for 1×, 2×, 4×, then 8× |
 | Jump back a second | J |
+| Select, Trim, Position tools | A, T, P |
+| Cancel a timeline drag | Escape |
 | Select the clip at the playhead, preferring Main | C |
 | Select all timeline clips or clear the selection | Cmd+A or Cmd+Shift+A (Ctrl on Linux) |
 | Cut selected clips to paste elsewhere | Cmd+X (Ctrl+X on Linux) |
@@ -209,6 +211,8 @@ Click the timeline or preview to focus the editor. While typing, spaces and lett
 | Zoom the timeline in, out, or show all of it | Cmd+= , Cmd+- , Shift+Z |
 
 These follow Final Cut Pro. To change them, press **Shortcuts** above the picture, click a key and press the new one. A key already in use moves to the new command, and Red says which one lost it. **Reset to default** puts every shortcut back. J jumps back; it does not play in reverse.
+
+Click the tool name beside the timeline ruler to cycle through **Select**, **Trim** and **Position**. In Select, drag past another Main clip’s midpoint to reorder it. Layers that start over a clip travel with it. Music stays put. Drag an edge to ripple trim Main. In Trim, drag a join to roll the cut or drag inside a clip to slip its source without changing its timing. In Position, dragging a Main clip leaves a gap and overwrites footage at the destination. Press Escape before releasing to cancel.
 
 Cmd-click (Ctrl-click on Linux) picks more than one clip. **Cut** removes the selection in one undo step and closes gaps on Main. Move the playhead and press **Paste** to place the clips together with their relative timing intact. Both buttons appear above the timeline when available.
 

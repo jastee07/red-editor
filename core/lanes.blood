@@ -77,15 +77,51 @@ pub fn grab(e: Edit, all: Vec<Lane>, s: Scale, x: f64, y: f64) -> Grab {
     .Time
 }
 
+@derive(Copy, Eq, Show)
+pub enum TimelineTool { Select, Trim, Position }
+
+/// The pointer crosses a neighbour's midpoint to put the dragged clip on the other side.
+priv fn reorder_drag(t: Track, ci: u64, pointer: i64) -> Option<Action> {
+    let before: Option<u64> = .None
+    for i in 0..t.clips.len() {
+        if i == ci { continue }
+        let other = t.clips[i]
+        if pointer * 2 < other.start + other.end() { before = .Some(other.id); break }
+    }
+    let current: Option<u64> = if ci + 1 < t.clips.len() { .Some(t.clips[ci + 1].id) } else { .None }
+    if before == current { return .None }
+    .Some(.Reorder { clip: t.clips[ci].id, before })
+}
+
 /// The change that dragging `part` of clip `id` by `by` frames makes, or `None` when it makes none.
 /// Edges within `reach` frames of another edge, of `playhead` or of the start jump to it.
-pub fn drag(e: Edit, id: u64, part: Part, by: i64, playhead: i64, reach: i64) -> Option<Action> {
+pub fn drag(e: Edit, id: u64, part: Part, by: i64, playhead: i64, reach: i64, tool: TimelineTool = .Select, pointer: Option<i64> = .None) -> Option<Action> {
     let .Some((ti, ci)) = e.find_clip(id) else { return .None }
     let c = e.tracks[ti].clips[ci]
+    if by == 0 { return .None }
+    let main = is_main(e, ti)
+    if part == .Middle {
+        if tool == .Trim { return .Some(.Slip { clip: id, by: seconds(-by) }) }
+        if main && tool == .Select {
+            return reorder_drag(e.tracks[ti], ci, pointer ?? (c.start + c.len / 2 + by))
+        }
+    }
     let marks: Vec<i64> = [0, playhead]
     for m in e.markers { marks.push(m) }
     for t in e.tracks { for o in t.clips { if o.id != id { marks.push(o.start); marks.push(o.end()) } } }
-    let main = is_main(e, ti)
+    if tool == .Trim {
+        let t = e.tracks[ti]
+        if part == .End || (part == .Start && ci > 0) {
+            let left = if part == .Start { ci - 1 } else { ci }
+            if left + 1 < t.clips.len() && t.clips[left].end() == t.clips[left + 1].start {
+                let a = t.clips[left]
+                let b = t.clips[left + 1]
+                let to = std.num.clamp<i64>(snapped(b.start + by, marks, reach), a.start + 1, b.end() - 1)
+                if to == b.start { return .None }
+                return .Some(.Roll { clip: a.id, to: seconds(to) })
+            }
+        }
+    }
     match part {
         .Middle => {
             let start = c.start + by
@@ -94,6 +130,7 @@ pub fn drag(e: Edit, id: u64, part: Part, by: i64, playhead: i64, reach: i64) ->
             let to = if near != start { near } else { snapped(start + c.len, marks, reach) - c.len }
             to = std.num.max<i64>(to, 0)
             if to == c.start { return .None }
+            if main { return .Some(.Position { clip: id, start: seconds(to) }) }
             .Some(.Move { clip: id, start: seconds(to) })
         }
         .Start => {
