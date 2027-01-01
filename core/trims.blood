@@ -73,6 +73,17 @@ priv fn two_clips() -> Edit {
 
 priv fn main_spans(e: Edit) -> Vec<(i64, i64, i64)> { [(c.start, c.len, c.src_in) for c in e.tracks[0].clips] }
 
+test "a gap opens in the middle of a clip and pushes the rest later" {
+    let e = two_clips()
+    try {
+        e.apply(.Place { media: 10, from: .Some(0.0), to: .Some(4.0) })?
+        e.apply(.Gap { at: 1.0, duration: 2.0 })?
+        assert main_spans(e) == [(0i64, 30i64, 0i64), (90, 90, 30)]
+        assert (try e.apply(.Gap { at: 60.0, duration: 1.0 })) is .Err(_)
+        assert (try e.apply(.Gap { at: 1.0, duration: 0.0 })) is .Err(_)
+    } catch { Refused { why } => { assert why == "" } }
+}
+
 test "a roll moves one edit and nothing else, and a slip moves only the footage" {
     let e = two_clips()
     try {

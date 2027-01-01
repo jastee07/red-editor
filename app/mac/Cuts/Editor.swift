@@ -273,6 +273,7 @@ final class Editor: Surface {
       self?.handles.selected = id
       self?.selectionChanged()
     }
+    timeline.duplicate = { [weak self] clip, track, at in self?.duplicate(clip, onto: track, at: at) }
     timeline.drop = { [weak self] track, at in self?.placeRange(insert: true, track: track, at: at)
     }
     sync()
@@ -1191,6 +1192,10 @@ final class Editor: Surface {
     case .ZoomFit: zoomToFit()
     case .CutsMarkClip: markClip()
     case .CutsPlaySelection: playSelection()
+    case .CutsGap: insertGap()
+    case .CutsExtend: extendEdit()
+    case .CutsLouder: changeVolume(1)
+    case .CutsQuieter: changeVolume(-1)
     case .AppendClip: placeRange(insert: false)
     case .InsertClip: placeRange(insert: true)
     case .Split: split()
@@ -1214,6 +1219,58 @@ final class Editor: Surface {
     case .FrameBack, .FrameForward, .SecondBack, .SecondForward: break
     }
     return true
+  }
+  /// Three seconds of nothing at the playhead, as Final Cut's gap clip starts.
+  func insertGap() {
+    let f = editFrame
+    commit(["do": "gap", "at": Double(f) / 30, "duration": 3.0], at: f)
+  }
+  /// Final Cut's Shift+X: the selected clip, or the last one before the playhead, reaches to it.
+  func extendEdit() {
+    let f = editFrame
+    let before = project?.edit.main?.clips.filter { $0.end <= f }.max { $0.end < $1.end }
+    guard let clip = selectedClip ?? before else {
+      report(problem("Select the clip to extend."))
+      return
+    }
+    var action: Object = ["do": "trim", "clip": clip.id]
+    if f > clip.start {
+      action["end"] = Double(f) / 30
+      action["ripple"] = onMain(clip.id)
+    } else {
+      action["start"] = Double(f) / 30
+      action["ripple"] = false
+    }
+    commit(action, keep: clip.id)
+  }
+  /// One decibel louder or quieter for each selected clip.
+  func changeVolume(_ step: Int) {
+    let ids = timeline.chosen
+    let changes: [Object] = (project?.edit.tracks.flatMap(\.clips) ?? []).filter { ids.contains($0.id) }.compactMap {
+      c in
+      guard c.graphic == nil, let m = project?.edit.media(c.media), m.kind == "audio" || m.sound else { return nil }
+      var next = Int((Double(c.volume) * pow(10, Double(step) / 20)).rounded())
+      // A quiet clip still moves, and silence can be turned up again.
+      if next == c.volume { next += step }
+      if c.volume == 0 && step > 0 { next = 10 }
+      next = min(400, max(0, next))
+      return ["do": "set", "clip": c.id, "style": ["volume": next]]
+    }
+    if changes.isEmpty {
+      report(problem("Select a clip with sound first."))
+      return
+    }
+    let first = timeline.selected
+    guard let project else { return }
+    work("Saving edit…", done: { [weak self] in self?.timeline.select(ids, first: first) }) { root in
+      try project.change(root, actions: changes)
+    }
+  }
+  /// Option-drag: a copy of the clip goes where it was dropped, and the original stays.
+  func duplicate(_ clip: Int, onto track: Int, at f: Int) {
+    guard let root, var copy = try? Project.copies(root, clips: [clip]).first else { return }
+    copy["track"] = track
+    commit(["do": "paste", "copies": [copy], "at": Double(f) / 30], at: f)
   }
   /// Final Cut's X: the range becomes the clip under the pointer. On the footage it is all of it.
   func markClip() {

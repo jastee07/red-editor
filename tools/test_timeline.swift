@@ -673,6 +673,41 @@ import AppKit
     editor.layoutSubtreeIfNeeded()
     RunLoop.current.run(until: Date(timeIntervalSinceNow: 2))
     try picture(editor, "clips")
+
+    // A gap, an extended edit, the volume keys and a copy dragged with Option.
+    line.range = nil
+    line.selected = toned.id
+    let loud = now().volume
+    type("=", .control)
+    try settle("louder") { now().volume > loud }
+    line.seek(toned.start)
+    try wait("the start of the clip") { viewer.cursorFrame == toned.start }
+    let long = saved_().length
+    type("w", .option)
+    try settle("the gap") { saved_().length == long + 90 }
+    precondition(now().start == toned.start + 90, "The gap did not push the clip: \(now().start)")
+    // The gap follows the clip before it, which can now reach into it.
+    let ahead = saved_().main!.clips.dropLast().last!
+    line.selected = ahead.id
+    line.seek(ahead.end - 10)
+    try wait("inside the clip") { viewer.cursorFrame == ahead.end - 10 }
+    type("x", .shift)
+    try settle("the edit moving to the playhead") { saved_().main!.clips.dropLast().last!.end == ahead.end - 10 }
+    editor.layoutSubtreeIfNeeded()
+    let count = saved_().main!.clips.count
+    let from = at(now().start + now().len / 2, "Main")
+    func option(_ type: NSEvent.EventType, _ p: CGPoint) -> NSEvent {
+      NSEvent.mouseEvent(
+        with: type, location: line.convert(p, to: nil), modifierFlags: .option, timestamp: 0,
+        windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+    }
+    let aside = CGPoint(x: from.x - (line.px(60) - line.px(0)), y: from.y)
+    line.mouseDown(with: option(.leftMouseDown, from))
+    line.mouseDragged(with: option(.leftMouseDragged, CGPoint(x: aside.x, y: at(0, "B-roll").y)))
+    line.mouseUp(with: option(.leftMouseUp, CGPoint(x: aside.x, y: at(0, "B-roll").y)))
+    let layersBefore = saved_().tracks.first { $0.name == "B-roll" }!.clips.count
+    try settle("the duplicate") { saved_().tracks.first { $0.name == "B-roll" }!.clips.count == layersBefore + 1 }
+    precondition(saved_().main!.clips.count == count, "The original moved")
     print("Final Cut keys passed")
 
     print("Timeline drag, trim and versions passed")

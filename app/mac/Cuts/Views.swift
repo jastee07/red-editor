@@ -349,6 +349,8 @@ final class Timeline: Surface {
   var drop: (Int, Int) -> Void = { _, _ in }
   /// A finished drag: the edit, the clip it moved, and why it cannot be made, if it cannot.
   var change: (Object, Int, String?) -> Void = { _, _, _ in }
+  /// A clip was dragged with Option held: put a copy of it here.
+  var duplicate: (Int, Int, Int) -> Void = { _, _, _ in }
   /// A clip was double-clicked.
   var opened: (Int) -> Void = { _ in }
   var dragToken = ""
@@ -360,6 +362,7 @@ final class Timeline: Surface {
   private var pointed: Int? { didSet { if pointed != oldValue { needsDisplay = true } } }
   private var dragging = false
   private var ghost: Change?
+  private var copying = false
   func px(_ f: Int) -> CGFloat {
     inset + CGFloat(f - left) / CGFloat(visible) * (bounds.width - inset)
   }
@@ -740,6 +743,18 @@ final class Timeline: Surface {
     dragging = true
     let per = CGFloat(visible) / (bounds.width - inset)
     let by = Int(((p.x - held.from.x) * per).rounded())
+    copying = held.part == .middle && e.modifierFlags.contains(.option)
+    if copying, let c = clip(held.clip), let home = edit?.track(of: held.clip) {
+      let target = lane(p) ?? home
+      var to = max(0, c.start + by)
+      let marks = [0, playhead] + target.clips.flatMap { [$0.start, $0.end] }
+      if snapping, let near = marks.min(by: { abs($0 - to) < abs($1 - to) }), abs(CGFloat(near - to) / per) <= 7 { to = near }
+      ghost = Change(
+        action: [:], track: target.id, start: to, len: c.len,
+        problem: target.kind == home.kind ? nil : "\(target.name) holds another kind of clip.", note: "Duplicate")
+      needsDisplay = true
+      return
+    }
     ghost =
       (tool == .trim ? edit?.retrim(clip: held.clip, part: held.part, by: by) : nil)
       ?? edit?.drag(
@@ -775,7 +790,9 @@ final class Timeline: Surface {
     }
     if let held {
       if dragging {
-        if let g = ghost { change(g.action, held.clip, g.problem) }
+        if let g = ghost {
+          if copying && g.problem == nil { duplicate(held.clip, g.track, g.start) } else { change(g.action, held.clip, g.problem) }
+        }
       } else {
         if alone { selected = held.clip }
         if p.x >= inset { seek(frameAt(p.x)) }

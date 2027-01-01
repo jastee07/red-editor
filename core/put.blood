@@ -88,6 +88,13 @@ pub fn Edit.lift_copies(e: Edit, ids: Vec<u64>) -> Vec<Copied> {
     out
 }
 
+/// Opens `by` empty frames at `at`, splitting what crosses it and moving what follows later.
+pub fn Edit.open_gap(mut e: Edit, at: i64, by: i64) fails { Refused } {
+    if by < 1 { fail Refused { why: "A gap needs a length." } }
+    if at < 0 || at >= e.length() { fail Refused { why: "Put the playhead where the video still goes on." } }
+    make_room(mut e, at, by)
+}
+
 /// Puts copied clips down with the first of them at `at`, as far apart as they were. Main footage
 /// makes room for itself. A layer whose place is taken goes on a free track. Returns the new ids.
 pub fn Edit.paste(mut e: Edit, what: Vec<Copied>, at: i64) -> Vec<u64> fails { Refused } {

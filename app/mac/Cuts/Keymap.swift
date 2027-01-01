@@ -11,6 +11,7 @@ enum Command: String, CaseIterable {
   case PreviousCut, NextCut, GoStart, GoEnd
   case CutsSelect, CutsBlade, CutsBladeAll, CutsSkim, CutsCut, CutsLift, CutsNudgeLeft, CutsNudgeRight, CutsSelectClip
   case CutsTrim, CutsRange, CutsSelectAll, CutsInspector, CutsMarkClip, CutsPlaySelection
+  case CutsGap, CutsExtend, CutsLouder, CutsQuieter
   case Import, Export, ZoomIn, ZoomOut, ZoomFit
   case CutsNew, CutsOpen, CutsNewVersion, CutsSwitchViewer, CutsChat
 
@@ -21,7 +22,7 @@ enum Command: String, CaseIterable {
       return "Watch and move"
     case .CutsSelect, .CutsTrim, .CutsBlade, .CutsRange, .CutsSkim, .Snapping: return "Tools"
     case .Split, .CutsBladeAll, .TrimStart, .TrimEnd, .Delete, .CutsLift, .CutsNudgeLeft, .CutsNudgeRight,
-      .CutsSelectClip, .CutsSelectAll, .CutsMarkClip, .Copy, .CutsCut, .Paste, .Marker, .Transition, .Undo, .Redo:
+      .CutsSelectClip, .CutsSelectAll, .CutsMarkClip, .CutsGap, .CutsExtend, .CutsLouder, .CutsQuieter, .Copy, .CutsCut, .Paste, .Marker, .Transition, .Undo, .Redo:
       return "Edit"
     case .MarkIn, .MarkOut, .ClearMarks, .AppendClip, .InsertClip, .LayerClip, .OverwriteClip: return "From the footage"
     default: return "Project and view"
@@ -57,6 +58,10 @@ enum Command: String, CaseIterable {
     case .CutsSelectAll: return "Select every clip"
     case .CutsMarkClip: return "Mark the clip here as the range"
     case .CutsPlaySelection: return "Play the selection"
+    case .CutsGap: return "Insert a gap"
+    case .CutsExtend: return "Extend the edit to the playhead"
+    case .CutsLouder: return "Volume up"
+    case .CutsQuieter: return "Volume down"
     case .CutsInspector: return "Show or hide the inspector"
     case .CutsBlade: return "Blade tool"
     case .CutsSkim: return "Skimming on or off"
@@ -116,6 +121,10 @@ enum Command: String, CaseIterable {
     case .CutsSelectAll: return ["cmd+a"]
     case .CutsMarkClip: return ["x"]
     case .CutsPlaySelection: return ["/"]
+    case .CutsGap: return ["opt+w"]
+    case .CutsExtend: return ["shift+x"]
+    case .CutsLouder: return ["ctrl+="]
+    case .CutsQuieter: return ["ctrl+-"]
     case .CutsInspector: return ["cmd+4"]
     case .CutsBlade: return ["b"]
     case .CutsSkim: return ["s"]

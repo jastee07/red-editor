@@ -165,6 +165,8 @@ final class MenuBar: NSObject, NSMenuDelegate, NSMenuItemValidation {
     add(trim, "Blade All", .CutsBladeAll, ready: cutting) { [weak self] in self?.editor.bladeAll() }
     add(trim, "Trim Start", ready: cutting) { [weak self] in self?.editor.trimToPlayhead(start: true) }
     add(trim, "Trim End", ready: cutting) { [weak self] in self?.editor.trimToPlayhead(start: false) }
+    add(trim, "Extend Edit", ready: cutting) { [weak self] in self?.editor.extendEdit() }
+    add(trim, "Insert Gap", ready: cutting) { [weak self] in self?.editor.insertGap() }
     add(trim, "Cross Dissolve", .Transition, ready: cutting) { [weak self] in self?.editor.addDissolve() }
     trim.addItem(.separator())
     for (name, tool) in [("Select Tool", Tool.select), ("Trim Tool", .trim), ("Blade Tool", .blade), ("Range Tool", .range)] {
@@ -187,6 +189,8 @@ final class MenuBar: NSObject, NSMenuDelegate, NSMenuItemValidation {
       self?.editor.show(.edit)
       self?.editor.adjust()
     }
+    add(clips, "Volume Up", ready: { [weak self] in self?.clip == true }) { [weak self] in self?.editor.changeVolume(1) }
+    add(clips, "Volume Down", ready: { [weak self] in self?.clip == true }) { [weak self] in self?.editor.changeVolume(-1) }
     let speed = NSMenu(title: "Speed")
     for percent in Inspector.speeds {
       add(

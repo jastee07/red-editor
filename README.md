@@ -91,6 +91,8 @@ Keys are not printed in the window. Point at a button to see its key, or open **
   | Connect over the video, insert, append, overwrite | Q, W, E, D |
   | Delete and close the gap, replace with a gap | Delete, Shift+Delete |
   | Nudge the selected clip one frame | , or . |
+  | Insert a three-second gap, extend the edit to the playhead | Option+W, Shift+X |
+  | Volume up or down, copy a clip by dragging | Control+= or Control+-, Option-drag |
   | Copy, cut, paste at the playhead | Cmd+C, Cmd+X, Cmd+V |
   | Select the clip here, add or remove a marker | C, M |
   | Cross dissolve | Cmd+T |
