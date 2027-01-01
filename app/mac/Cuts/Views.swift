@@ -112,6 +112,22 @@ final class VersionList: Surface {
   }
 }
 
+/// How loud the video is at the playhead, worked out from the waveforms rather than the speakers.
+final class Meter: Surface {
+  var level: Float = 0 { didSet { needsDisplay = true } }
+  override func draw(_ dirtyRect: NSRect) {
+    box(bounds, panelFill, 3)
+    // -48 dB at the left, 0 at the right.
+    let db = level > 0 ? 20 * log10(CGFloat(level)) : -48
+    let wide = bounds.width * max(0, min(1, (db + 48) / 48))
+    if wide > 0 {
+      box(
+        NSRect(x: 0, y: 0, width: wide, height: bounds.height), db > -3 ? accent : db > -12 ? selection : .systemGreen, 3)
+    }
+    label(level > 0 ? String(format: "%.0f dB", Double(db)) : "", bounds.width - 46, -3, 44, .white, 10, mono: true)
+  }
+}
+
 final class Browser: RangeSurface {
   private var down: (id: Int, origin: CGPoint, film: Bool)?
   private var scrubbing = false
@@ -121,6 +137,8 @@ final class Browser: RangeSurface {
   var empty = "Your footage shows here."
   var selected = -1
   var proxies = Set<Int>()
+  /// 1 for a favorite, -1 for a rejected file.
+  var ratings = [Int: Int]()
   var choose: (Int, Double?) -> Void = { _, _ in }
   var images = [Int: [Int: NSImage]]()
   var hover: CGPoint?
@@ -162,7 +180,8 @@ final class Browser: RangeSurface {
       if let h = hover, rect.contains(h) {
         box(NSRect(x: h.x, y: rect.minY, width: 2, height: 57), .white)
       }
-      label(m.name, 12, y + 71, w)
+      let mark = ratings[m.id] ?? 0
+      label((mark > 0 ? "★ " : mark < 0 ? "✕ " : "") + m.name, 12, y + 71, w, mark < 0 ? accent : .white)
       let badge = proxies.contains(m.id) ? "Proxy" : m.kind == "video" ? "\(m.h)p" : m.kind == "image" ? "Photo" : m.kind
       label("\(stamp(m.length))    ·    \(badge)", 12, y + 89, w, detail, 11, mono: true)
     }
