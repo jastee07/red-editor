@@ -781,6 +781,7 @@ priv fn edit_bar(s: Model, mut v: ui.View<Msg>) {
         if picked {
             press(mut v, "remove", if s.also.is_empty() { "Delete" } else { "Delete ${s.also.len() + 1}" }, .Plain, .Remove)
             press(mut v, "duplicate", "Duplicate", .Plain, .Duplicate)
+            press(mut v, "enabled", if s.selection_off() { "Enable" } else { "Disable" }, .Plain, .ToggleClips)
         } else { faded(mut v, "remove-off", "Delete") }
         v.spacer("gap", .Fixed(12.0), .Fill)
         press(mut v, "title", "Add title", .Plain, .AddTitle)
@@ -933,6 +934,7 @@ priv fn lane(s: Model, l: Lane, scale: Scale, mut v: ui.View<Msg>) {
             let wide = std.f64.max(b - a - 1.0, 1.0)
             let on = c.id == s.selected || s.also.contains(c.id)
             let st = v.style(ui.Style {
+                opacity: if c.off { 0.48 } else { 1.0 }
                 bg: .Some(ink.with_alpha(if on { 0.62 } else { 0.38 })), radius: 4.0, clip_children: true
                 border_w: if on { 1.5 } else { 0.0 }, border: .Some(c_ink())
             })
@@ -965,6 +967,7 @@ priv fn face(s: Model, c: Clip, l: Lane, wide: f64, mut v: ui.View<Msg>) {
     let room = wide - left - 6.0
     if room < 24.0 { return }
     let name = if c.graphic is .Some(g) { titled(g) } else if c.media == 0 { c.text.replace("\n", " ") } else if s.shown.find_media(c.media) is .Some(mi) { s.shown.media[mi].name.clone() } else { "" }
+    if c.off { name = "Off · ${name}" }
     if left < 8.0 { v.spacer("in", .Fixed(1.0), .Fill) }
     let fits = std.num.max<i64>((room / 6.4).to_i64(), 1).to_u64()
     v.text("n", if fits < 9 || c.media == 0 { cut_to(name, fits) } else { short(name, fits) }, words(mut v, 11.0, ui.FACE_MEDIUM, c_ink()))

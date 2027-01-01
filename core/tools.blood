@@ -1236,6 +1236,7 @@ priv fn clip_line(e: Edit, c: Clip) -> str {
             out.push(" from ${decimal(seconds(c.src_in), 2)} to ${decimal(seconds(c.src_in + c.source_len(c.len)), 2)}")
         }
     }
+    if c.off { out.push(", disabled") }
     if c.mask is .Some(m) { out.push(", mask ${std.json.encode<Mask>(m)}") }
     for (name, v) in [("font", c.font.clone()), ("ink", c.ink.clone()), ("paper", c.paper.clone())] { if !v.is_empty() { out.push(", ${name} ${v}") } }
     let plain = Clip { id: c.id, start: c.start, len: c.len }

@@ -46,6 +46,7 @@ pub enum Msg {
     Release
     Split
     BladeAll
+    ToggleClips
     Remove
     Undo
     Redo
@@ -668,7 +669,7 @@ pub fn update(mut s: Model, move m: Msg, mut c: ui.Cmds<Msg>) needs { std.sys.Fs
         _ => ()
     }
     match m {
-        .Play | .Faster | .Use { .. } | .Split | .BladeAll | .Trim { .. } | .Copy | .Paste | .Duplicate | .Fade { .. } | .Blend | .Speed { .. } | .Separate | .AddTitle | .NewTrack { .. } | .Mark | .Effect { .. } | .Kit { .. } | .Remove | .Undo | .Redo | .Seek { .. } | .FitZoom =>
+        .Play | .Faster | .Use { .. } | .Split | .BladeAll | .ToggleClips | .Trim { .. } | .Copy | .Paste | .Duplicate | .Fade { .. } | .Blend | .Speed { .. } | .Separate | .AddTitle | .NewTrack { .. } | .Mark | .Effect { .. } | .Kit { .. } | .Remove | .Undo | .Redo | .Seek { .. } | .FitZoom =>
             c.focus(ui.key("root").child("work").child("bench").child("field"))
         _ => ()
     }
@@ -918,6 +919,12 @@ pub fn update(mut s: Model, move m: Msg, mut c: ui.Cmds<Msg>) needs { std.sys.Fs
                 s.version += 1
                 s.take(move p)
             } catch { Refused { why } => { s.notice = why.clone(); s.shown = s.project.edit.clone() } }
+        }
+        .ToggleClips => {
+            let ids = s.chosen()
+            if ids.is_empty() { s.notice = "Select a timeline clip first."; return }
+            let enable = s.selection_off()
+            s.act(if enable { "Enabled clips" } else { "Disabled clips" }, [.Enable { clips: move ids, on: enable }])
         }
         .BladeAll => s.act("Blade every track", [.BladeAll { at: seconds(s.at) }])
         .Split => {
@@ -1247,6 +1254,14 @@ pub fn Model.chosen(s: Model) -> Vec<u64> {
     out
 }
 
+/// A mixed selection turns off together. A second press enables every selected clip.
+pub fn Model.selection_off(s: Model) -> bool {
+    for id in s.chosen() {
+        if s.shown.find_clip(id) is .Some((ti, ci)) && !s.shown.tracks[ti].clips[ci].off { return false }
+    }
+    true
+}
+
 /// Adds a clip to what is picked, or takes it back out.
 priv fn Model.pick(mut s: Model, id: u64) {
     if s.also.find_index({ o => o == id }) is .Some(i) { let _ = s.also.try_remove(i); return }
@@ -1470,6 +1485,34 @@ test "play cancels a pending fast start and recording locks the edit" {
         assert s.booth.live() && s.wants.is_empty() && s.at == 25
         update(mut s, .Play, mut cmds)
         assert s.booth.halt && !s.starting
+    }
+}
+
+test "blade all and toggle a mixed selection through timeline shortcuts" {
+    provide { std.sys.MemFs } {
+        try {
+            open_project("/v", .Youtube)?
+            let p = change("/v", .You, "Title", { mut e =>
+                try e.apply(.Text { text: "Opening", start: 0.0, duration: 2.0 })
+            })?
+            let s = Model.open("/v", p, Talk {}, "")
+            let cmds = ui.Cmds.new<Msg>()
+            s.at = 30
+            update(mut s, .Run { command: .CutsBladeAll }, mut cmds)
+            let a = s.shown.tracks[2].clips[0].id
+            let b = s.shown.tracks[2].clips[1].id
+            s.choose(a)
+            update(mut s, .Run { command: .CutsEnable }, mut cmds)
+            assert s.selection_off()
+            s.pick(b)
+            assert !s.selection_off()
+            update(mut s, .Run { command: .CutsEnable }, mut cmds)
+            assert s.selection_off() && s.chosen() == [a, b] && s.shown.length() == 60
+            update(mut s, .Run { command: .CutsEnable }, mut cmds)
+            assert !s.shown.tracks[2].clips[0].off && !s.shown.tracks[2].clips[1].off
+            update(mut s, .Undo, mut cmds)
+            assert s.shown.tracks[2].clips[0].off && s.shown.tracks[2].clips[1].off
+        } catch { Refused { why } => { assert why == "" } }
     }
 }
 

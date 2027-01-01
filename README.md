@@ -181,6 +181,7 @@ Click the timeline or preview to focus the editor. While typing, spaces and lett
 | Jump back a second | J |
 | Split the selected clip or main video at the playhead | Cmd+B (Ctrl+B on Linux) or S |
 | Blade all tracks at the playhead in one undo step | Cmd+Shift+B (Ctrl+Shift+B on Linux) |
+| Disable or enable selected clips in place | V |
 | Jump to the previous or next video cut | Up or Down |
 | Move one frame | Left or Right |
 | Move one second | Shift + Left or Right |

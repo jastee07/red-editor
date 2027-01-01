@@ -6,7 +6,7 @@ namespace red
 @derive(Copy, Eq, Show)
 pub enum Command {
     Play, Back, Stop, Forward, FrameBack, FrameForward, SecondBack, SecondForward, PreviousCut, NextCut, GoStart, GoEnd
-    Split, CutsBladeAll, TrimStart, TrimEnd, Delete, Copy, Paste, Duplicate, Undo, Redo
+    Split, CutsBladeAll, CutsEnable, TrimStart, TrimEnd, Delete, Copy, Paste, Duplicate, Undo, Redo
     AddTitle, Transition, SeparateSound, Marker, Snapping
     MarkIn, MarkOut, ClearMarks, AppendClip, InsertClip, LayerClip, OverwriteClip
     Draw, Highlight
@@ -17,7 +17,7 @@ pub enum Command {
 pub fn commands() -> Vec<Command> {
     [
         .Play, .Back, .Stop, .Forward, .FrameBack, .FrameForward, .SecondBack, .SecondForward, .PreviousCut, .NextCut, .GoStart, .GoEnd
-        .Split, .CutsBladeAll, .TrimStart, .TrimEnd, .Delete, .Copy, .Paste, .Duplicate, .Undo, .Redo
+        .Split, .CutsBladeAll, .CutsEnable, .TrimStart, .TrimEnd, .Delete, .Copy, .Paste, .Duplicate, .Undo, .Redo
         .AddTitle, .Transition, .SeparateSound, .Marker, .Snapping
         .MarkIn, .MarkOut, .ClearMarks, .AppendClip, .InsertClip, .LayerClip, .OverwriteClip
         .Draw, .Highlight
@@ -29,7 +29,7 @@ pub fn commands() -> Vec<Command> {
 pub fn Command.group(c: Command) -> str {
     match c {
         .Play | .Back | .Stop | .Forward | .FrameBack | .FrameForward | .SecondBack | .SecondForward | .PreviousCut | .NextCut | .GoStart | .GoEnd => "Watch and move"
-        .Split | .CutsBladeAll | .TrimStart | .TrimEnd | .Delete | .Copy | .Paste | .Duplicate | .Undo | .Redo | .AddTitle | .Transition | .SeparateSound | .Marker | .Snapping => "Edit"
+        .Split | .CutsBladeAll | .CutsEnable | .TrimStart | .TrimEnd | .Delete | .Copy | .Paste | .Duplicate | .Undo | .Redo | .AddTitle | .Transition | .SeparateSound | .Marker | .Snapping => "Edit"
         .MarkIn | .MarkOut | .ClearMarks | .AppendClip | .InsertClip | .LayerClip | .OverwriteClip => "From the source viewer"
         .Draw | .Highlight => "Notes for your editor"
         .Import | .Export | .ZoomIn | .ZoomOut | .ZoomFit => "Project and view"
@@ -52,6 +52,7 @@ pub fn Command.label(c: Command) -> str {
         .GoEnd => "Go to the end"
         .Split => "Split the clip"
         .CutsBladeAll => "Blade every track"
+        .CutsEnable => "Turn selected clips off or on"
         .TrimStart => "Trim the start to the playhead"
         .TrimEnd => "Trim the end to the playhead"
         .Delete => "Delete the clip"
@@ -99,6 +100,7 @@ pub fn Command.defaults(c: Command) -> Vec<str> {
         .GoEnd => ["end"]
         .Split => ["cmd+b", "s"]
         .CutsBladeAll => ["cmd+shift+b"]
+        .CutsEnable => ["v"]
         .TrimStart => ["opt+["]
         .TrimEnd => ["opt+]"]
         .Delete => ["delete"]
