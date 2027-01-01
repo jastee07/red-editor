@@ -213,6 +213,8 @@ Click the timeline or preview to focus the editor. While typing, spaces and lett
 
 These follow Final Cut Pro. To change them, press **Shortcuts** above the picture, click a key and press the new one. A key already in use moves to the new command, and Red says which one lost it. **Reset to default** puts every shortcut back. J jumps back; it does not play in reverse.
 
+Open **Appearance** above the timeline to choose Compact, Standard or Large clip heights and toggle audio waveforms. These window settings leave the project and exported video unchanged.
+
 Turn on **Skim** and move across the paused timeline to preview the frame at the red line. Leaving the timeline or holding Option (Alt on Linux) while moving restores the playhead preview. Split, Blade All, marker, select clip, trim and insert gap use the skimmed frame. Space plays from there.
 
 Click the tool name beside the timeline ruler to cycle through **Select**, **Trim** and **Position**. In Select, drag past another Main clip’s midpoint to reorder it. Layers that start over a clip travel with it. Music stays put. Drag an edge to ripple trim Main. In Trim, drag a join to roll the cut or drag inside a clip to slip its source without changing its timing. In Position, dragging a Main clip leaves a gap and overwrites footage at the destination. Press Escape before releasing to cancel.

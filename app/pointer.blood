@@ -71,7 +71,7 @@ pub fn Model.point_do(mut s: Model, what: PointDo) {
             let reach = (REACH * scale.span.to_f64() / scale.width).to_i64()
             let span = span_between(s.shown, scale.frame(x0), scale.frame(std.f64.clamp(x, 0.0, width)), s.at, reach)
             // From the ruler it goes through every layer.
-            let tracks = if y0 < RULER { [] } else { tracks_between(s.shown, lanes(s.shown, LANES), y0 - RULER, std.f64.max(y - RULER, 0.0)) }
+            let tracks = if y0 < RULER { [] } else { tracks_between(s.shown, s.timeline_lanes(), y0 - RULER, std.f64.max(y - RULER, 0.0)) }
             s.point.mark = .Some(Pointed { span, tracks })
         }
         .Up => {
@@ -85,7 +85,7 @@ pub fn Model.point_do(mut s: Model, what: PointDo) {
             }
             // A click highlights the whole clip.
             let scale = Scale.around(s.shown.length(), s.zoom, s.at, width)
-            if grab(s.shown, lanes(s.shown, LANES), scale, x, y - RULER) is .Clip { id, .. } && s.shown.point_at(id) is .Some(p) {
+            if grab(s.shown, s.timeline_lanes(), scale, x, y - RULER) is .Clip { id, .. } && s.shown.point_at(id) is .Some(p) {
                 s.point.mark = .Some(Pointed { span: p.span, tracks: p.tracks.clone() })
             }
         }

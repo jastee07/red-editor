@@ -28,6 +28,10 @@ pub const LANE_GAP: f64 = 3.0
 
 /// Rows from the top: the layers that cover the others first, then sound.
 pub fn lanes(e: Edit, room: f64) -> Vec<Lane> {
+    sized_lanes(e, room, 24.0)
+}
+
+pub fn sized_lanes(e: Edit, room: f64, limit: f64) -> Vec<Lane> {
     let order: Vec<u64> = []
     for i in 0..e.tracks.len() {
         let ti = e.tracks.len() - 1 - i
@@ -40,7 +44,7 @@ pub fn lanes(e: Edit, room: f64) -> Vec<Lane> {
         let share: f64 = if e.tracks[ti].kind == .Video { 2.0 } else { 1.0 }
         parts += share
     }
-    let part = std.f64.min(std.f64.max((room - LANE_GAP * order.len().to_f64()) / std.f64.max(parts, 1.0), 9.0), 24.0)
+    let part = std.f64.min(std.f64.max((room - LANE_GAP * order.len().to_f64()) / std.f64.max(parts, 1.0), 9.0), limit)
     let out: Vec<Lane> = []
     let y = 0.0
     for ti in order {

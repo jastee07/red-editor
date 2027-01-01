@@ -178,6 +178,9 @@ pub enum Msg {
     ToggleSteps
     SideMore
     EditMore
+    Appearance
+    ClipHeight { size: ClipSize }
+    Waveforms
     ShapeList
     CheckVideo
     CloseCheck
@@ -311,6 +314,9 @@ pub struct Model {
     /// The less used buttons are showing: in the side panel, the timeline bar and the shape list.
     side_more: bool = false
     edit_more: bool = false
+    appearance_open: bool = false
+    clip_size: ClipSize = .Standard
+    waveforms: bool = true
     shapes_open: bool = false
     steps_hidden: bool = false
     skimming: bool = false
@@ -910,7 +916,7 @@ pub fn update(mut s: Model, move m: Msg, mut c: ui.Cmds<Msg>) needs { std.sys.Fs
         }
         .CancelDrag => s.cancel_drag()
         .Press { x, y, width } => {
-            let all = lanes(s.shown, LANES)
+            let all = s.timeline_lanes()
             let scale = Scale.around(s.shown.length(), s.zoom, s.at, width)
             let what: Grab = if y < RULER { .Time } else { grab(s.shown, all, scale, x, y - RULER) }
             s.hold = .Some(Hold { what, x, width })
@@ -1012,7 +1018,10 @@ pub fn update(mut s: Model, move m: Msg, mut c: ui.Cmds<Msg>) needs { std.sys.Fs
         .Duplicate => s.duplicate()
         .Step { at } => { s.step = at; s.step_from = .Some(s.reached()) }
         .SideMore => s.side_more = !s.side_more
-        .EditMore => { s.edit_more = !s.edit_more; s.sounds = false }
+        .EditMore => { s.edit_more = !s.edit_more; s.appearance_open = false; s.sounds = false }
+        .Appearance => { s.appearance_open = !s.appearance_open; s.edit_more = false; s.sounds = false }
+        .ClipHeight { size } => s.clip_size = size
+        .Waveforms => s.waveforms = !s.waveforms
         .ShapeList => s.shapes_open = !s.shapes_open
         .Mark => s.mark()
         .Snap => { s.snap_off = !s.snap_off; s.notice = if s.snap_off { "Snapping is off." } else { "Snapping is on." } }
@@ -1039,7 +1048,7 @@ pub fn update(mut s: Model, move m: Msg, mut c: ui.Cmds<Msg>) needs { std.sys.Fs
             s.act("Added a track", [.AddTrack { name, kind }])
         }
         .Pick { x, y, width } => {
-            let all = lanes(s.shown, LANES)
+            let all = s.timeline_lanes()
             let scale = Scale.around(s.shown.length(), s.zoom, s.at, width)
             if y < RULER { return }
             if grab(s.shown, all, scale, x, y - RULER) is .Clip { id, .. } { s.pick(id) }
@@ -1309,7 +1318,7 @@ pub fn Model.preview_frame(s: Model) -> i64 { s.skim ?? s.at }
 /// Prefer Main at a join, then use the topmost occupied lane in a gap.
 priv fn Model.clip_here(s: Model) -> u64 {
     let fallback: u64 = 0
-    for lane in lanes(s.shown, LANES) {
+    for lane in s.timeline_lanes() {
         let t = s.shown.tracks[lane.track]
         let .Some(ci) = t.clip_at(s.preview_frame()) else { continue }
         if is_main(s.shown, lane.track) { return t.clips[ci].id }
@@ -1629,7 +1638,7 @@ test "drag previews can be cancelled and invalid slips never save an earlier pre
             })?
             let s = Model.open("/v", p, Talk {}, "")
             let cmds = ui.Cmds.new<Msg>()
-            let all = lanes(s.shown, LANES)
+            let all = s.timeline_lanes()
             let y = RULER + all[all.find_index({ l => l.track == 0 }) ?? 0].y + 12.0
             let scale = Scale.around(s.shown.length(), 1, 0, 900.0)
             update(mut s, .Press { x: scale.x(30), y, width: 900.0 }, mut cmds)

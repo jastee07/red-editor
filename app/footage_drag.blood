@@ -22,7 +22,7 @@ pub fn landing(s: Model, media: u64, x: f64, y: f64, width: f64) -> Option<Landi
     let .Some(mi) = s.shown.find_media(media) else { return .None }
     let m = s.shown.media[mi]
     let scale = Scale.around(s.shown.length(), s.zoom, s.at, width)
-    for l in lanes(s.shown, LANES) {
+    for l in s.timeline_lanes() {
         if y < RULER + l.y || y >= RULER + l.y + l.h { continue }
         let t = s.shown.tracks[l.track]
         let at = scale.frame(x)
@@ -99,7 +99,7 @@ test "a drop is one undoable edit and a canceled drag changes nothing" {
             })?
             let s = Model.open("/v", p, Talk {}, "/templates")
             s.tab = 1
-            let rows = lanes(s.shown, LANES)
+            let rows = s.timeline_lanes()
             let y = RULER + rows[2].y + 8.0
             let width = 785.0
             s.drag_footage(5, .Start, 0.0, 0.0, width)
@@ -130,7 +130,12 @@ test "drop targeting respects zoom, track type, gaps and occupied B-roll" {
     let s = Model.open("/v", Project { edit: e.clone() }, Talk {}, "/templates")
     s.zoom = 2
     s.at = 320
-    let rows = lanes(e, LANES)
+    assert s.timeline_lanes() == lanes(e, LANES)
+    s.clip_size = .Compact
+    assert s.timeline_lanes()[1].h == 32.0
+    s.clip_size = .Large
+    let rows = s.timeline_lanes()
+    assert rows[1].h == 76.0
     let y = RULER + rows[1].y + 2.0
     let sound = RULER + rows[3].y + 2.0
     assert landing(s, 6, 200.0, y, 630.0) is .Some(h) && h.at == 415 && !h.problem.is_empty()

@@ -257,6 +257,7 @@ priv fn bar(mut v: ui.View<Msg>, key: str, x: f64, w: f64, y: f64, h: f64, ink: 
 
 /// How loud a clip is along the timeline, drawn from the middle of `h` points or from their foot.
 pub fn wave(s: Model, c: Clip, scale: Scale, a: f64, wide: f64, h: f64, foot: bool, mut v: ui.View<Msg>) {
+    if !s.waveforms { return }
     let .Some(i) = s.levels.find_index({ l => l.0 == c.media }) else { return }
     let all = s.levels[i].1
     let gain = if c.volume <= 0 { 0 - 200i64 } else { (40.0 * std.f64.log10(c.volume.to_f64() / 100.0)).to_i64() + c.level * 2 }
@@ -271,8 +272,8 @@ pub fn wave(s: Model, c: Clip, scale: Scale, a: f64, wide: f64, h: f64, foot: bo
                 let pen = ui.canvas.StrokeStyle { width: 1.5, ink: c_ink().with_alpha(0.4) }
                 for b in 0..n {
                     let x = a + ((first + b) * 3).to_f64()
-                    let from = c.src_in + (scale.frame(x) - c.start) * c.speed / 100
-                    let to = std.num.max<i64>(c.src_in + (scale.frame(x + 3.0) - c.start) * c.speed / 100, from + 1)
+                    let from = c.source_frame(std.num.max<i64>(0, scale.frame(x) - c.start))
+                    let to = std.num.max<i64>(c.source_frame(std.num.min<i64>(c.len, scale.frame(x + 3.0) - c.start)), from + 1)
                     let top: i64 = 0
                     let f = from
                     let step = std.num.max<i64>((to - from) / 6, 1)

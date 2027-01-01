@@ -6,6 +6,17 @@ pub const RULER: f64 = 22.0
 /// Room for the tracks. The picture gets the rest.
 pub const LANES: f64 = 190.0
 
+@derive(Copy, Eq, Show)
+pub enum ClipSize { Compact, Standard, Large }
+
+pub fn Model.timeline_lanes(s: Model) -> Vec<Lane> {
+    match s.clip_size {
+        .Compact => sized_lanes(s.shown, 120.0, 16.0)
+        .Standard => lanes(s.shown, LANES)
+        .Large => sized_lanes(s.shown, 260.0, 38.0)
+    }
+}
+
 pub fn draw(s: Model, mut v: ui.View<Msg>) {
     let (w, h) = (v.width(), v.height())
     let root = v.style(ui.Style { bg: .Some(c_room()) })
@@ -50,7 +61,7 @@ pub fn draw(s: Model, mut v: ui.View<Msg>) {
 const BENCH_BOTTOM: f64 = 14.0
 const BENCH_RIGHT: f64 = 16.0
 
-priv fn bench_height(s: Model) -> f32 { (RULER + lanes_height(lanes(s.shown, LANES)) + BENCH_BOTTOM).to_f32() }
+priv fn bench_height(s: Model) -> f32 { (RULER + lanes_height(s.timeline_lanes()) + BENCH_BOTTOM).to_f32() }
 
 // ---- The start screen ----
 
@@ -769,7 +780,7 @@ priv fn kit_list(s: Model, mut v: ui.View<Msg>) {
 }
 
 /// How tall the buttons above the timeline are.
-priv fn edit_high(s: Model) -> f32 { if s.edit_more { 64.0 } else { 35.0 } }
+priv fn edit_high(s: Model) -> f32 { if s.edit_more || s.appearance_open { 64.0 } else { 35.0 } }
 
 priv fn edit_bar(s: Model, mut v: ui.View<Msg>) {
     let bar = v.style(ui.Style { pad: ui.Insets.xy(16.0, 3.0) })
@@ -789,7 +800,18 @@ priv fn edit_bar(s: Model, mut v: ui.View<Msg>) {
         v.spacer("gap", .Fixed(12.0), .Fill)
         press(mut v, "title", "Add title", .Plain, .AddTitle)
         v.space()
+        press(mut v, "appearance", "Appearance", if s.appearance_open { .On } else { .Quiet }, .Appearance)
         press(mut v, "edit-more", if s.edit_more { "Fewer tools" } else { "More tools" }, .Quiet, .EditMore)
+    }
+    if s.appearance_open {
+        v.row("appearance-tools", ui.Box { w: .Fill, h: .Fixed(29.0), align: .Center, gap: 4.0 }) { mut v =>
+            press(mut v, "compact", "Compact", if s.clip_size == .Compact { .On } else { .Plain }, .ClipHeight { size: .Compact })
+            press(mut v, "standard", "Standard", if s.clip_size == .Standard { .On } else { .Plain }, .ClipHeight { size: .Standard })
+            press(mut v, "large", "Large", if s.clip_size == .Large { .On } else { .Plain }, .ClipHeight { size: .Large })
+            v.spacer("gap", .Fixed(12.0), .Fill)
+            press(mut v, "waveforms", "Waveforms", if s.waveforms { .On } else { .Plain }, .Waveforms)
+        }
+        return
     }
     if !s.edit_more { return }
     v.row("more", ui.Box { w: .Fill, h: .Fixed(29.0), align: .Center, gap: 4.0 }) { mut v =>
@@ -818,7 +840,7 @@ priv fn edit_bar(s: Model, mut v: ui.View<Msg>) {
 // ---- The timeline ----
 
 priv fn bench(s: Model, w: f32, mut v: ui.View<Msg>) {
-    let all = lanes(s.shown, LANES)
+    let all = s.timeline_lanes()
     let width = w - HEADER.to_f32() - BENCH_RIGHT.to_f32()
     let scale = Scale.around(s.shown.length(), s.zoom, s.at, width.to_f64())
     let tall = (RULER + lanes_height(all)).to_f32()
