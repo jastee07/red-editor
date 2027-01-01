@@ -783,6 +783,16 @@ final class Timeline: Surface {
       needsDisplay = true
       return
     }
+    if tool == .position && held.part == .middle, let c = clip(held.clip), edit?.track(of: c.id)?.id == edit?.main?.id,
+      let main = edit?.main
+    {
+      let to = max(0, c.start + by)
+      ghost = to == c.start ? nil : Change(
+        action: ["do": "position", "clip": c.id, "start": Double(to) / 30], track: main.id, start: to, len: c.len,
+        note: "Position")
+      needsDisplay = true
+      return
+    }
     ghost =
       (tool == .trim ? edit?.retrim(clip: held.clip, part: held.part, by: by) : nil)
       ?? edit?.drag(

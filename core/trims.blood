@@ -47,6 +47,24 @@ priv fn has_moments(e: Edit, c: Clip) -> bool {
     if e.find_media(c.media) is .Some(mi) { e.media[mi].kind != .Image } else { false }
 }
 
+/// Final Cut's Position tool, on the main track.
+pub fn Edit.position(mut e: Edit, id: u64, to: i64) fails { Refused } {
+    let .Some((ti, ci)) = e.find_clip(id) else { fail Refused { why: "There is no clip ${id}." } }
+    if e.tracks.find_index({ t => t.kind == .Video }) != .Some(ti) { fail Refused { why: "Only the main track has positions to write over. Drag other clips as usual." } }
+    if to < 0 { fail Refused { why: "A clip cannot start before the video does." } }
+    let c = e.tracks[ti].clips[ci].clone()
+    let next = e.clone()
+    next.apply(.Remove { clip: id, ripple: false })?
+    // The clip may have been the last one, with nothing left to clear.
+    next.clear_main(to, to + c.len)?
+    let .Some(home) = next.tracks.find_index({ t => t.kind == .Video }) else { fail Refused { why: "This video has no track for footage." } }
+    c.start = to
+    c.dissolve = 0
+    c.crossfade = 0
+    settle(mut next, home, move c)?
+    e = move next
+}
+
 /// Empties the main track from `from` up to `to`, leaving a gap. Clips crossing an edge are split.
 pub fn Edit.clear_main(mut e: Edit, from: i64, to: i64) fails { Refused } {
     if to <= from { fail Refused { why: "Choose a stretch of the video first." } }
@@ -95,6 +113,17 @@ test "a clip can be turned off and on without moving" {
         e.apply(.Enable { clips: [id], on: true })?
         assert !e.tracks[0].clips[0].off
         assert (try e.apply(.Enable { clips: [999], on: true })) is .Err(_)
+    } catch { Refused { why } => { assert why == "" } }
+}
+
+test "positioning a clip leaves a gap and writes over what it lands on" {
+    let e = two_clips()
+    try {
+        e.apply(.Place { media: 10, from: .Some(0.0), to: .Some(2.0) })?
+        e.apply(.Place { media: 10, from: .Some(10.0), to: .Some(12.0) })?
+        let first = e.tracks[0].clips[0].id
+        e.apply(.Position { clip: first, start: 3.0 })?
+        assert main_spans(e) == [(60i64, 30i64, 300i64), (90, 60, 0)]
     } catch { Refused { why } => { assert why == "" } }
 }
 

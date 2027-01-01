@@ -168,11 +168,12 @@ final class MenuBar: NSObject, NSMenuDelegate, NSMenuItemValidation {
     add(trim, "Add Title", ready: cutting) { [weak self] in self?.editor.addText("title") }
     add(trim, "Detach Audio", ready: cutting) { [weak self] in self?.editor.detachSound() }
     add(trim, "Paste Effects", ready: cutting) { [weak self] in self?.editor.pasteEffects() }
+    add(trim, "Trim to Selection", ready: cutting) { [weak self] in self?.editor.trimToSelection() }
     add(trim, "Extend Edit", ready: cutting) { [weak self] in self?.editor.extendEdit() }
     add(trim, "Insert Gap", ready: cutting) { [weak self] in self?.editor.insertGap() }
     add(trim, "Cross Dissolve", .Transition, ready: cutting) { [weak self] in self?.editor.addDissolve() }
     trim.addItem(.separator())
-    for (name, tool) in [("Select Tool", Tool.select), ("Trim Tool", .trim), ("Blade Tool", .blade), ("Range Tool", .range)] {
+    for (name, tool) in [("Select Tool", Tool.select), ("Trim Tool", .trim), ("Blade Tool", .blade), ("Range Tool", .range), ("Position Tool", .position)] {
       add(trim, name, ready: { [weak self] in self?.open == true }, ticked: { [weak self] in self?.editor.timeline.tool == tool }) {
         [weak self] in self?.editor.use(tool)
       }

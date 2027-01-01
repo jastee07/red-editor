@@ -87,7 +87,7 @@ final class Editor: Surface {
   private var exported: URL?
   var keysChanged: () -> Void = {}
   var recording: Recording?
-  let toolPick = NSSegmentedControl(labels: ["Select", "Trim", "Blade", "Range"], trackingMode: .selectOne, target: nil, action: nil)
+  let toolPick = NSSegmentedControl(labels: ["Select", "Trim", "Blade", "Range", "Position"], trackingMode: .selectOne, target: nil, action: nil)
   /// The inspector beside the viewers, in place of the chat, once it is asked for.
   private(set) var side: Inspector?
   private let sideScroll = NSScrollView()
@@ -429,8 +429,8 @@ final class Editor: Surface {
       place(warning, y + 74, viewer + 122, col - 74, 20)
     }
     place(panel, w - settings, 46, settings, bottom - 46 - 28)
-    place(toolPick, 8, bottom - 22, 224, 24)
-    var dx: CGFloat = 240
+    place(toolPick, 8, bottom - 22, 290, 24)
+    var dx: CGFloat = 306
     for button in tools where !button.isHidden {
       // A little more than the button asks for, or its title is cut short.
       let width = max(42, button.intrinsicContentSize.width + 14)
@@ -999,6 +999,7 @@ final class Editor: Surface {
     toolPick.setToolTip("Trim tool  (\(keys.names(.CutsTrim)))", forSegment: 1)
     toolPick.setToolTip("Blade tool  (\(keys.names(.CutsBlade)))", forSegment: 2)
     toolPick.setToolTip("Range tool  (\(keys.names(.CutsRange)))", forSegment: 3)
+    toolPick.setToolTip("Position tool  (\(keys.names(.CutsPosition)))", forSegment: 4)
   }
   // Clip tools show only when there is a clip to use them on.
   private func selectionChanged() {
@@ -1230,6 +1231,8 @@ final class Editor: Surface {
     case .CutsIndex: showIndex()
     case .CutsEnable: toggleEnabled()
     case .CutsSolo: toggleSolo()
+    case .CutsPosition: use(.position)
+    case .CutsTrimSelection: trimToSelection()
     case .AppendClip: placeRange(insert: false)
     case .InsertClip: placeRange(insert: true)
     case .Split: split()
@@ -1452,6 +1455,27 @@ final class Editor: Surface {
     library.solo = library.solo.isEmpty ? timeline.chosen : []
     rebuild()
     say(library.solo.isEmpty ? "Solo off" : "Solo on")
+  }
+  /// Final Cut's Option+\: the clip keeps only what is inside the range.
+  func trimToSelection() {
+    guard let range = timeline.range, let edit = project?.edit else {
+      report(problem("Mark a range inside a clip first."))
+      return
+    }
+    let clip = selectedClip.flatMap { $0.start < range.upperBound && $0.end > range.lowerBound ? $0 : nil }
+      ?? edit.clip(at: range.lowerBound)
+    guard let clip else { return }
+    let ripple = onMain(clip.id)
+    var actions = [Object]()
+    // The end goes first, so the start is still where it was.
+    if range.upperBound < clip.end {
+      actions.append(["do": "trim", "clip": clip.id, "end": Double(range.upperBound) / 30, "ripple": ripple])
+    }
+    if range.lowerBound > clip.start {
+      actions.append(["do": "trim", "clip": clip.id, "start": Double(range.lowerBound) / 30, "ripple": ripple])
+    }
+    if actions.isEmpty { return }
+    commit(actions)
   }
   var looping: Bool { program.looping }
   func toggleLoop() {
