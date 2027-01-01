@@ -100,6 +100,8 @@ Keys are not printed in the window. Point at a button to see its key, or open **
   | Step one frame at a time, or slowly | Hold K and press J or L |
   | Timeline index of clips and markers | Cmd+Shift+2 |
   | Turn a clip off or on, solo the selection | V, Option+S |
+  | Favorite, unrate or reject footage | F, U, Delete on the footage |
+  | Hide rejected footage, show favorites only | Control+H, Control+F |
   | Position tool (move and leave a gap), trim to the range | P, Option+\ |
 
   The **Graphics** tab holds titles, transitions and motion graphics: click one to add it at the playhead, or drag it onto the timeline.

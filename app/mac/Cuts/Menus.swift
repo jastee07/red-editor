@@ -186,6 +186,11 @@ final class MenuBar: NSObject, NSMenuDelegate, NSMenuItemValidation {
     add(marking, "Play Full Screen", .CutsFullScreen, ready: { [weak self] in self?.open == true }) { [weak self] in self?.editor.toggleFullScreen() }
     add(marking, "Enable or Disable Clip", ready: { [weak self] in self?.clip == true }) { [weak self] in self?.editor.toggleEnabled() }
     add(marking, "Solo", ready: cutting) { [weak self] in self?.editor.toggleSolo() }
+    add(marking, "Favorite", ready: cutting) { [weak self] in self?.editor.rate(1) }
+    add(marking, "Reject", ready: cutting) { [weak self] in self?.editor.rate(-1) }
+    add(marking, "Remove Rating", ready: cutting) { [weak self] in self?.editor.rate(0) }
+    add(marking, "Hide or Show Rejected", ready: cutting) { [weak self] in self?.editor.toggleRejected() }
+    add(marking, "Show Favorites Only", ready: cutting) { [weak self] in self?.editor.toggleFavorites() }
     add(marking, "Timeline Index", .CutsIndex, ready: cutting) { [weak self] in self?.editor.showIndex() }
     add(marking, "Move Playhead…", ready: cutting) { [weak self] in self?.editor.askTime() }
     add(marking, "Change Duration…", ready: cutting) { [weak self] in self?.editor.askDuration() }

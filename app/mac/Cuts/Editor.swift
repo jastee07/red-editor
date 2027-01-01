@@ -111,6 +111,8 @@ final class Editor: Surface {
   private var token = UUID().uuidString
   private var lastError = ""
   private var observer: Any?
+  let meter = Meter()
+  private var hideRejected = true, favoritesOnly = false
   private var released: Any?
   /// K held down makes J and L step a frame at a time.
   private var stopHeld = false
@@ -257,6 +259,7 @@ final class Editor: Surface {
     toolPick.target = self
     toolPick.action = #selector(chooseTool)
     addSubview(toolPick)
+    addSubview(meter)
     sideScroll.hasVerticalScroller = true
     sideScroll.scrollerStyle = .overlay
     sideScroll.drawsBackground = true
@@ -420,6 +423,8 @@ final class Editor: Surface {
       add += width + 2
     }
     place(titles, y, 78, col, viewer)
+    meter.isHidden = !editing
+    place(meter, y + 90, viewer + 124, min(180, col - 90), 14)
     place(handles, y, 78, col, viewer)
     titles.needsDisplay = true
     place(range, add + 8, viewer + 156, x + col - add - 8, 18)
@@ -699,9 +704,60 @@ final class Editor: Surface {
   // Footage lists what is seen, Sounds what is only heard.
   private func listMedia() {
     let kinds: Set = tab == .sounds ? ["audio"] : ["video", "image"]
-    browser.media = project?.edit.media.filter { kinds.contains($0.kind) } ?? []
+    browser.ratings = ratings()
+    browser.media =
+      project?.edit.media.filter {
+        let mark = browser.ratings[$0.id] ?? 0
+        return kinds.contains($0.kind) && (!favoritesOnly || mark > 0) && (!hideRejected || mark >= 0)
+      } ?? []
     browser.empty = tab == .sounds ? "Your sounds and music show here." : "Your footage shows here."
     browser.needsDisplay = true
+  }
+  // Ratings are this person's notes on the files, kept beside the project and out of its history.
+  private var ratingsFile: URL? { root?.appendingPathComponent(".red/ratings.json") }
+  private func ratings() -> [Int: Int] {
+    guard let file = ratingsFile, let data = try? Data(contentsOf: file),
+      let saved = (try? JSONSerialization.jsonObject(with: data)) as? [String: Int]
+    else { return [:] }
+    return Dictionary(saved.compactMap { k, v in Int(k).map { ($0, v) } }, uniquingKeysWith: { a, _ in a })
+  }
+  /// F, U and Delete on the footage: 1 is a favorite, -1 rejected and 0 neither.
+  func rate(_ mark: Int) {
+    guard let file = ratingsFile, viewed == nil, browser.selected >= 0 else { return }
+    var all = ratings()
+    all[browser.selected] = mark == 0 ? nil : mark
+    let saved = Dictionary(uniqueKeysWithValues: all.map { ("\($0.key)", $0.value) })
+    do { try JSONSerialization.data(withJSONObject: saved).write(to: file, options: .atomic) } catch {
+      return report(error)
+    }
+    listMedia()
+    needsLayout = true
+    say(mark > 0 ? "Marked as a favorite" : mark < 0 ? "Rejected" : "Rating removed")
+  }
+  func toggleRejected() {
+    hideRejected.toggle()
+    listMedia()
+    needsLayout = true
+    say(hideRejected ? "Rejected footage hidden" : "Showing rejected footage")
+  }
+  func toggleFavorites() {
+    favoritesOnly.toggle()
+    listMedia()
+    needsLayout = true
+    say(favoritesOnly ? "Showing favorites only" : "Showing all footage")
+  }
+  /// The loudest thing heard at this frame of the video.
+  private func loudness(_ f: Int) -> Float {
+    guard let edit = project?.edit else { return 0 }
+    var loudest: Float = 0
+    for track in edit.tracks where !track.muted && !track.hidden {
+      for c in track.clips where c.start <= f && f < c.end && c.off != true && c.graphic == nil {
+        guard let m = edit.media(c.media), m.kind == "audio" || m.sound, let peaks = timeline.art.shape(m) else { continue }
+        let at = c.src_in + (f - c.start) * c.speed / 100
+        if peaks.indices.contains(at) { loudest = max(loudest, peaks[at] * Float(c.volume) / 100) }
+      }
+    }
+    return loudest
   }
   private func loadTemplates() {
     guard let root else { return }
@@ -954,6 +1010,7 @@ final class Editor: Surface {
     } else {
       if monitor.playing { timeline.skim = nil }
       timeline.playhead = program.cursorFrame
+      meter.level = loudness(program.cursorFrame)
       handles.frameIndex = program.cursorFrame
       titles.frameIndex = program.cursorFrame
       phrases.playhead = program.cursorFrame
@@ -1265,10 +1322,20 @@ final class Editor: Surface {
     case .CutsSolo: toggleSolo()
     case .CutsPosition: use(.position)
     case .CutsTrimSelection: trimToSelection()
+    case .CutsFavorite: rate(1)
+    case .CutsUnrate: rate(0)
+    case .CutsHideRejected: toggleRejected()
+    case .CutsFavoritesOnly: toggleFavorites()
     case .AppendClip: placeRange(insert: false)
     case .InsertClip: placeRange(insert: true)
     case .Split: split()
-    case .Delete: removeClip()
+    case .Delete:
+      // On the footage side, with nothing chosen on the timeline, Delete rejects the file.
+      if activeSource && page == .edit && timeline.chosen.isEmpty && timeline.range == nil && browser.selected >= 0 {
+        rate(-1)
+      } else {
+        removeClip()
+      }
     case .CutsTrim: use(.trim)
     case .CutsRange: use(.range)
     case .CutsSelectAll: selectAllClips()
