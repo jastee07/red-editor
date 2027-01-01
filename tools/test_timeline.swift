@@ -247,6 +247,10 @@ import AppKit
         NSEvent.keyEvent(
           with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
           context: nil, characters: key, charactersIgnoringModifiers: key, isARepeat: false, keyCode: 0)!)
+      editor.letGo(
+        NSEvent.keyEvent(
+          with: .keyUp, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+          context: nil, characters: key, charactersIgnoringModifiers: key, isARepeat: false, keyCode: 0)!)
     }
     let viewer = editor.program
     line.seek(0)

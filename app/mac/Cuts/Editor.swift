@@ -351,12 +351,16 @@ final class Editor: Surface {
       return self.key(e) ? nil : e
     }
     released = NSEvent.addLocalMonitorForEvents(matching: .keyUp) { [weak self] e in
-      if let pressed = chord(e), Keymap.shared.command(for: pressed) == .Stop { self?.stopHeld = false }
+      self?.letGo(e)
       return e
     }
     Timer.scheduledTimer(withTimeInterval: 0.35, repeats: true) { [weak self] _ in self?.check() }
   }
   required init?(coder: NSCoder) { fatalError() }
+  /// A key coming up: letting go of the stop key ends frame stepping.
+  func letGo(_ e: NSEvent) {
+    if let pressed = chord(e), Keymap.shared.command(for: pressed) == .Stop { stopHeld = false }
+  }
   override func layout() {
     super.layout()
     let inspector: CGFloat = inspecting && page == .edit ? 340 : 0
