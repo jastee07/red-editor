@@ -7,7 +7,8 @@ pub const GUIDE: str = """
     You are the editor. The person you work with has no editing experience: they say what they want, point at moments, and draw on the picture. You make the edit. Talk about the video, never about tracks, codecs or tool names, and keep replies to a few plain sentences. The window shows plain text only, so no Markdown: no asterisks, headings, lists or tables.
 
     How to work
-    - Start with `look`. It lists the files, clips with ids and times, and open comments. On a long timeline it returns a page; pass from/to or offset/limit for the rest.
+    - To add footage you found or made, save it in the footage folder `look` names, then `import_media` with its full path and check it with `filmstrip`. Use only material the person has the right to use, and say where it came from.
+    - Start with `look`. It lists the files, clips with ids and times, markers, and open comments. On a long timeline it returns a page; pass from/to or offset/limit for the rest.
     - `transcript` is bounded the same way. With words true and no media, word numbers stay the timeline numbers `cut_words` uses, even on a later page. Preview a change with `plan_edit` using the same arguments as `edit`; it does not change the video.
     - When asked to keep a cut, use `save_version` with a name and expected_revision. Use `list_versions` to find it. To try an alternative from a saved cut while keeping the current timeline, use `branch_version` with from, keep_as and expected_revision. Refresh with `look` before editing the alternative. Only `restore_version` when asked, using the current expected_revision. To say how a saved cut differs from the video now or from another cut, use `compare_versions` and tell the person what they would see and hear, not the list.
     - Pass the latest revision as expected_revision to `edit`, `captions`, `tighten` and `undo`. Refresh with `look` after a conflict or when unsure. Reconsider the change before retrying.
@@ -86,8 +87,24 @@ pub const GUIDE: str = """
     Times are seconds. x, y, focus_x and focus_y are percent of the frame from the top left. Pictures on later tracks cover earlier ones.
     """
 
-/// All an agent is told when it connects: how to work, and the words of editing.
+/// How to work, and the words of editing.
 pub fn guide() -> str { "${GUIDE}\n${dictionary_guide()}" }
+
+/// What matters most, for an agent that only sees the start of a long text. Claude Code cuts an MCP
+/// server's instructions at 4096 characters, and older ones at 2048.
+pub const START: str = """
+    You edit a video in Red for a person who may have no editing experience. Talk about the video, not tracks, codecs or tool names. Reply in a few plain sentences without Markdown.
+    This is the short version. Unless you already have the full guide, call `guide` once before your first change; it covers style, graphics, sound, colour and their recorded voice.
+    - Start with `look`: the files, clips with ids and times, markers, open comments, and the footage folder. Times are seconds. Send its revision as expected_revision with changes, and `look` again after a conflict.
+    - Change the video with `edit`: several actions at once, all or nothing, one undo step each. `plan_edit` previews it.
+    - See before you cut: `filmstrip` for a file or a stretch, `see` for one frame, `transcript` for what is said.
+    - To add footage you found or made, save it in the footage folder `look` names, then `import_media` with its full path and check it with `filmstrip`. Use only material the person has the right to use, and say where it came from.
+    - Footage over the video is `edit` with `do` "put" and `how` "layer", which covers without moving anything.
+    - After changes run `validate_edit`, then check the picture with `see`. Export only when asked.
+    """
+
+/// What an MCP client is told when it connects: the essentials first, then all of it.
+pub fn connect_guide() -> str { "${START}\n${guide()}" }
 
 const STYLE_SCHEMA: str = r#"{"type":"object","additionalProperties":false,"description":"Leave out what should not change.","properties":{"volume":{"type":"integer","minimum":0,"maximum":400,"description":"Percent"},"speed":{"type":"integer","minimum":25,"maximum":400,"description":"Percent. The same part of the file plays, so the clip gets shorter or longer."},"fade_in":{"type":"number","description":"Seconds, picture and sound"},"fade_out":{"type":"number"},"fit":{"enum":["cover","contain","blur"],"description":"How a picture of another shape fills the frame: cropped, with bars, or with a blurred copy behind"},"x":{"type":"integer","description":"Centre, percent of the width"},"y":{"type":"integer","description":"Centre, percent of the height"},"scale":{"type":"integer","minimum":5,"maximum":400,"description":"Pictures: percent of the frame, over 100 zooms in, about 30 makes picture-in-picture. Words: percent of the normal size."},"focus_x":{"type":"integer","minimum":0,"maximum":100,"description":"Which part stays when cropped"},"focus_y":{"type":"integer","minimum":0,"maximum":100},"brightness":{"type":"integer","minimum":0,"maximum":200,"description":"100 is as shot"},"contrast":{"type":"integer","minimum":0,"maximum":200},"saturation":{"type":"integer","minimum":0,"maximum":300},"warmth":{"type":"integer","minimum":-100,"maximum":100,"description":"Blue to orange"},"tint":{"type":"integer","minimum":-100,"maximum":100,"description":"Green to pink"},"shadows":{"type":"integer","minimum":-100,"maximum":100,"description":"Over 0 opens up the dark parts"},"highlights":{"type":"integer","minimum":-100,"maximum":100,"description":"Under 0 calms the bright parts"},"zoom_from":{"type":"integer","minimum":100,"maximum":300,"description":"A slow zoom goes from zoom_from to zoom_to over the clip, towards focus_x and focus_y"},"zoom_to":{"type":"integer","minimum":100,"maximum":300},"follow":{"type":"array","maxItems":40,"description":"Where the crop looks over time, for a subject that moves. Replaces focus. [] stops it.","items":{"type":"object","additionalProperties":false,"required":["at","x"],"properties":{"at":{"type":"number","description":"Seconds of the video"},"x":{"type":"integer","minimum":0,"maximum":100},"y":{"type":"integer","minimum":0,"maximum":100}}}},"level":{"type":"integer","minimum":-30,"maximum":40,"description":"Decibels added before cleaning, so every voice is equally loud. fix_sound sets it; use volume for taste."},"clean":{"type":"integer","minimum":0,"maximum":100,"description":"Takes out steady background noise"},"voice":{"type":"integer","minimum":0,"maximum":100,"description":"Makes speech clearer and more even"},"bass":{"type":"integer","minimum":-12,"maximum":12},"treble":{"type":"integer","minimum":-12,"maximum":12},"font":{"type":"string","description":"Words: clean, bold, or a font from the person's style. \"\" is the usual one."},"ink":{"type":"string","description":"Colour of the letters, #RRGGBB"},"paper":{"type":"string","description":"Colour of the box behind hook and label words, #RRGGBB"},"dissolve":{"type":"number","minimum":0,"maximum":3,"description":"Seconds to blend, picture and sound, with the clip that ends where this one starts"},"speed_keys":{"type":"array","description":"Video only. Silent, excluded from transcript. Use from for the first source frame and omit to and speed. Start at output frame 0. Last frame sets duration at 30 fps. Rates interpolate linearly unless hold. Zero freezes, negatives reverse. [] clears the curve.","items":{"type":"object","additionalProperties":false,"required":["frame","speed"],"properties":{"frame":{"type":"integer","minimum":0,"maximum":30000000},"speed":{"type":"integer","minimum":-400,"maximum":400},"hold":{"type":"boolean"}}}},"crossfade":{"type":"number","description":"Seconds of audio overlap with the next clip on this track. 0 clears it."}}}"#
 
@@ -145,6 +162,12 @@ pub fn tool_list() -> Vec<(str, str, str)> {
         {"type":"object","additionalProperties":false,"required":["do","media"],"description":"Put a file on the timeline","properties":{"do":{"const":"place"},"media":{"type":"integer"},"track":{"type":"integer","description":"Left out: the main track, or the first sound track"},"start":{"type":"number","description":"Left out: after the last clip on the track"},"from":{"type":"number","description":"Start of the part to use, in the file"},"to":{"type":"number","description":"End of the part to use, in the file"},"insert":{"type":"boolean","description":"Push everything after start later to make room"},"style":STYLE}},
         {"type":"object","additionalProperties":false,"required":["do","text","start","duration"],"description":"Put words on screen","properties":{"do":{"const":"text"},"text":{"type":"string"},"start":{"type":"number"},"duration":{"type":"number"},"track":{"type":"integer"},"look":{"enum":["title","hook","caption","label"],"description":"title: large, centred. hook: dark on white boxes near the top, for the opening of a reel. caption: outlined, low. label: small on a dark box, for names and places."},"style":STYLE}},
         {"type":"object","additionalProperties":false,"required":["do","start"],"description":"Put motion graphics on screen, from a template or a design. They go under titles and captions","properties":{"do":{"const":"graphic"},"template":{"type":"string","description":"Name from `templates`"},"design":DESIGN,"fields":FIELDS,"start":{"type":"number"},"duration":{"type":"number","description":"Left out: the template's own, or long enough to read. A longer one stands still for longer"},"track":{"type":"integer"},"style":STYLE}},
+        {"type":"object","additionalProperties":false,"required":["do","how","media","at","from","to"],"description":"Put part of a file down the way an editor does. append: at the end of the video. insert: at `at`, pushing the rest later. layer: over what is there from `at` (B-roll, or a sound under the picture). overwrite: replaces the main track from `at`, nothing moves. It takes no style: follow with `set` for that","properties":{"do":{"const":"put"},"how":{"enum":["append","insert","layer","overwrite"]},"media":{"type":"integer"},"at":{"type":"number","description":"Seconds of the video. Not used by append"},"from":{"type":"number","description":"Start of the part to use, in the file. 0 for a photo"},"to":{"type":"number","description":"End of that part. For a photo, how long it shows"}}},
+        {"type":"object","additionalProperties":false,"required":["do","at"],"description":"Set a marker at a moment of the video, or remove the one already there","properties":{"do":{"const":"marker"},"at":{"type":"number"}}},
+        {"type":"object","additionalProperties":false,"required":["do","clips"],"description":"Remove several clips at once. The main track closes up over its own","properties":{"do":{"const":"delete"},"clips":{"type":"array","minItems":1,"items":{"type":"integer"}}}},
+        {"type":"object","additionalProperties":false,"required":["do","from","to"],"description":"Replace a stretch of the main track with a gap. Nothing moves","properties":{"do":{"const":"lift"},"from":{"type":"number"},"to":{"type":"number"}}},
+        {"type":"object","additionalProperties":false,"required":["do","clip","to"],"description":"Roll: move the cut between this clip and the one that starts where it ends. The video keeps its length","properties":{"do":{"const":"roll"},CLIP,"to":{"type":"number","description":"Where the cut goes, in seconds of the video"}}},
+        {"type":"object","additionalProperties":false,"required":["do","clip","by"],"description":"Slip: show footage from later in the file (negative: earlier) without moving or resizing the clip","properties":{"do":{"const":"slip"},CLIP,"by":{"type":"number","description":"Seconds"}}},
         {"type":"object","additionalProperties":false,"required":["do","from","to"],"description":"Take a stretch out of the whole video and close the gap. Music stays whole.","properties":{"do":{"const":"cut"},"from":{"type":"number"},"to":{"type":"number"}}},
         {"type":"object","additionalProperties":false,"required":["do","clip","at"],"description":"Split a clip in two. The left part keeps the id.","properties":{"do":{"const":"split"},CLIP,"at":{"type":"number"}}},
         {"type":"object","additionalProperties":false,"required":["do","clip"],"description":"Move a clip's edges, in seconds of the video. ripple closes or opens the gap on every track.","properties":{"do":{"const":"trim"},CLIP,"start":{"type":"number"},"end":{"type":"number"},"ripple":{"type":"boolean"}}},
@@ -154,7 +177,7 @@ pub fn tool_list() -> Vec<(str, str, str)> {
         {"type":"object","additionalProperties":false,"required":["do","clip"],"properties":{"do":{"const":"set"},CLIP,"text":{"type":"string"},"look":{"enum":["title","hook","caption","label"]},"fields":FIELDS,"design":{"type":"object","description":"For a graphic: a whole new design, written as for `graphic`. Fields it keeps keep their values"},"style":STYLE}},
         {"type":"object","additionalProperties":false,"required":["do","format"],"properties":{"do":{"const":"format"},"format":{"enum":["youtube","vertical","square","portrait"],"description":"16:9, 9:16 for reels, shorts and TikTok, 1:1, 4:5"}}},
         {"type":"object","additionalProperties":false,"required":["do","name","kind"],"description":"Video tracks go above the other video tracks","properties":{"do":{"const":"add_track"},"name":{"type":"string"},"kind":{"enum":["video","text","audio"]},"music":{"type":"boolean","description":"Dips under speech and ends with the video"}}},
-        {"type":"object","additionalProperties":false,"required":["do","track"],"properties":{"do":{"const":"set_track"},"track":{"type":"integer"},"name":{"type":"string"},"hidden":{"type":"boolean"},"muted":{"type":"boolean"},"music":{"type":"boolean"}}},
+        {"type":"object","additionalProperties":false,"required":["do","track"],"properties":{"do":{"const":"set_track"},"track":{"type":"integer"},"name":{"type":"string"},"hidden":{"type":"boolean"},"muted":{"type":"boolean"},"music":{"type":"boolean"},"voice_over":{"type":"boolean","description":"Footage sound dips under what is on this track"}}},
         {"type":"object","additionalProperties":false,"required":["do","clip"],"description":"Put a clip's sound on a sound track of its own, to cut it apart from the picture","properties":{"do":{"const":"detach_sound"},CLIP}},
         {"type":"object","additionalProperties":false,"required":["do","clip","percent"],"description":"Change a clip's speed. On the main track the clips after it move with its new end","properties":{"do":{"const":"retime"},CLIP,"percent":{"type":"integer","minimum":25,"maximum":400}}},
         {"type":"object","additionalProperties":false,"required":["do","track","by"],"description":"Move a picture or text layer up (positive) or down among the layers. A video layer above a text layer covers its words, so a masked cut-out there puts a title behind a person","properties":{"do":{"const":"move_track"},"track":{"type":"integer"},"by":{"type":"integer"}}},
@@ -164,7 +187,8 @@ pub fn tool_list() -> Vec<(str, str, str)> {
         {"type":"object","additionalProperties":false,"required":["do"],"description":"The logo in this video only","properties":{"do":{"const":"logo"},"show":{"type":"boolean"},"corner":{"enum":["top_left","top_right","bottom_left","bottom_right"]},"size":{"type":"integer","minimum":3,"maximum":25}}}
     ]}}"#.replace("\n", "").replace("CLIP", clip).replace("STYLE", STYLE_SCHEMA).replace("DESIGN", DESIGN_SCHEMA.replace("\n", "").replace("    ", "")).replace("FIELDS", FIELDS_SCHEMA)
     [
-        ("look", "The project as text: files, tracks, clips with ids and times, and the person's open comments. A long timeline is paged, 50 clips at a time. from and to are seconds on the timeline.", schema(r#""from":{"type":"number","description":"Start of the time window, in seconds"},"to":{"type":"number","description":"End of the time window, in seconds"},"offset":{"type":"integer","minimum":0,"description":"Number of clips to skip. Default 0"},"limit":{"type":"integer","minimum":1,"description":"Clips per page. Default 50"}"#, "")),
+        ("guide", "The full guide to editing with Red: how to work, the person's style, graphics, sound, colour, their voice, and what editing words mean. Read it once before your first change, unless you already have it.", schema("", "")),
+        ("look", "The project as text: files, the footage folder and files in it not added yet, tracks, clips with ids and times, markers, and the person's open comments. A long timeline is paged, 50 clips at a time. from and to are seconds on the timeline.", schema(r#""from":{"type":"number","description":"Start of the time window, in seconds"},"to":{"type":"number","description":"End of the time window, in seconds"},"offset":{"type":"integer","minimum":0,"description":"Number of clips to skip. Default 0"},"limit":{"type":"integer","minimum":1,"description":"Clips per page. Default 50"}"#, "")),
         ("validate_edit", "Read-only timeline warnings in JSON, 50 per page. Times are frames [from,to) at fps. Clip 0 means no specific clip. Checks for an empty timeline, gaps across visible video tracks, empty text, captions under half a second, captions shown at the same time, and text or graphics at rest outside the frame or vertical safe area (12–78%). Keyframed graphics can report graphic_jump (brief reversal), graphic_flicker (one missing frame) or clipped_motion_text (temporary clipping). Also for graphics that run into text, files missing from disk, and clips that start or stop inside a spoken word, in files that already have a transcript. `other` is the second clip when two are involved, else 0. Inspect warnings with see. No audio or pixel analysis.", schema(r#""offset":{"type":"integer","minimum":0,"description":"Number of findings to skip. Default 0. Restart if revision changes."}"#, "")),
         ("see", "One finished frame of the video as a picture. With `comment`, the moment that comment is about, with the person's drawing on it.", schema(r#""at":{"type":"number","description":"Seconds"},"comment":{"type":"integer"}"#, "")),
         ("thumbnails", "Compare up to three distinct thumbnail candidates with exact timeline times, ranked by contrast and detail. Inspect faces and meaning yourself. No changes.", schema("", "")),
@@ -183,7 +207,7 @@ pub fn tool_list() -> Vec<(str, str, str)> {
         ("find_fillers", "Read-only list of passages heard on the timeline that may be worth cutting, 50 per page, with a total. Uses cached transcripts, never listens. Kinds: filler (um, uh), maybe_filler (like, you know, so, only when set off by commas or pauses), repeated_word (the the) and repeated_sentence (the earlier attempt; again quotes the later one, which stays). Pass an item's first, last and quote to cut_words with this revision as expected_revision. Every cut changes the revision and shifts the numbers, so call this again after each cut.", schema(r#""offset":{"type":"integer","minimum":0}"#, "")),
         ("transcript", "What is said, as phrases with start and end times. With `media`, times are in that file and every word can be asked for; without, times are in the video. A long transcript is paged: 80 phrases, or 300 words when words is true. Timeline word numbers stay 1-based across pages.", schema(r#""media":{"type":"integer"},"words":{"type":"boolean","description":"Give each word its own time, for exact cuts"},"from":{"type":"number","description":"Start of the time window, in seconds"},"to":{"type":"number","description":"End of the time window, in seconds"},"offset":{"type":"integer","minimum":0,"description":"Number of phrases or words to skip. Default 0"},"limit":{"type":"integer","minimum":1,"description":"Phrases or words per page. Default 80 phrases or 300 words"}"#, "")),
         ("save_transcript", "Store a transcript of a file that was made with another service, with a time for each word in seconds of the file.", schema(r#""media":{"type":"integer"},"words":{"type":"array","items":{"type":"object","required":["text","from","to"],"properties":{"text":{"type":"string"},"from":{"type":"number"},"to":{"type":"number"}}}}"#, r#""media","words""#)),
-        ("plan_edit", "Read-only preview of an edit. Same arguments as edit. Returns the duration change, clip diffs and warnings. Does not change the video or the revision.", revision_schema("\"summary\":{\"type\":\"string\",\"description\":\"What changed, in the person's words, under 60 characters\"},\"actions\":${actions}", r#""summary","actions""#)),
+        ("plan_edit", "Read-only preview of an edit. Same arguments as edit. Returns the duration change, clip diffs and warnings. Does not change the video or the revision.", revision_schema("\"summary\":{\"type\":\"string\",\"description\":\"What changed, in the person's words, under 60 characters\"},\"actions\":{\"type\":\"array\",\"minItems\":1,\"description\":\"Written exactly as the actions of the tool that makes the change\",\"items\":{\"type\":\"object\",\"required\":[\"do\"]}}", r#""summary","actions""#)),
         ("edit", "Change the video. All the actions happen, or none do. One call is one undo step.", revision_schema("\"summary\":{\"type\":\"string\",\"description\":\"What changed, in the person's words, under 60 characters\"},\"actions\":${actions}", r#""summary","actions""#)),
         ("templates", "The graphics that can be used in any video, with their fields: the person's own and the ones that come with Red.", schema("", "")),
         ("graphic", "How a graphic is built, as a design you can change and use. Give a clip or a template.", schema(r#""clip":{"type":"integer"},"template":{"type":"string"}"#, "")),
@@ -212,6 +236,12 @@ pub fn tool_list() -> Vec<(str, str, str)> {
         ("check_audio", "Read-only section of the timeline. Input in seconds, output times in frames. Measures non-music and music separately before ducking. Null means unmeasurable. suggested_volume is a whole-clip percent for one audible non-music clip, assuming speech. Review possible_clicks at clip edges.", schema(r#""from":{"type":"number","minimum":0},"seconds":{"type":"number","exclusiveMinimum":0,"maximum":30,"default":5}"#, "")),
         ("check_export", "Play an exported video through and report problems in JSON: a missing or damaged file, a length that no longer matches the timeline, black the timeline does not explain, and sound that is silent, clipping or far from -14 LUFS. Also gives loudness and true peak. Frames are [from,to) at fps. Takes a while on long videos. Changes nothing. A clean result does not prove the export shows the latest edit: see project_changed_since.", schema(r#""file":{"type":"string","description":"Name of a file in the exports folder. Left out: the newest export"}"#, "")),
     ]
+}
+
+/// Tools that change nothing, so a client can run them without asking, and side by side.
+pub fn reads_only(name: str) -> bool {
+    let all: Vec<str> = ["guide", "look", "validate_edit", "see", "thumbnails", "filmstrip", "chapters", "list_versions", "compare_versions", "plan_story", "find_moments", "find_fillers", "plan_edit", "templates", "graphic", "dictionary", "zoom_point", "track_point", "check_audio", "check_export"]
+    all.contains(name)
 }
 
 priv fn joined(all: Vec<str>) -> str {
@@ -382,6 +412,10 @@ pub fn read_args<T: std.Json>(args: str) -> T fails { Refused } {
 pub fn call_tool(root: str, name: str, args: str) -> Reply
     needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Refused } {
     match name {
+        "guide" => {
+            let _ = read_args<NoArgs>(args)?
+            .Text(guide())
+        }
         "look" => .Text(overview(root, read_args<LookArgs>(args)?)?)
         "zoom_point" => .Text(zoom_point(root, read_args<ZoomArgs>(args)?)?)
         "track_point" => .Text(track_point(root, read_args<TrackArgs>(args)?)?)
@@ -757,8 +791,9 @@ pub fn overview(root: str, a: LookArgs) -> str needs { std.sys.Fs } fails { Refu
 
 priv fn whole_overview(root: str, p: Project) -> str needs { std.sys.Fs } fails { Refused } {
     let out = "Revision ${p.revision}\nFiles\n"
-    if p.edit.media.is_empty() { out.push("  none yet. The person can drop files into ${footage_dir(root)}\n") }
+    if p.edit.media.is_empty() { out.push("  none yet\n") }
     for m in p.edit.media { if m.of == 0 { out.push("  ${media_line(m)}${if current_transcript(root, m) { ", transcribed" } else { "" }}\n") } }
+    out.push(footage_words(root, p.edit))
     let all = versions(root)?
     if all.len() > 1 {
         out.push("Versions\n")
@@ -776,6 +811,25 @@ priv fn whole_overview(root: str, p: Project) -> str needs { std.sys.Fs } fails 
     if !open.is_empty() { out.push("Open comments\n${open}") }
     if p.can_undo() { out.push("Last change: ${p.steps[p.at - 1].what}\n") }
     out
+}
+
+/// Where footage goes, and what is there that the video does not have yet.
+priv fn footage_words(root: str, e: Edit) -> str needs { std.sys.Fs } {
+    let waiting = new_footage(root, e)
+    let out = "Footage folder: ${footage_dir(root)}\n"
+    if waiting.is_empty() { return out }
+    out.push("In it and not added yet (import_media with the full path):\n")
+    for i in 0..std.num.min<u64>(waiting.len(), 20) {
+        let (own, _) = waiting[i]
+        out.push("  ${std.path.join(root, own)}\n")
+    }
+    if waiting.len() > 20 { out.push("  and ${waiting.len() - 20} more\n") }
+    out
+}
+
+priv fn marker_words(e: Edit) -> str {
+    if e.markers.is_empty() { return "" }
+    "Markers, in seconds: ${joined([decimal(seconds(m), 2) for m in e.markers])}\n"
 }
 
 priv struct ListedClip { track: u64, name: str, kind: str, hidden: bool, muted: bool, clip: Clip }
@@ -809,14 +863,16 @@ priv fn listed_comments(root: str, e: Edit, from: Option<i64>, to: Option<i64>) 
 
 priv fn paged_overview(root: str, p: Project, clips: Vec<ListedClip>, comments: Vec<str>, a: LookArgs, cap: u64, from: Option<i64>, to: Option<i64>) -> str needs { std.sys.Fs } fails { Refused } {
     let out = "Revision ${p.revision}\nFiles\n"
-    if p.edit.media.is_empty() { out.push("  none yet. The person can drop files into ${footage_dir(root)}\n") }
+    if p.edit.media.is_empty() { out.push("  none yet\n") }
     for m in p.edit.media { out.push("  ${media_line(m)}${if current_transcript(root, m) { ", transcribed" } else { "" }}${if has_scenes(root, m) { ", scenes indexed" } else { "" }}\n") }
+    out.push(footage_words(root, p.edit))
     let (w, h) = p.edit.format.size()
     out.push("Video: ${p.edit.format.label()}, ${w}x${h}, ${decimal(seconds(p.edit.length()), 2)}s\n")
     if p.edit.duck_ms > 0 { out.push("Music ducks ${p.edit.duck_ms} ms before speech.\n") }
     for range in p.edit.protected_ranges {
         out.push("Protected from ${decimal(seconds(range.from), 2)} to ${decimal(seconds(range.to), 2)} seconds.\n")
     }
+    out.push(marker_words(p.edit))
     let start = std.num.min<u64>(a.offset, clips.len())
     let end = std.num.min<u64>(start + cap, clips.len())
     let shown: Vec<ListedClip> = []
@@ -1127,6 +1183,7 @@ pub fn timeline(e: Edit) -> str {
     for range in e.protected_ranges {
         out.push("Protected from ${decimal(seconds(range.from), 2)} to ${decimal(seconds(range.to), 2)} seconds.\n")
     }
+    out.push(marker_words(e))
     if e.badge is .Some(l) { out.push("logo ${corner_words(l.corner)}, size ${l.size}${if l.hidden { ", hidden" } else { "" }}\n") }
     for i in 0..e.tracks.len() {
         let t = e.tracks[e.tracks.len() - 1 - i]

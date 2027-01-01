@@ -105,3 +105,16 @@ test "a conversation is only continued by the provider that had it" {
     let newer = red.Talk { session: "t", provider: "codex" }
     assert newer.session_for(.Codex) == "t" && newer.session_for(.Claude) == ""
 }
+
+test "an agent sees markers, footage that is waiting and the new actions" {
+    assert red.reads_only("look") && red.reads_only("plan_edit") && !red.reads_only("edit") && !red.reads_only("transcript")
+    let e = red.Edit.start(.Youtube)
+    e.markers = [30i64]
+    assert red.timeline(e).contains("Markers, in seconds: 1\n")
+    for (name, _, schema) in red.tool_list() {
+        if name == "edit" {
+            for one in ["put", "marker", "delete", "lift", "roll", "slip"] { assert schema.contains("\"const\":\"${one}\"") }
+        }
+        if name == "plan_edit" { assert !schema.contains(r#""const":"put""#) }
+    }
+}

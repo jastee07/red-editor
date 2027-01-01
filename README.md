@@ -513,7 +513,18 @@ Every change is on disk before Red says it is done, so a crash or power cut lose
 
 ## Other agents
 
-`red mcp FOLDER` serves the same editing tools over MCP, so another agent can work on a project, even while the window is open. `red mics` lists the microphones. `red help` lists the other commands.
+`red mcp FOLDER` serves the same editing tools over MCP, so another agent can work on a project, even while the window is open.
+
+To connect your own agent on a Mac, point it at the engine inside the app and at your project folder:
+
+```sh
+claude mcp add red -- /Applications/Red.app/Contents/MacOS/red-engine mcp ~/path/to/project
+codex mcp add red -- /Applications/Red.app/Contents/MacOS/red-engine mcp ~/path/to/project
+```
+
+Then ask it for what you want, such as "find me B-roll of a busy kitchen and put it over the part about dinner rush". `look` tells it where the footage folder is and what is waiting there. It can put a clip over the video, insert or overwrite the way Q, W and D do, roll and slip, and set markers. Red does not search for footage itself, so the agent needs its own web access for that, and you should check you may use what it brings.
+
+`red mics` lists the microphones. `red help` lists the other commands.
 
 ### Finding and checking cuts over MCP
 
