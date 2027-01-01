@@ -61,7 +61,7 @@ pub fn answer(root: str, line: str, scope: Option<red.ProposalScope> = .None, as
             let info = r#""capabilities":{"tools":{}},"serverInfo":{"name":"red","title":"Red video editor","version":"0.1.0"}"#
             let instructions = if ask { "Ask mode. Inspect this project without applying or saving changes." } else if scope is .Some(s) {
                 "Proposal mode. Use look to inspect the timeline. Use plan_edit to preview and propose_edit to save each distinct alternative with a unique summary. No changes are applied. Only whole clips within these half-open frame windows may change: ${std.json.encode<red.ProposalScope>(s)}"
-            } else { red.guide() }
+            } else { red.connect_guide() }
             result(q.id, "{\"protocolVersion\":\"${version}\",${info},\"instructions\":${quote(instructions)}}")
         }
         "ping" => result(q.id, "{}")
@@ -77,9 +77,14 @@ pub fn answer(root: str, line: str, scope: Option<red.ProposalScope> = .None, as
                         description = "Save an alternative for review. Use a unique summary. The timeline stays unchanged."
                     }
                     if !s.allows(tool) { continue }
+                    if tool == "plan_edit" { description = "${description} The actions are those of propose_edit." }
                 }
                 if !tools.is_empty() { tools.push(",") }
-                tools.push("{\"name\":\"${tool}\",\"description\":${quote(description)},\"inputSchema\":${schema}}")
+                // A proposal is saved to the project, so propose_edit is not read-only.
+                let hints = if red.reads_only(tool) { r#"{"readOnlyHint":true,"openWorldHint":false}"# }
+                    else if tool == "delete_template" || tool == "save_template" { r#"{"readOnlyHint":false,"openWorldHint":false}"# }
+                    else { r#"{"readOnlyHint":false,"destructiveHint":false,"openWorldHint":false}"# }
+                tools.push("{\"name\":\"${tool}\",\"description\":${quote(description)},\"inputSchema\":${schema},\"annotations\":${hints}}")
             }
             result(q.id, "{\"tools\":[${tools}]}")
         }
@@ -107,3 +112,8 @@ priv fn result(id: str, body: str) -> str { "{\"jsonrpc\":\"2.0\",\"id\":${id},\
 priv fn quote(s: str) -> str { std.json.encode<str>(s) }
 
 priv fn text_part(s: str) -> str { "{\"type\":\"text\",\"text\":${quote(s)}}" }
+
+test "the essentials come before where a client cuts the instructions" {
+    assert red.START.len < 2048
+    assert red.connect_guide().starts_with(red.START)
+}

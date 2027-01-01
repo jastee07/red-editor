@@ -279,6 +279,7 @@ priv fn doing(tool: str) -> str {
         "copy_from_version" => "Copying from another version"
         "my_style" => "Checking your style"
         "dictionary" => "Looking up editing terms"
+        "guide" => "Reading the guide"
         "save_cover" => "Saving a cover frame"
         "undo" => "Undoing a change"
         "answer_comment" => "Answering a comment"
